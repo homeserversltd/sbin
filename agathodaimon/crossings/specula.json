@@ -50,6 +50,9 @@
     "face/workspace",
     "games/provider-keys",
     "games/sync",
+    "hermes/dashboard-login",
+    "hermes/kanban/beat",
+    "hermes/kanban/manager",
     "keyman/newkey",
     "keyman/secret/put",
     "linker/browse",
@@ -404,6 +407,10 @@
       "skip-check"
     ],
     [
+      "hermes",
+      "dashboard-login"
+    ],
+    [
       "key",
       "probe"
     ],
@@ -749,6 +756,9 @@
     "/api/v1/games/sync",
     "/api/v1/gaming/provider-keys",
     "/api/v1/gaming/sync",
+    "/api/v1/hermes/dashboard-login",
+    "/api/v1/hermes/kanban/beat",
+    "/api/v1/hermes/kanban/manager",
     "/api/v1/interactables",
     "/api/v1/interactables/:id/run",
     "/api/v1/interactables/:id/silence",
@@ -884,6 +894,8 @@
       "appliance/sudo-passwordless",
       "exousia/change",
       "exousia/reset-default",
+      "hermes/dashboard-login",
+      "hermes/kanban/manager",
       "keyman/newkey",
       "keyman/secret/put",
       "linker/delete",
@@ -1036,6 +1048,10 @@
       [
         "forgejo",
         "skip-check"
+      ],
+      [
+        "hermes",
+        "dashboard-login"
       ],
       [
         "key",
@@ -1209,6 +1225,8 @@
       "/api/v1/appliance/stats/admin",
       "/api/v1/cert/trust-fetch",
       "/api/v1/cert/trust-install",
+      "/api/v1/hermes/dashboard-login",
+      "/api/v1/hermes/kanban/manager",
       "/api/v1/linker/delete",
       "/api/v1/linker/deploy",
       "/api/v1/linker/mkdir",

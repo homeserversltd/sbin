@@ -8,6 +8,7 @@ import pwd
 import subprocess
 import time
 from urllib.error import URLError
+from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 from agathodaimon import _envelope
@@ -52,8 +53,18 @@ def _dispatch(user, home, cli):
 
 
 def _routine():
-    url = os.environ.get("CADUCEUS_URL", "http://127.0.0.1:3014").rstrip("/")
     try:
+        url = os.environ.get("CADUCEUS_URL")
+        if url is None:
+            config = json.loads(_envelope.appliance_runtime_path("config").read_text(encoding="utf-8"))
+            bind = config["caduceus"]["bind"]
+            parsed = urlsplit(bind if "://" in bind else "http://" + bind)
+            if parsed.username is not None or parsed.password is not None or not parsed.hostname or parsed.port is None:
+                raise ValueError("invalid caduceus bind")
+            host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(parsed.hostname, parsed.hostname)
+            host = f"[{host}]" if ":" in host else host
+            url = f"http://{host}:{parsed.port}"
+        url = url.rstrip("/")
         with build_opener(ProxyHandler({})).open(url + "/api/v1/pid2/status/" + ROUTINE, timeout=10) as response:
             data = json.load(response)
         if not isinstance(data, dict) or data.get("ok") is not True or "registration" not in data:
@@ -64,7 +75,7 @@ def _routine():
         if not isinstance(registration, dict) or type(registration.get("enabled")) is not bool:
             raise ValueError("invalid registration")
         return registration["enabled"]
-    except (OSError, URLError, ValueError, TypeError):
+    except (OSError, URLError, ValueError, TypeError, KeyError, AttributeError, UnicodeError):
         raise Refusal("hermes-kanban-routine-move-failed") from None
 
 

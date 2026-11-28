@@ -34,7 +34,8 @@
     "sunshine",
     "sddm",
     "gtk4",
-    "clock-follower"
+    "clock-follower",
+    "hermes"
   ],
   "choices": {
     "transmission-pia-protocol": "openvpn"
