@@ -411,6 +411,10 @@
       "dashboard-login"
     ],
     [
+      "kanban",
+      "beat"
+    ],
+    [
       "key",
       "probe"
     ],

@@ -58,12 +58,16 @@ def _routine():
         if url is None:
             config = json.loads(_envelope.appliance_runtime_path("config").read_text(encoding="utf-8"))
             bind = config["caduceus"]["bind"]
+            if not isinstance(bind, str) or not bind.strip():
+                raise ValueError("invalid caduceus bind")
+            bind = bind.strip()
             parsed = urlsplit(bind if "://" in bind else "http://" + bind)
-            if parsed.username is not None or parsed.password is not None or not parsed.hostname or parsed.port is None:
+            if (parsed.scheme not in {"http", "https"} or parsed.username is not None or
+                    parsed.password is not None or not parsed.hostname or not parsed.port):
                 raise ValueError("invalid caduceus bind")
             host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(parsed.hostname, parsed.hostname)
             host = f"[{host}]" if ":" in host else host
-            url = f"http://{host}:{parsed.port}"
+            url = f"{parsed.scheme}://{host}:{parsed.port}"
         url = url.rstrip("/")
         with build_opener(ProxyHandler({})).open(url + "/api/v1/pid2/status/" + ROUTINE, timeout=10) as response:
             data = json.load(response)
