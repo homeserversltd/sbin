@@ -153,9 +153,9 @@ def four_d_envelope_assessment(title: str | None, body: str | None) -> dict[str,
     """Classify whether a card carries an adequate Four-D execution envelope.
 
     This is deliberately stronger than checking for the words destination,
-    definition, doubt, and done.  The beat is still deterministic; Asmodeus
+    definition, doubt, and done.  The beat is still deterministic; the orchestrator
     remains the final expo/judge.  A thin or placeholder field is treated as a
-    governance defect so Asmodeus can keep the same card in triage/prefill
+    governance defect so the orchestrator can keep the same card in triage/prefill
     governance instead of letting a token-complete card drift to ready. The
     governance role retains judgment; all Hermes worker execution is default.
     """
@@ -211,7 +211,7 @@ def text_mentions_repo_membrane(*parts: str | None) -> bool:
     Fulcrum beat is the rail motor, not the publisher. Repo-backed work may be
     dispatched, but completion is only trusted when the worker result/comment
     carries Cibation review/publication evidence. This lightweight classifier is
-    intentionally conservative and deterministic; Asmodeus may sharpen edge
+    intentionally conservative and deterministic; the orchestrator may sharpen edge
     cases, but the state machine can still identify obvious publication work.
     """
     text = "\n".join(p or "" for p in parts).lower()
@@ -326,19 +326,19 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
         recommended_action = "skip"
         if status == "triage":
             defect = "triage-needs-governance-prefill"
-            recommended_action = "summon-asmodeus"
+            recommended_action = "summon-orchestrator"
         elif status in {"todo", "ready"} and assignee and assignee != DEFAULT_HERMES_PROFILE:
-            defect = "nondefault-assignee-needs-asmodeus-reassignment"
-            recommended_action = "summon-asmodeus"
+            defect = "nondefault-assignee-needs-orchestrator-reassignment"
+            recommended_action = "summon-orchestrator"
         elif status == "todo" and parent_count == 0:
-            defect = "bulk-unassigned-todo-needs-asmodeus-assignment"
-            recommended_action = "summon-asmodeus"
+            defect = "bulk-unassigned-todo-needs-orchestrator-assignment"
+            recommended_action = "summon-orchestrator"
         elif status == "todo" and parent_count > 0 and unfinished > 0:
             defect = "dependency-held-unfinished-parent"
             recommended_action = "hold-record-state"
         elif status == "todo" and parent_count > 0 and unfinished == 0 and assignee and not four_d_complete:
             defect = "dependency-child-four-d-inadequate-needs-governance-prefill"
-            recommended_action = "summon-asmodeus"
+            recommended_action = "summon-orchestrator"
         elif status == "todo" and parent_count > 0 and unfinished == 0 and ready_one_parent and assignee and four_d_complete and not cap_reached:
             defect = "ready-one-child-releasable"
             recommended_action = "ready-one-release"
@@ -350,13 +350,13 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
             recommended_action = "hold-record-state"
         elif status == "todo" and parent_count > 0 and unfinished == 0:
             defect = "dependency-child-lacks-assignee-or-four-d-adequate-envelope"
-            recommended_action = "summon-asmodeus"
+            recommended_action = "summon-orchestrator"
         elif status == "ready" and not four_d_complete:
             defect = "ready-four-d-inadequate-needs-governance-prefill"
-            recommended_action = "summon-asmodeus"
+            recommended_action = "summon-orchestrator"
         elif status == "ready" and not assignee:
             defect = "unassigned-ready-ownership-defect"
-            recommended_action = "summon-asmodeus"
+            recommended_action = "summon-orchestrator"
         elif status == "ready" and assignee and cap_reached:
             defect = "ready-assigned-held-by-profile-cap"
             recommended_action = "hold-record-state"
@@ -402,7 +402,7 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
             "defect": defect,
             "recommended_action": recommended_action,
         })
-    summonable = [t for t in tasks if t["recommended_action"] == "summon-asmodeus"]
+    summonable = [t for t in tasks if t["recommended_action"] == "summon-orchestrator"]
     ready_one_releasable = [t for t in tasks if t["recommended_action"] == "ready-one-release"]
     releasable = [t for t in tasks if t["recommended_action"] == "native-recompute"]
     launchable = [t for t in tasks if t["recommended_action"] == "launch-ready"]
@@ -425,7 +425,7 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
                 "recommended_action": "receipt-gap-review",
             })
     if summonable:
-        decision = "summon-asmodeus"
+        decision = "summon-orchestrator"
         reason = "governance defects present"
     elif reclaimable:
         decision = "reclaim-stale-running"
@@ -478,7 +478,7 @@ def decide_next_management_beat(snapshot: dict[str, Any], revisit_blocked: bool 
     tasks = snapshot.get("active_tasks", [])
     blocked = [t for t in tasks if t.get("status") == "blocked"]
     running = [t for t in tasks if t.get("status") == "running"]
-    # Motion-preserving order: once Asmodeus has assigned a card into ready,
+    # Motion-preserving order: once the orchestrator has assigned a card into ready,
     # fire the hands before asking expo to bless another parentless todo.  This
     # prevents a large unassigned rail from starving already-legitimate work.
     reclaim = choose_first(tasks, "reclaim-stale-running")
@@ -517,11 +517,11 @@ def decide_next_management_beat(snapshot: dict[str, Any], revisit_blocked: bool 
             "target_assignee": release.get("assignee"),
             "reason": "dependency child is Four-D complete, assigned, and has no unfinished parent; Fulcrum beat may release it",
         }
-    summon = choose_first(tasks, "summon-asmodeus")
+    summon = choose_first(tasks, "summon-orchestrator")
     if summon:
         return {
             "decision": "assignment-governance",
-            "action": "request-asmodeus-assignment-receipt",
+            "action": "request-orchestrator-assignment-receipt",
             "target_task_id": summon.get("id"),
             "target_assignee": DEFAULT_HERMES_PROFILE,
             "suggested_tender": summon.get("suggested_tender"),
@@ -541,11 +541,11 @@ def decide_next_management_beat(snapshot: dict[str, Any], revisit_blocked: bool 
         if target.get("assignee") and target.get("assignee") != DEFAULT_HERMES_PROFILE:
             return {
                 "decision": "assignment-governance",
-                "action": "request-asmodeus-assignment-receipt",
+                "action": "request-orchestrator-assignment-receipt",
                 "target_task_id": target.get("id"),
                 "target_assignee": DEFAULT_HERMES_PROFILE,
                 "suggested_tender": target.get("suggested_tender"),
-                "reason": "explicit blocked revisit found a non-default assignee; request Asmodeus reassignment receipt on default instead of unblocking",
+                "reason": "explicit blocked revisit found a non-default assignee; request the orchestrator reassignment receipt on default instead of unblocking",
             }
         return {
             "decision": "revisit-blocked",
@@ -581,17 +581,17 @@ def decide_next_management_beat(snapshot: dict[str, Any], revisit_blocked: bool 
     }
 
 
-def build_asmodeus_prompt(board: str, task_id: str | None) -> str:
+def build_orchestrator_prompt(board: str, task_id: str | None) -> str:
     target = f" and task {task_id}" if task_id else ""
     return (
-        f"You are Asmodeus, the seated orchestrator/expo. Run a one-shot assignment pass for board {board}{target}. "
+        f"You are the orchestrator, the seated expo. Run a one-shot assignment pass for board {board}{target}. "
         "Inspect the task/body/events and the todo/triage surface relevant to this task. "
         "Bulk-loaded unassigned todo and parent-child rails are valid intake; do not treat them as malformed. "
-        "Asmodeus owns triage/prefill and assignment governance as a role; do not route work to a separate role-named Hermes profile. "
+        "The orchestrator owns triage/prefill and assignment governance as a role; do not route work to a separate role-named Hermes profile. "
         "All worker execution, including implementation and any delegated tending, uses the default Hermes profile. "
         "You have final judgment: do not equate the presence of Four-D words with an adequate envelope. Judge whether destination, definition, doubt/proof-burden, and done gate are specific enough to execute safely. "
         "If the Four-D envelope is genuinely adequate, assign the lawful tender and route with a ready-assignment receipt. If the card has or needs a ready-one parent gate, use that gate as the release marker before launch. "
-        "If the envelope is missing, thin, placeholder-like, or needs more background, preserve the same card count and perform Asmodeus-role triage/prefill governance; any worker execution stays on default. Then read back the returned envelope and bless, block, or assign. "
+        "If the envelope is missing, thin, placeholder-like, or needs more background, preserve the same card count and perform the orchestrator-role triage/prefill governance; any worker execution stays on default. Then read back the returned envelope and bless, block, or assign. "
         "Do not implement repo work yourself. Do not auto-decompose or blow up task counts. "
         f"Do not use dispatch_once as governance. Use the absolute Hermes CLI path {hermes_cli()} and always pass --board explicitly when shelling out. "
         "Read back the final task state before exiting."

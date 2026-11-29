@@ -169,7 +169,7 @@ def _summon_candidates(board, snapshot, dry):
     result = dict(snapshot)
     result['active_tasks'] = [task for task in snapshot['active_tasks']
                               if not (task['id'] in matching and (
-                                  task.get('recommended_action') == 'summon-asmodeus' or
+                                  task.get('recommended_action') == 'summon-orchestrator' or
                                   (task.get('status') == 'blocked' and task.get('assignee') and
                                    task.get('assignee') != decision.DEFAULT_HERMES_PROFILE)))]
     return result
@@ -214,8 +214,8 @@ def _beat(board, dry):
         return result
     _mentor(board, snapshot)
     proc = None
-    if action == 'request-asmodeus-assignment-receipt':
-        prompt = decision.build_asmodeus_prompt(board, choice.get('target_task_id'))
+    if action == 'request-orchestrator-assignment-receipt':
+        prompt = decision.build_orchestrator_prompt(board, choice.get('target_task_id'))
         config = _cli('config', 'get', 'kanban.orchestrator_profile')
         if config.returncode:
             proc = config
