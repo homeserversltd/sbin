@@ -128,7 +128,7 @@ class _Attendance:
 
     def open(self, pin: str) -> None:
         try:
-            receipt = self._post("/api/v1/exousia/open", {
+            receipt = self._post("/api/v1/appliance/exousia-attendance/open-one-attendance-for-one-document-by-its-pin-and-document-id", {
                 "pin": pin, "documentId": self.document, "documentIncarnation": self.document,
             })
         finally:
@@ -158,7 +158,7 @@ class _Attendance:
             if not self.attendance:
                 return
             try:
-                receipt = self._post("/api/v1/exousia/touch", {
+                receipt = self._post("/api/v1/appliance/exousia-attendance/hold-the-current-exousia-attendance-open-by-touching-it", {
                     "attendance": self.attendance, "documentId": self.document,
                     "documentIncarnation": self.document,
                 })
