@@ -102,6 +102,43 @@ def _mentor(board, snapshot):
                 con.execute('insert or replace into running(board, task_id, started_at) values (?, ?, ?)', (board, task_id, started))
 
 
+def _state_changed_since(board, task_id, state, event_through):
+    """Read state-transition events, not comments or other card activity."""
+    if event_through is None:
+        return False
+    status, assignee = state
+    target_status = {
+        'claimed': 'running', 'completed': 'done', 'archived': 'archived',
+        'scheduled': 'scheduled', 'promoted_manual': 'ready', 'specified': 'todo',
+        'claim_rejected': 'todo', 'descendant_invalidated': 'todo',
+        'review_requested': 'review',
+    }
+    with sqlite3.connect(decision.board_db_path(board).as_uri() + '?mode=ro', uri=True) as source:
+        for kind, raw in source.execute('select kind, payload from task_events where task_id = ? and id > ? order by id',
+                                        (task_id, event_through)):
+            try:
+                payload = json.loads(raw) if raw else {}
+            except (ValueError, TypeError):
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            if kind == 'assigned':
+                if payload.get('from') != payload.get('assignee'):
+                    return True
+            elif kind == 'dependency_wait':
+                if (payload.get('demoted') or payload.get('source_status')) and status != 'todo':
+                    return True
+            elif kind in ('status', 'promoted', 'unblocked', 'review_reopened', 'changes_requested'):
+                if payload.get('status', 'ready') != status:
+                    return True
+            elif kind == 'blocked':
+                if not payload.get('classified_in_place') and status != 'blocked':
+                    return True
+            elif kind in target_status and target_status[kind] != status:
+                return True
+    return False
+
+
 def _summon_candidates(board, snapshot, dry):
     """Forget stale launch rows and hide only already-summoned candidates."""
     path = decision.kanban_home() / 'kanban' / 'beat.sqlite3'
@@ -111,14 +148,19 @@ def _summon_candidates(board, snapshot, dry):
     with sqlite3.connect(uri, uri=True) as con:
         if not con.execute("select 1 from sqlite_master where type='table' and name='summoned'").fetchone():
             return snapshot
-        saved = {row[0]: (row[1], row[2]) for row in con.execute(
-            'select task_id, status, assignee from summoned where board = ?', (board,))}
+        columns = {row[1] for row in con.execute('pragma table_info(summoned)')}
+        if 'event_through' not in columns and not dry:
+            con.execute('alter table summoned add column event_through integer')
+        event_column = 'event_through' if 'event_through' in columns or not dry else 'NULL'
+        saved = {row[0]: ((row[1], row[2]), row[3]) for row in con.execute(
+            f'select task_id, status, assignee, {event_column} from summoned where board = ?', (board,))}
         active = {task['id']: (task.get('status'), task.get('assignee')) for task in snapshot['active_tasks']}
-        stale = [task_id for task_id, state in saved.items() if active.get(task_id) != state]
+        stale = [task_id for task_id, (state, event) in saved.items()
+                 if active.get(task_id) != state or _state_changed_since(board, task_id, state, event)]
         if not dry:
             con.executemany('delete from summoned where board = ? and task_id = ?',
                             ((board, task_id) for task_id in stale))
-        matching = {task_id for task_id, state in saved.items() if active.get(task_id) == state}
+        matching = saved.keys() - set(stale)
     result = dict(snapshot)
     result['active_tasks'] = [task for task in snapshot['active_tasks']
                               if not (task['id'] in matching and (
@@ -128,12 +170,31 @@ def _summon_candidates(board, snapshot, dry):
     return result
 
 
-def _remember_summon(board, task):
+def _remember_summon(board, task, event_through):
     path = decision.kanban_home() / 'kanban' / 'beat.sqlite3'
     with sqlite3.connect(path) as con:
-        con.execute('create table if not exists summoned (board text not null, task_id text not null, status text not null, assignee text, primary key(board, task_id))')
-        con.execute('insert or replace into summoned(board, task_id, status, assignee) values (?, ?, ?, ?)',
-                    (board, task['id'], task['status'], task.get('assignee')))
+        con.execute('create table if not exists summoned (board text not null, task_id text not null, status text not null, assignee text, event_through integer, primary key(board, task_id))')
+        con.execute('insert or replace into summoned(board, task_id, status, assignee, event_through) values (?, ?, ?, ?, ?)',
+                    (board, task['id'], task['status'], task.get('assignee'), event_through))
+
+
+def _forget_archived_boards(active_boards):
+    path = decision.kanban_home() / 'kanban' / 'beat.sqlite3'
+    if not path.is_file():
+        return
+    with sqlite3.connect(path.as_uri() + '?mode=rw', uri=True) as con:
+        if not con.execute("select 1 from sqlite_master where type='table' and name='summoned'").fetchone():
+            return
+        for (board,) in con.execute('select distinct board from summoned').fetchall():
+            if board in active_boards or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', board):
+                continue
+            marker = decision.kanban_home() / 'kanban' / 'boards' / board / 'board.json'
+            try:
+                meta = json.loads(marker.read_text(encoding='utf-8-sig'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(meta, dict) and meta.get('archived'):
+                con.execute('delete from summoned where board = ?', (board,))
 
 
 def _beat(board, dry):
@@ -157,7 +218,7 @@ def _beat(board, dry):
             profile = config.stdout.strip() or 'default'
             target = next(task for task in snapshot['active_tasks'] if task['id'] == choice.get('target_task_id'))
             proc = _cli('chat', '-q', prompt, '--max-turns', '20', profile=profile,
-                        on_start=lambda: _remember_summon(board, target))
+                        on_start=lambda: _remember_summon(board, target, snapshot['event_through']))
     elif action == 'reclaim-stale-running':
         proc = _cli('kanban', '--board', board, 'reclaim', str(choice.get('target_task_id')))
     elif action in ('run-native-recompute', 'release-ready-one-child', 'launch-assigned-ready'):
@@ -213,6 +274,7 @@ def run(payload, *, locked=False):
                 if p.returncode or not isinstance(listing, list):
                     raise ValueError('invalid list')
                 boards = [b['slug'] for b in listing if not b.get('archived')]
+                _forget_archived_boards(boards)
             except (ValueError, KeyError, TypeError):
                 response.update(ok=False, firstMissingSignal='hermes-kanban-board-list-failed')
                 return response
