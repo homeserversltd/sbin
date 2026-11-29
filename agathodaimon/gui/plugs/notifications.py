@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import json
-import socket
-import struct
+
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 import threading
@@ -14,13 +13,14 @@ from typing import Any, Callable
 from agathodaimon.carapace import normalize_profile
 
 from ._attendance import GATE, PIN_REFUSALS
+from . import _common
 from ._common import CADUCEUS_URL, _receipt_ok, _refusal_signal, build_settings_widget
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
 NOTIFICATIONS_DOOR = "/api/v1/notifications"
 SCHEMA_ID = "caduceus.notifications.v1"
 SCHEMA_DOOR = f"/api/v1/schema/{SCHEMA_ID}"
-APPLIANCE_CONFIG_PATH = "/etc/appliance/config.json"
+
 GUEST_INSTRUCTION = "Accept this from your HomeServer in Admin Mode"
 GATEWAY_INSTRUCTION = "Act on this from your HomeServer in Admin Mode"
 # A link-up door answers this when its attendance is absent or stale; it asks the PIN like the rest.
@@ -190,23 +190,24 @@ def _read_notifications_model() -> dict[str, Any]:
 
 
 def _default_gateway() -> str:
-    with open("/proc/net/route", encoding="ascii") as routes:
-        next(routes, None)
-        for line in routes:
-            fields = line.split()
-            if (len(fields) >= 4 and fields[1] == "00000000" and fields[2] != "00000000"
-                    and int(fields[3], 16) & 3 == 3):
-                return socket.inet_ntoa(struct.pack("<I", int(fields[2], 16)))
+    try:
+        reply = _common._settings_request(
+            "/api/v1/network/default-gateway/read-the-ipv4-default-gateway-from-the-kernel-route-table", {})
+        if _receipt_ok(reply) and isinstance(reply.get("gateway"), str):
+            return reply["gateway"]
+    except RuntimeError:
+        pass
     return ""
 
 
 def _seat_port() -> int | None:
     try:
-        with open(APPLIANCE_CONFIG_PATH, encoding="utf-8") as config:
-            port = json.load(config).get("caduceus", {}).get("seat_port")
-        if not isinstance(port, bool) and isinstance(port, int) and 1 <= port <= 65535:
+        reply = _common._settings_request(
+            "/api/v1/appliance/appliance-config/read-the-caduceus-seat-port-from-the-appliance-config-file", {})
+        port = reply.get("seat_port")
+        if _receipt_ok(reply) and not isinstance(port, bool) and isinstance(port, int) and 1 <= port <= 65535:
             return port
-    except (OSError, ValueError, AttributeError):
+    except RuntimeError:
         pass
     return None
 

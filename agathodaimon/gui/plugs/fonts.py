@@ -1,12 +1,10 @@
 """Read-only view of the font families Fontconfig finds on this device."""
 from __future__ import annotations
 
-import shlex
-import subprocess
 import threading
 from pathlib import Path
 
-from agathodaimon._nidus.run import run as nidus_run
+from . import _common
 from agathodaimon.gui.plugs._common import _page
 
 PLUG = {"id": "fonts", "title": "Fonts", "icon": "preferences-desktop-font-symbolic", "order": 45, "parent": None}
@@ -26,66 +24,22 @@ def _font_roots(data_home: Path) -> dict[Path, str]:
     return roots
 
 
-def _configured_roots() -> set[Path]:
-    """Read Fontconfig's active config files, without scanning or loading fonts."""
-    from ctypes import CDLL, c_char_p, c_void_p
-
+def _fetch_font_groups() -> FontGroups | None:
     try:
-        fc = CDLL("libfontconfig.so.1")  # The same library fc-list already needs.
-    except OSError:
-        return set()
-
-    fc.FcInitLoadConfig.argtypes, fc.FcInitLoadConfig.restype = [], c_void_p
-    fc.FcConfigGetFontDirs.argtypes, fc.FcConfigGetFontDirs.restype = [c_void_p], c_void_p
-    fc.FcStrListNext.argtypes, fc.FcStrListNext.restype = [c_void_p], c_char_p
-    fc.FcStrListDone.argtypes, fc.FcStrListDone.restype = [c_void_p], None
-    fc.FcConfigDestroy.argtypes, fc.FcConfigDestroy.restype = [c_void_p], None
-
-    config = fc.FcInitLoadConfig()
-    if not config:
-        return set()
-    try:
-        # The config-only handle has the declared roots, but not their scanned subdirectories.
-        dirs = fc.FcConfigGetFontDirs(config)
-        if not dirs:
-            return set()
-        try:
-            return {Path(raw.decode("utf-8", errors="replace"))
-                    for raw in iter(lambda: fc.FcStrListNext(dirs), None) if raw}
-        finally:
-            fc.FcStrListDone(dirs)
-    finally:
-        fc.FcConfigDestroy(config)
-
-
-def _installed_fonts(roots: dict[Path, str]) -> FontGroups:
-    # Use primary names, not their aliases or localized spellings. Unquote data
-    # with shlex, never a shell, so spaces and punctuation in paths stay intact.
-    fmt = "%{file|shescape} %{family[0]|shescape} %{style[0]|shescape}\n"
-    result = nidus_run(
-        ["fc-list", "-f", fmt, ":", "file", "family", "style"],
-        check=True, encoding="utf-8", errors="replace", timeout=10,
-    )
-    fields = iter(shlex.split(result.stdout))
-    configured: set[Path] | None = None
-    groups: FontGroups = {}
-    for filename, family, style in zip(fields, fields, fields, strict=True):
-        if not filename or not family:
-            continue
-        folder = Path(filename).parent
-        # Keep the standard groups together. Otherwise match the nearest declared
-        # root, or show the file's containing folder when no declaration covers it.
-        ancestors = (folder, *folder.parents)
-        root = next((path for path in ancestors if path in roots), None)
-        if root is None:
-            if configured is None:
-                configured = _configured_roots()
-            root = next((path for path in ancestors if path in configured), folder)
-        styles, folders = groups.setdefault(root, {}).setdefault(family, (set(), set()))
-        if style:
-            styles.add(style)
-        folders.add(folder)
-    return groups
+        reply = _common._settings_request(
+            "/api/v1/settings/installed-fonts/read-the-installed-font-families-with-their-styles-and-folders-by-fontconfig", {})
+        if not _common._receipt_ok(reply) or not isinstance(reply.get("groups"), dict):
+            return None
+        return {
+            Path(root): {
+                family: (set(info.get("styles") or ()),
+                         {Path(folder) for folder in (info.get("folders") or ())})
+                for family, info in families.items()
+            }
+            for root, families in reply["groups"].items()
+        }
+    except (RuntimeError, TypeError, ValueError, AttributeError):
+        return None
 
 
 def build_widget():
@@ -137,10 +91,7 @@ def build_widget():
         return GLib.SOURCE_REMOVE
 
     def read() -> None:
-        try:
-            groups = _installed_fonts(roots)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            groups = None
+        groups = _fetch_font_groups()
         GLib.idle_add(finish, groups)
 
     def on_map(widget) -> None:
