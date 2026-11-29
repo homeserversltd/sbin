@@ -1,4 +1,8 @@
-"""Envelope door for the Hermes Kanban management beat."""
+"""Envelope door for the Hermes Kanban management beat.
+
+The runner answers only after its detached child has acquired the beat lock;
+dry runs remain synchronous.
+"""
 from __future__ import annotations
 
 import json

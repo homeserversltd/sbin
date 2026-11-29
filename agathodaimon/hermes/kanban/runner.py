@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import sqlite3
 import subprocess
 import sys
@@ -17,13 +18,13 @@ from agathodaimon._deed import send
 NO_ACTION = {'hold-record-state', 'noop', 'skip', 'inspect-running-do-not-steal-pan', 'hold-blocked'}
 
 
-def _cli(*args):
+def _cli(*args, profile='default'):
     home = decision.hermes_home()
     env = {'HOME': str(home.parent), 'HERMES_HOME': str(home),
            'HERMES_KANBAN_HOME': str(decision.kanban_home()),
            'PATH': '/usr/local/bin:/usr/bin:/bin',
-           'HERMES_PROFILE': 'default', 'PYTHONDONTWRITEBYTECODE': '1'}
-    return subprocess.run([decision.hermes_cli(), '-p', 'default', *args],
+           'HERMES_PROFILE': profile, 'PYTHONDONTWRITEBYTECODE': '1'}
+    return subprocess.run([decision.hermes_cli(), '-p', profile, *args],
                           capture_output=True, text=True, env=env)
 
 
@@ -104,7 +105,12 @@ def _beat(board, dry):
     proc = None
     if action == 'request-asmodeus-assignment-receipt':
         prompt = decision.build_asmodeus_prompt(board, choice.get('target_task_id'))
-        proc = _cli('chat', '-q', prompt, '--max-turns', '20')
+        config = _cli('config', 'get', 'kanban.orchestrator_profile')
+        if config.returncode:
+            proc = config
+        else:
+            profile = config.stdout.strip() or 'default'
+            proc = _cli('chat', '-q', prompt, '--max-turns', '20', profile=profile)
     elif action == 'reclaim-stale-running':
         proc = _cli('kanban', '--board', board, 'reclaim', str(choice.get('target_task_id')))
     elif action in ('run-native-recompute', 'release-ready-one-child', 'launch-assigned-ready'):
@@ -122,7 +128,7 @@ def _beat(board, dry):
     return result
 
 
-def run(payload):
+def run(payload, *, locked=False):
     home = decision.hermes_home()
     kanban_home = decision.kanban_home()
     response = {'ok': True, 'boards': [], 'beats': 0, 'event_through': None,
@@ -135,15 +141,14 @@ def run(payload):
     if board is not None and not _board_available(kanban_home, board):
         response.update(ok=False, firstMissingSignal='hermes-kanban-board-list-failed')
         return response
+    if not dry and not locked:
+        return _launch(payload)
     lock = kanban_home / 'kanban' / 'beat.lock'
     handle = None
     try:
         if dry:
             if lock.exists():
                 handle = lock.open('rb')
-        else:
-            lock.parent.mkdir(parents=True, exist_ok=True)
-            handle = lock.open('a+b')
         if handle is not None:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -196,9 +201,75 @@ def run(payload):
             handle.close()
 
 
+def _event(board):
+    path = decision.board_db_path(board)
+    if not path.is_file():
+        return None
+    with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as con:
+        return con.execute('select max(id) from task_events').fetchone()[0]
+
+
+def _events(payload):
+    boards = [payload['board']] if payload.get('board') is not None else _read_boards(decision.kanban_home())
+    return {board: _event(board) for board in boards if _board_available(decision.kanban_home(), board)}
+
+
+def _launch(payload):
+    failed = {'ok': False, 'boards': [], 'beats': 0, 'event_through': None,
+              'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'}
+    proc = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--background'],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True, start_new_session=True)
+    try:
+        proc.stdin.write(json.dumps(payload))
+        proc.stdin.close()
+        if not select.select([proc.stdout], [], [], 0.8)[0]:
+            proc.terminate()
+            return failed
+        receipt = json.loads(proc.stdout.readline())
+        return receipt if isinstance(receipt, dict) else failed
+    except (OSError, ValueError):
+        proc.terminate()
+        return failed
+    finally:
+        proc.stdout.close()
+
+
+def _background(payload):
+    response = {'ok': True, 'boards': [], 'beats': 0, 'event_through': None,
+                'mutationPerformed': False, 'firstMissingSignal': 'none'}
+    lock = decision.kanban_home() / 'kanban' / 'beat.lock'
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open('a+b') as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            response['firstMissingSignal'] = 'hermes-kanban-busy'
+            print(json.dumps(response), flush=True)
+            return
+        before = _events(payload)
+        response['event_through'] = max((v for v in before.values() if v is not None), default=None)
+        print(json.dumps(response), flush=True)
+        # Do not retain the crossing's output pipe while the detached work runs.
+        with open(os.devnull, 'w') as null:
+            os.dup2(null.fileno(), sys.stdout.fileno())
+        for _ in range(10):
+            before = _events(payload)
+            result = run(payload, locked=True)
+            if not result['ok']:
+                break
+            swept = [row['board'] for row in result['boards']]
+            if not any(_event(board) != before.get(board) for board in swept):
+                break
+
+
 if __name__ == '__main__':
     try:
-        print(json.dumps(run(json.load(sys.stdin))))
+        payload = json.load(sys.stdin)
+        if sys.argv[1:] == ['--background']:
+            _background(payload)
+        else:
+            print(json.dumps(run(payload)))
     except Exception:
         print(json.dumps({'ok': False, 'boards': [], 'beats': 0, 'event_through': None,
-                          'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'}))
+                          'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'}), flush=True)
