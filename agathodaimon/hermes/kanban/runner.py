@@ -18,14 +18,24 @@ from agathodaimon._deed import send
 NO_ACTION = {'hold-record-state', 'noop', 'skip', 'inspect-running-do-not-steal-pan', 'hold-blocked'}
 
 
-def _cli(*args, profile='default'):
+def _cli(*args, profile='default', on_start=None):
     home = decision.hermes_home()
     env = {'HOME': str(home.parent), 'HERMES_HOME': str(home),
            'HERMES_KANBAN_HOME': str(decision.kanban_home()),
            'PATH': '/usr/local/bin:/usr/bin:/bin',
            'HERMES_PROFILE': profile, 'PYTHONDONTWRITEBYTECODE': '1'}
-    return subprocess.run([decision.hermes_cli(), '-p', profile, *args],
-                          capture_output=True, text=True, env=env)
+    command = [decision.hermes_cli(), '-p', profile, *args]
+    if on_start is None:
+        return subprocess.run(command, capture_output=True, text=True, env=env)
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        on_start()
+    except Exception:
+        proc.terminate()
+        proc.communicate()
+        raise
+    stdout, stderr = proc.communicate()
+    return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
 
 
 def _read_boards(home):
@@ -92,9 +102,44 @@ def _mentor(board, snapshot):
                 con.execute('insert or replace into running(board, task_id, started_at) values (?, ?, ?)', (board, task_id, started))
 
 
+def _summon_candidates(board, snapshot, dry):
+    """Forget stale launch rows and hide only already-summoned candidates."""
+    path = decision.kanban_home() / 'kanban' / 'beat.sqlite3'
+    if not path.is_file():
+        return snapshot
+    uri = path.as_uri() + ('?mode=ro' if dry else '?mode=rw')
+    with sqlite3.connect(uri, uri=True) as con:
+        if not con.execute("select 1 from sqlite_master where type='table' and name='summoned'").fetchone():
+            return snapshot
+        saved = {row[0]: (row[1], row[2]) for row in con.execute(
+            'select task_id, status, assignee from summoned where board = ?', (board,))}
+        active = {task['id']: (task.get('status'), task.get('assignee')) for task in snapshot['active_tasks']}
+        stale = [task_id for task_id, state in saved.items() if active.get(task_id) != state]
+        if not dry:
+            con.executemany('delete from summoned where board = ? and task_id = ?',
+                            ((board, task_id) for task_id in stale))
+        matching = {task_id for task_id, state in saved.items() if active.get(task_id) == state}
+    result = dict(snapshot)
+    result['active_tasks'] = [task for task in snapshot['active_tasks']
+                              if not (task['id'] in matching and (
+                                  task.get('recommended_action') == 'summon-asmodeus' or
+                                  (task.get('status') == 'blocked' and task.get('assignee') and
+                                   task.get('assignee') != decision.DEFAULT_HERMES_PROFILE)))]
+    return result
+
+
+def _remember_summon(board, task):
+    path = decision.kanban_home() / 'kanban' / 'beat.sqlite3'
+    with sqlite3.connect(path) as con:
+        con.execute('create table if not exists summoned (board text not null, task_id text not null, status text not null, assignee text, primary key(board, task_id))')
+        con.execute('insert or replace into summoned(board, task_id, status, assignee) values (?, ?, ?, ?)',
+                    (board, task['id'], task['status'], task.get('assignee')))
+
+
 def _beat(board, dry):
     snapshot = decision.fetch_assignment_snapshot(board)
-    choice = decision.decide_next_management_beat(snapshot, revisit_blocked=True)
+    candidates = _summon_candidates(board, snapshot, dry)
+    choice = decision.decide_next_management_beat(candidates, revisit_blocked=True)
     action = choice['action']
     result = {'board': board, 'ok': True, 'actions': [], 'event_through': snapshot['event_through'], 'changed': False}
     if action not in NO_ACTION:
@@ -110,7 +155,9 @@ def _beat(board, dry):
             proc = config
         else:
             profile = config.stdout.strip() or 'default'
-            proc = _cli('chat', '-q', prompt, '--max-turns', '20', profile=profile)
+            target = next(task for task in snapshot['active_tasks'] if task['id'] == choice.get('target_task_id'))
+            proc = _cli('chat', '-q', prompt, '--max-turns', '20', profile=profile,
+                        on_start=lambda: _remember_summon(board, target))
     elif action == 'reclaim-stale-running':
         proc = _cli('kanban', '--board', board, 'reclaim', str(choice.get('target_task_id')))
     elif action in ('run-native-recompute', 'release-ready-one-child', 'launch-assigned-ready'):
@@ -165,8 +212,7 @@ def run(payload, *, locked=False):
                 listing = json.loads(p.stdout)
                 if p.returncode or not isinstance(listing, list):
                     raise ValueError('invalid list')
-                boards = [b['slug'] for b in listing if not b.get('archived') and
-                          sum(int(v or 0) for k, v in (b.get('counts') or {}).items() if k not in ('done', 'archived')) > 0]
+                boards = [b['slug'] for b in listing if not b.get('archived')]
             except (ValueError, KeyError, TypeError):
                 response.update(ok=False, firstMissingSignal='hermes-kanban-board-list-failed')
                 return response
@@ -177,6 +223,9 @@ def run(payload, *, locked=False):
                 snapshot = decision.fetch_assignment_snapshot(board)
                 response['event_through'] = max((x for x in (response['event_through'], snapshot['event_through']) if x is not None), default=None)
                 active = snapshot['active_tasks']
+                # Reconcile even an otherwise idle board: its last card may
+                # have left the active set since the previous beat.
+                _summon_candidates(board, snapshot, dry)
                 if payload.get('board') is None and (not active or all(t['status'] == 'blocked' for t in active)):
                     continue
                 if not dry and (len(active) > 45 or sum(t['status'] == 'running' for t in active) > 10):
