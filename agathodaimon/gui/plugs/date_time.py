@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import _common
 
 PLUG = {"id": "date-time", "title": "Date & Time", "icon": "preferences-system-time-symbolic", "order": 100, "parent": None}
-_PATH = "/api/v1/settings/datetime"
+_READ_PATH = "/api/v1/settings/datetime/read"
+_SET_PATH = "/api/v1/settings/datetime/set"
 _CLOCK_LABELS = {"24h": "24-hour", "12h": "12-hour"}
 _WALL_TIME = "%Y-%m-%d %H:%M"
 _WALL_SHAPE = r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}"
@@ -57,11 +58,10 @@ _sync_until = 0.0
 def _request(method="GET", payload=None):
     try:
         if method == "PATCH":
-            # The door may hold the crossing for 180 seconds. Keep the same
-            # envelope, but give this write more time than a settings read.
-            reply = _common._direct_request(_PATH, method, _common._staff_envelope(_PATH, payload), timeout=185)
+            # The door may hold the crossing for 180 seconds.
+            reply = _common._settings_request(_SET_PATH, payload if isinstance(payload, dict) else {}, timeout=185)
         else:
-            reply = _common._request(_PATH)
+            reply = _common._settings_request(_READ_PATH, {})
         return reply if isinstance(reply, dict) else {}
     except Exception:
         # Includes failures reading the body of an HTTP error, not just urlopen.

@@ -191,7 +191,7 @@ def _read_gate_status(timeout: int = 30) -> dict[str, Any]:
 _DOOR_LIST = "/api/v1/appliance/caduceus-doors/read-the-door-route-list-of-the-active-profile"
 
 
-def _settings_request(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _settings_request(path: str, payload: dict[str, Any], timeout: float = 30) -> dict[str, Any]:
     """Ask a named door with its fields, retaining HTTP refusal semantics."""
     from ._attendance import GATE
 
@@ -204,7 +204,7 @@ def _settings_request(path: str, payload: dict[str, Any]) -> dict[str, Any]:
         refusal_header = ''
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(request, timeout=30) as response:
+            with opener.open(request, timeout=timeout) as response:
                 status = response.status
                 refusal_header = response.headers.get('x-caduceus-refusal', '')
                 raw = response.read(256 * 1024)

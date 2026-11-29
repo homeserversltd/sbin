@@ -8,7 +8,7 @@ import re
 import threading
 from pathlib import Path
 
-from ._common import _read, _page, _group, _request, _receipt_ok
+from ._common import _DOOR_LIST, _read, _page, _group, _settings_request, _receipt_ok
 
 PLUG = {"id": "shortcuts", "title": "Shortcuts", "icon": "preferences-desktop-keyboard-shortcuts-symbolic", "order": 70, "parent": None}
 
@@ -421,7 +421,8 @@ def build_widget():
     notice = _group(Adw, page, "")
     notice.set_description("Reading shortcuts…")
 
-    settings_path = "/api/v1/settings/shortcuts"
+    settings_read_path = "/api/v1/settings/shortcuts/read"
+    settings_set_path = "/api/v1/settings/shortcuts/set"
 
     def show_binding(row, caps, members):
         detail = _command_caption(members)
@@ -645,11 +646,7 @@ def build_widget():
 
     def post_change(members, binding, row, caps, status_label, activity, default_keys, to_keys):
         try:
-            receipt = _request(
-                settings_path,
-                "POST",
-                {"from": default_keys, "to": to_keys},
-            )
+            receipt = _settings_request(settings_set_path, {"from": default_keys, "to": to_keys})
             GLib.idle_add(
                 finish_change, members, binding, row, caps, status_label, activity,
                 default_keys, to_keys, receipt, None,
@@ -667,12 +664,12 @@ def build_widget():
 
     def read_settings():
         try:
-            doors = _request("/api/v1/doors")
+            doors = _settings_request(_DOOR_LIST, {})
             routes = doors.get("routes")
-            if not isinstance(routes, list) or settings_path not in routes:
+            if not isinstance(routes, list) or settings_read_path not in routes:
                 deliver(None, "Shortcut editing is not available on this machine.")
                 return
-            receipt = _request(settings_path)
+            receipt = _settings_request(settings_read_path, {})
             values = receipt.get("values")
             bindings = values.get("bindings") if isinstance(values, dict) else None
             if not _receipt_ok(receipt) or not isinstance(bindings, list) or not all(

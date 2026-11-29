@@ -8,7 +8,7 @@ import threading
 
 from agathodaimon._nidus.run import run as nidus_run
 
-from ._common import _group, _json, _page, _receipt_ok, _request
+from ._common import _group, _json, _page, _receipt_ok, _settings_request
 
 PLUG = {"id": "region-language", "title": "Region & Language", "icon": "preferences-desktop-locale-symbolic", "order": 95, "parent": None}
 
@@ -55,7 +55,7 @@ def _paper_and_weekday(locale_id: str) -> tuple[str | None, str | None] | None:
 
 def _current_values() -> tuple[str | None, ...]:
     try:
-        reply = _request("/api/v1/settings/region", method="GET")
+        reply = _settings_request("/api/v1/settings/region/read", {})
     except RuntimeError:
         return (None,) * 5
     values = reply.get("values")

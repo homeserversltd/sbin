@@ -7,7 +7,8 @@ from . import _common
 
 
 PLUG = {"id": "energy-power", "title": "Energy & Power", "icon": "battery-symbolic", "order": 97, "parent": None}
-_PATH = "/api/v1/settings/energy"
+_READ_PATH = "/api/v1/settings/energy/read"
+_SET_PATH = "/api/v1/settings/energy/set"
 _POWER_BUTTON = [("poweroff", "Shut down"), ("suspend", "Suspend"), ("ignore", "Do nothing")]
 _SCREEN_TIMES = [(0, "Never"), (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"),
                  (1800, "30 minutes"), (3600, "1 hour")]
@@ -242,15 +243,15 @@ def build_widget():
             patch_reply = {}
             if field is not None:
                 try:
-                    patch_reply = _common._request(_PATH, "PATCH", {field: desired})
+                    patch_reply = _common._settings_request(_SET_PATH, {field: desired})
                 except RuntimeError:
                     pass
             try:
                 if field is None:
-                    routes = _common._request("/api/v1/doors").get("routes")
-                    if not isinstance(routes, list) or _PATH not in routes:
+                    routes = _common._settings_request(_common._DOOR_LIST, {}).get("routes")
+                    if not isinstance(routes, list) or _READ_PATH not in routes:
                         raise RuntimeError("Settings door unavailable")
-                reply = _common._request(_PATH)
+                reply = _common._settings_request(_READ_PATH, {})
             except RuntimeError:
                 reply = {}
             GLib.idle_add(complete, reply, field, desired, patch_reply)
