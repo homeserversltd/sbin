@@ -110,7 +110,7 @@ def _state_changed_since(board, task_id, state, event_through):
     target_status = {
         'claimed': 'running', 'completed': 'done', 'archived': 'archived',
         'scheduled': 'scheduled', 'promoted_manual': 'ready', 'specified': 'todo',
-        'claim_rejected': 'todo', 'descendant_invalidated': 'todo',
+        'descendant_invalidated': 'todo', 'block_loop_detected': 'triage',
         'review_requested': 'review',
     }
     with sqlite3.connect(decision.board_db_path(board).as_uri() + '?mode=ro', uri=True) as source:
@@ -124,6 +124,11 @@ def _state_changed_since(board, task_id, state, event_through):
                 payload = {}
             if kind == 'assigned':
                 if payload.get('from') != payload.get('assignee'):
+                    return True
+            elif kind == 'claim_rejected':
+                # The producer emits this even if its ready-only UPDATE
+                # matched no row; only a saved ready state could be demoted.
+                if status == 'ready':
                     return True
             elif kind == 'dependency_wait':
                 if (payload.get('demoted') or payload.get('source_status')) and status != 'todo':
