@@ -255,11 +255,10 @@ def _background(payload):
             os.dup2(null.fileno(), sys.stdout.fileno())
         for _ in range(10):
             before = _events(payload)
-            result = run(payload, locked=True)
-            if not result['ok']:
-                break
-            swept = [row['board'] for row in result['boards']]
-            if not any(_event(board) != before.get(board) for board in swept):
+            run(payload, locked=True)
+            # Include boards observed at the start even if the sweep skipped
+            # them as idle or blocked, and check events after failed actions.
+            if not any(_event(board) != event for board, event in before.items()):
                 break
 
 
