@@ -13,7 +13,8 @@
     "notifications",
     "ssh",
     "samba",
-    "gtk-settings-shell"
+    "gtk-settings-shell",
+    "installed-fonts"
   ],
   "sclerite": {
     "name": "all",

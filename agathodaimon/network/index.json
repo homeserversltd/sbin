@@ -26,7 +26,8 @@
     "tailscaled",
     "kea-dhcp",
     "lan-device-identity",
-    "house-ca"
+    "house-ca",
+    "default-gateway"
   ],
   "sclerite": {
     "name": "all",

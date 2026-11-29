@@ -13,6 +13,8 @@
     "xenia-guest-register",
     "restartable-services",
     "household-notification-ledger",
-    "harmonia-module-profile"
+    "harmonia-module-profile",
+    "appliance-config",
+    "appliance-system-summary"
   ]
 }
