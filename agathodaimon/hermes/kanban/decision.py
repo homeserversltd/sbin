@@ -15,6 +15,9 @@ DEFAULT_HERMES_PROFILE = "default"
 def hermes_home():
     return Path(os.environ.get("CADUCEUS_HERMES_HOME", "/home/hermes/.hermes"))
 
+def kanban_home():
+    return Path(os.environ.get("CADUCEUS_HERMES_KANBAN_HOME", "/var/lib/hermes-kanban"))
+
 def hermes_cli():
     return os.environ.get("CADUCEUS_HERMES_CLI", "/home/hermes/.local/bin/hermes")
 
@@ -23,10 +26,10 @@ def load_cfg():
 
 def board_db_path(board):
     if board == "default":
-        return hermes_home() / "kanban.db"
+        return kanban_home() / "kanban.db"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", board):
         raise ValueError("invalid board")
-    return hermes_home() / "kanban" / "boards" / board / "kanban.db"
+    return kanban_home() / "kanban" / "boards" / board / "kanban.db"
 
 def read_hermes_kanban_policy(cfg: dict) -> dict[str, Any]:
     path = Path(cfg.get("paths", {}).get("hermes_config", str(hermes_home() / "config.yaml")))

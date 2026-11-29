@@ -20,6 +20,7 @@ NO_ACTION = {'hold-record-state', 'noop', 'skip', 'inspect-running-do-not-steal-
 def _cli(*args):
     home = decision.hermes_home()
     env = {'HOME': str(home.parent), 'HERMES_HOME': str(home),
+           'HERMES_KANBAN_HOME': str(decision.kanban_home()),
            'PATH': '/usr/local/bin:/usr/bin:/bin',
            'HERMES_PROFILE': 'default', 'PYTHONDONTWRITEBYTECODE': '1'}
     return subprocess.run([decision.hermes_cli(), '-p', 'default', *args],
@@ -63,7 +64,7 @@ def _board_available(home, board):
 
 
 def _failure_count(board, ok):
-    path = decision.hermes_home() / 'kanban' / 'beat.sqlite3'
+    path = decision.kanban_home() / 'kanban' / 'beat.sqlite3'
     with sqlite3.connect(path) as con:
         con.execute('create table if not exists beat_failures (board text primary key, consecutive integer not null)')
         previous = con.execute('select consecutive from beat_failures where board = ?', (board,)).fetchone()
@@ -75,7 +76,7 @@ def _failure_count(board, ok):
 
 
 def _mentor(board, snapshot):
-    path = decision.hermes_home() / 'kanban' / 'beat.sqlite3'
+    path = decision.kanban_home() / 'kanban' / 'beat.sqlite3'
     running = {t['id']: int(t.get('started_at') or t.get('created_at') or 0)
                for t in snapshot['active_tasks'] if t.get('status') == 'running'}
     if not path.exists() and not running:
@@ -123,17 +124,18 @@ def _beat(board, dry):
 
 def run(payload):
     home = decision.hermes_home()
+    kanban_home = decision.kanban_home()
     response = {'ok': True, 'boards': [], 'beats': 0, 'event_through': None,
                 'mutationPerformed': False, 'firstMissingSignal': 'none'}
-    if not home.is_dir() or not (home / 'config.yaml').is_file() or not Path(decision.hermes_cli()).is_file():
+    if not home.is_dir() or not (home / 'config.yaml').is_file() or not Path(decision.hermes_cli()).is_file() or not kanban_home.is_dir():
         response.update(ok=False, firstMissingSignal='hermes-kanban-hermes-absent')
         return response
     dry = payload.get('dry_run') is True
     board = payload.get('board')
-    if board is not None and not _board_available(home, board):
+    if board is not None and not _board_available(kanban_home, board):
         response.update(ok=False, firstMissingSignal='hermes-kanban-board-list-failed')
         return response
-    lock = home / 'kanban' / 'beat.lock'
+    lock = kanban_home / 'kanban' / 'beat.lock'
     handle = None
     try:
         if dry:
@@ -151,7 +153,7 @@ def run(payload):
         if board is not None:
             boards = [board]
         elif dry:
-            boards = _read_boards(home)
+            boards = _read_boards(kanban_home)
         else:
             p = _cli('kanban', 'boards', 'list', '--json')
             try:

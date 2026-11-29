@@ -20,7 +20,7 @@ def main(arguments=None):
         if pwd.getpwuid(os.geteuid()).pw_name == user:
             receipt = runner.run(request.payload)
         else:
-            env_names = ('CADUCEUS_HERMES_USER', 'CADUCEUS_HERMES_HOME', 'CADUCEUS_HERMES_CLI')
+            env_names = ('CADUCEUS_HERMES_USER', 'CADUCEUS_HERMES_HOME', 'CADUCEUS_HERMES_CLI', 'CADUCEUS_HERMES_KANBAN_HOME')
             assignments = [f'{key}={os.environ[key]}' for key in env_names if key in os.environ]
             cmd = ['sudo', '-n', '-u', user, 'env', *assignments, sys.executable, '-B', str(Path(runner.__file__).resolve())]
             proc = subprocess.run(cmd, input=json.dumps(request.payload), text=True, capture_output=True)

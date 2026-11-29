@@ -13,6 +13,7 @@ from urllib.request import ProxyHandler, build_opener
 
 from agathodaimon import _envelope
 from agathodaimon._deed import send
+from agathodaimon.hermes.kanban import decision
 from agathodaimon.lib.receipts.index import emit
 
 KEY = "kanban.dispatch_in_gateway"
@@ -25,6 +26,7 @@ class Refusal(Exception):
 
 def _run_cli(user, home, cli, *args):
     env = {"HOME": str(home.parent), "HERMES_HOME": str(home),
+           "HERMES_KANBAN_HOME": str(decision.kanban_home()),
            "PATH": "/usr/local/bin:/usr/bin:/bin"}
     argv = [str(cli), *args]
     if pwd.getpwuid(os.geteuid()).pw_name != user:
@@ -151,7 +153,8 @@ def main(arguments=None):
         user = os.environ.get("CADUCEUS_HERMES_USER", "hermes")
         home = Path(os.environ.get("CADUCEUS_HERMES_HOME", "/home/hermes/.hermes"))
         cli = Path(os.environ.get("CADUCEUS_HERMES_CLI", "/home/hermes/.local/bin/hermes"))
-        if not home.is_dir() or not cli.is_file() or not os.access(cli, os.X_OK) or not ((home / "config.yaml").is_file() or (home / "kanban.db").is_file()):
+        kanban_home = decision.kanban_home()
+        if not home.is_dir() or not kanban_home.is_dir() or not cli.is_file() or not os.access(cli, os.X_OK) or not ((home / "config.yaml").is_file() or (kanban_home / "kanban.db").is_file()):
             raise Refusal("hermes-kanban-hermes-absent")
         _observe(receipt, user, home, cli)
         if position is not None:
