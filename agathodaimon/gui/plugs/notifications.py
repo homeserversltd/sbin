@@ -18,6 +18,7 @@ from ._common import CADUCEUS_URL, _receipt_ok, _refusal_signal, build_settings_
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
 NOTIFICATIONS_DOOR = "/api/v1/notifications"
+_HOUSE_CA_STATUS_DOOR = "/api/v1/network/house-ca/status-the-house-ca-root-and-leaf-certificates-and-their-validity"
 SCHEMA_ID = "caduceus.notifications.v1"
 SCHEMA_DOOR = f"/api/v1/schema/{SCHEMA_ID}"
 
@@ -93,6 +94,28 @@ def _get_json(path: str, base: str = CADUCEUS_URL) -> tuple[int, dict[str, Any] 
         limit = 16 * 1024 * 1024 if path == "/api/v1/ruyi" else 256 * 1024
         raw = response.read(limit + 1)
     if len(raw) > limit:
+        raise ValueError("response too large")
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("response is not an object")
+    return status, value
+
+
+def _post_json(path: str, payload: dict[str, Any], base: str = CADUCEUS_URL) -> tuple[int, dict[str, Any] | None]:
+    request = urllib.request.Request(
+        base + path, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        response = opener.open(request, timeout=4)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        status = response.code
+        if status in (404, 405, 501):
+            return status, None
+        raw = response.read(256 * 1024 + 1)
+    if len(raw) > 256 * 1024:
         raise ValueError("response too large")
     value = json.loads(raw)
     if not isinstance(value, dict):
@@ -218,7 +241,7 @@ def _read_trust() -> dict[str, Any] | None:
     trust = {"state": "unavailable", "fingerprint": "", "gateway_fingerprint": "",
              "server": "", "message": "Your HomeServer could not be reached."}
     try:
-        status, own = _get_json("/api/v1/cert/status")
+        status, own = _post_json(_HOUSE_CA_STATUS_DOOR, {})
         if status >= 400 or not own or own.get("ok") is False:
             return trust
         if _text(own.get("role")).lower() == "homeserver":
@@ -243,7 +266,7 @@ def _read_trust() -> dict[str, Any] | None:
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             return trust
         trust["server"] = f"{gateway}:{port}"
-        status, remote = _get_json("/api/v1/cert/status", f"http://{trust['server']}")
+        status, remote = _post_json(_HOUSE_CA_STATUS_DOOR, {}, f"http://{trust['server']}")
         if status >= 400 or not remote or remote.get("ok") is False:
             return trust
         served = _text(remote.get("ca_fingerprint"))
