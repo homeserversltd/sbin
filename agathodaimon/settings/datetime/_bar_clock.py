@@ -14,6 +14,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import WriteError, write
 
 FORMATS = {
@@ -181,19 +182,36 @@ def _write_format(home: Path, name: str) -> dict:
     document = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
     payload = (document + "\n").encode("utf-8", errors="backslashreplace")
 
-    def reload_bar():
-        argv = ["/usr/bin/pkill", "-USR2", "-u", str(os.geteuid()), "-x", "waybar"]
-        attempt = subprocess.run(argv, capture_output=True, timeout=3, check=False)
-        result["commands"].append({"argv": argv, "returncode": attempt.returncode})
-        if attempt.returncode not in (0, 1):
-            raise ValueError("datetime-waybar-reload-failed")
-        result["waybar_reload"] = "signalled" if attempt.returncode == 0 else "no-bar-signalled"
+    def refresh_bar():
+        runtime = f"/run/user/{os.geteuid()}"
+        env = dict(os.environ, XDG_RUNTIME_DIR=runtime,
+                   DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
+
+        def run_systemctl(argv):
+            try:
+                attempt = nidus_run(argv, timeout=1.5, env=env)
+            except subprocess.TimeoutExpired as error:
+                result["commands"].append({"argv": argv, "returncode": None})
+                raise ValueError("datetime-waybar-restart-failed") from error
+            result["commands"].append({"argv": argv, "returncode": attempt.returncode})
+            return attempt
+
+        active = systemctl("--user", "is-active", "hs-waybar.service", runner=run_systemctl)
+        if active.returncode in (3, 4):
+            result["waybar_reload"] = "no-bar"
+            return
+        if active.returncode != 0:
+            raise ValueError("datetime-waybar-restart-failed")
+        attempt = systemctl("--user", "restart", "hs-waybar.service", runner=run_systemctl)
+        if attempt.returncode != 0:
+            raise ValueError("datetime-waybar-restart-failed")
+        result["waybar_reload"] = "restarted"
 
     def verify():
         if _match(_read(path, finite_numbers=True)) != name:
             raise ValueError("datetime-bar-clock-readback-failed")
 
-    parts = write([{"path": path, "candidate": payload}], verify=verify, reload=reload_bar)
+    parts = write([{"path": path, "candidate": payload}], verify=verify, reload=refresh_bar)
     return dict(result, changed=parts["changed"])
 
 
