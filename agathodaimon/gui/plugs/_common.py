@@ -1002,6 +1002,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             changed_signal = "value-changed"
         elif kind == "program":
             row = Adw.ComboRow(title=title, model=Gtk.StringList.new(["More programs…"]))
+            row.set_use_markup(True)
             data = programs[field] = {"row": row, "values": [more], "icons": [None], "offered": [], "details": {}}
             undo = Gtk.Button.new_from_icon_name("edit-undo-symbolic")
             undo.add_css_class("flat")
@@ -1028,7 +1029,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                     box = separator.get_next_sibling()
                     image = box.get_first_child()
                     label = image.get_next_sibling()
-                    position = item.get_position()
+                    position = item.get_position() if _factory is data.get("list_factory") else data["row"].get_selected()
                     separator.set_visible(position == len(data["values"]) - 1 and position > 0 and _factory is data.get("list_factory"))
                     icon = data["icons"][position] if position < len(data["icons"]) else None
                     if isinstance(icon, str) and icon.startswith("/"):
@@ -1049,6 +1050,11 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             getters[field] = lambda item=row, data=data: data["values"][item.get_selected()] if 0 <= item.get_selected() < len(data["values"]) else None
             setters[field] = lambda value, item=row, data=data: item.set_selected(data["values"].index(value) if value in data["values"] else Gtk.INVALID_LIST_POSITION)
             undo.connect("clicked", lambda _button, key=field: begin_program_mutation(key, None))
+            def activate_single(_row: Any, key: str = field) -> None:
+                if (state["hydrated"] and key not in pending and key not in readonly_signals
+                        and len(programs[key]["values"]) == 1):
+                    open_more(key)
+            row.connect("activated", activate_single)
             changed_signal = "notify::selected"
         elif kind == "combo":
             options = spec["options"]
@@ -1277,6 +1283,17 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                 data["values"] = [item["value"] for item in entries] + [more]
                 data["icons"] = [item.get("icon") for item in entries] + [None]
                 data["row"].set_model(Gtk.StringList.new([item["label"] for item in entries] + ["More programs…"]))
+                # Adwaita's current-item list exposes the underlying selection.
+                # Permit no current program instead of auto-selecting the sentinel.
+                for view in _children_of_type(data["row"], Gtk.ListView):
+                    model = view.get_model()
+                    if isinstance(model, Gtk.NoSelection):
+                        filtered = model.get_model()
+                        if isinstance(filtered, Gtk.SelectionFilterModel):
+                            selection = filtered.get_model()
+                            if isinstance(selection, Gtk.SingleSelection):
+                                selection.set_autoselect(False)
+                                selection.set_can_unselect(True)
                 data["row"].set_activatable(True)
                 fallback = detail.get("fell_back_from")
                 if isinstance(fallback, dict) and fallback.get("label") and detail.get("name"):
@@ -1371,7 +1388,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                     # its resolver decides whether that value may move the knob.
                     if not lost_slider:
                         setters[field](value)
-                    state["values"][field] = value if slider else getters[field]()
+                    state["values"][field] = value if slider or field in programs else getters[field]()
                 actual = slider.wire_value(value) if slider is not None and value is not None else value
                 if readonly_signal:
                     show_readonly(field, readonly_signal)
