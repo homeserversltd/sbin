@@ -1621,6 +1621,8 @@ _DICTATE_STOP_SECONDS = 3
 
 
 _DICTATE_ROSTER_DOOR = "/api/v1/ruyi"
+_DICTATE_ROSTER_NOUN = "network/ruyi-staff-roster"
+_DICTATE_ROSTER_VERB = "list-the-ruyi-staves-of-the-lan-with-their-trust-by-reading-the-store-and-sweeping-the-peers"
 _DICTATE_ROSTER_SECONDS = 3
 _DICTATE_ROSTER_LIMIT = 4 * 1024 * 1024
 _DICTATE_PROMPT = "transcribe the speech with proper punctuation and capitalization."
@@ -1686,38 +1688,55 @@ def _dictate_speech_server(environment: Mapping[str, str], tools: Mapping[str, s
         curl = shutil.which("curl", path=environment["PATH"])
         if curl is None:
             raise FaceError("ruyi-roster-client-unavailable")
-        process = _dictate_spawn(
-            [curl, "--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", str(_DICTATE_ROSTER_SECONDS),
-             "--max-filesize", str(_DICTATE_ROSTER_LIMIT), "--url", seat],
-            environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        )
+        def ask(url: str, named: bool) -> tuple[bytes, int]:
+            argv = [curl, "--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", str(_DICTATE_ROSTER_SECONDS),
+                    "--max-filesize", str(_DICTATE_ROSTER_LIMIT)]
+            if named:
+                argv += ["--header", "Content-Type: application/json", "--data", "{}", "--write-out", "\n%{http_code}"]
+            process = _dictate_spawn(argv + ["--url", url], environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+            try:
+                output, _ = process.communicate(timeout=_DICTATE_ROSTER_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise FaceError("ruyi-roster-timeout")
+            if process.returncode and not (named and process.returncode == 22):
+                signal_name = "ruyi-roster-timeout" if process.returncode == 28 else "ruyi-roster-unreachable"
+                raise FaceError(signal_name)
+            return output, process.returncode
+
+        named_url = seat.removesuffix(_DICTATE_ROSTER_DOOR) + f"/api/v1/{_DICTATE_ROSTER_NOUN}/{_DICTATE_ROSTER_VERB}"
+        output, code = ask(named_url, True)
+        body, separator, status = output.rpartition(b"\n")
         try:
-            output, _ = process.communicate(timeout=_DICTATE_ROSTER_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate()
-            raise FaceError("ruyi-roster-timeout")
-        if process.returncode:
-            signal_name = "ruyi-roster-timeout" if process.returncode == 28 else "ruyi-roster-unreachable"
-            raise FaceError(signal_name)
-        try:
-            roster = json.loads(output) if len(output) <= _DICTATE_ROSTER_LIMIT else None
+            roster = json.loads(body) if not code and separator and status == b"200" and len(body) <= _DICTATE_ROSTER_LIMIT else None
         except (ValueError, UnicodeError):
             roster = None
-        if not isinstance(roster, dict):
+        stop = roster.get("stop") if isinstance(roster, dict) else None
+        named_good = (isinstance(roster, dict) and roster.get("schema") == "caduceus.staff.receipt.v1"
+                      and isinstance(stop, dict) and stop.get("noun") == _DICTATE_ROSTER_NOUN
+                      and stop.get("verb") == _DICTATE_ROSTER_VERB and isinstance(roster.get("staves"), list))
+        if not named_good:
+            output, _ = ask(seat, False)
+            try:
+                roster = json.loads(output) if len(output) <= _DICTATE_ROSTER_LIMIT else None
+            except (ValueError, UnicodeError):
+                roster = None
+            if not isinstance(roster, dict):
+                raise FaceError("ruyi-roster-malformed")
+            schema = roster.get("schema")
+            if schema == "caduceus.staff.receipt.v1":
+                stop = roster.get("stop")
+                matches = (isinstance(stop, dict)
+                           and stop.get("noun") == _DICTATE_ROSTER_DOOR.removeprefix("/api/v1/")
+                           and stop.get("verb") == "")
+            else:
+                matches = schema == "caduceus.ruyi.v1"
+            if not matches or not isinstance(roster.get("staves"), list):
+                raise FaceError("ruyi-roster-malformed")
+        if not isinstance(roster, dict) or ("ok" in roster and roster["ok"] is not True):
             raise FaceError("ruyi-roster-malformed")
-        schema = roster.get("schema")
-        if schema == "caduceus.staff.receipt.v1":
-            stop = roster.get("stop")
-            matches = (isinstance(stop, dict)
-                       and stop.get("noun") == _DICTATE_ROSTER_DOOR.removeprefix("/api/v1/")
-                       and stop.get("verb") == "")
-        else:
-            matches = schema == "caduceus.ruyi.v1"
-        if (not matches or ("ok" in roster and roster["ok"] is not True)
-                or not isinstance(roster.get("staves"), list)):
-            raise FaceError("ruyi-roster-malformed")
-        # GET serves only live responders; neither timestamps nor the stored perspective select a service.
+        # Neither timestamps nor the stored perspective select a service.
         for stave in roster["staves"]:
             if not isinstance(stave, dict):
                 raise FaceError("ruyi-roster-malformed")
