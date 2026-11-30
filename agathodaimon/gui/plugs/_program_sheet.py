@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk
+from gi.repository import Adw, Gdk, Gio, Gtk
 
 
 class _ProgramSheet:
@@ -109,7 +109,7 @@ class _ProgramSheet:
         image, name, comment, tick = item._program_parts
         icon = program.get("icon")
         if icon and os.path.isabs(icon):
-            image.set_from_file(icon)
+            image.set_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(icon)))
         else:
             image.set_from_icon_name(icon or "application-x-executable-symbolic")
         name.set_text(program.get("label") or "")
@@ -203,8 +203,8 @@ class _ProgramSheet:
         proposing = [False]
 
         def update(*_):
-            value, cmd = name_row.get_text().strip(), command_row.get_text().strip()
-            button.set_sensitive(bool(value and cmd) and len(value) <= 80 and len(cmd) <= 1024)
+            value, cmd = name_row.get_text(), command_row.get_text()
+            button.set_sensitive(bool(value.strip() and cmd.strip()) and len(value) <= 80 and len(cmd) <= 1024)
 
         def name_changed(*_):
             if not proposing[0]:
