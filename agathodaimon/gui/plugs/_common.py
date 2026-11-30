@@ -189,6 +189,7 @@ def _read_gate_status(timeout: int = 30) -> dict[str, Any]:
 
 
 _DOOR_LIST = "/api/v1/appliance/caduceus-doors/read-the-door-route-list-of-the-active-profile"
+_SETTINGS_TIMEOUTS = {"display": 180}
 
 
 def _settings_request(path: str, payload: dict[str, Any], timeout: float = 30) -> dict[str, Any]:
@@ -243,21 +244,21 @@ def _read_settings(family: str, required_route: str | None = None) -> dict[str, 
     path = f'/api/v1/settings/{family}'
     if required_route is not None:
         try:
-            doors = _request('/api/v1/doors') if family == 'display' else _settings_request(_DOOR_LIST, {})
+            doors = _settings_request(_DOOR_LIST, {})
         except RuntimeError as error:
             raise RuntimeError(f'missing door: {required_route} (discovery failed: {error})') from error
         routes = doors.get('routes')
         if not isinstance(routes, list) or required_route not in routes:
             raise RuntimeError(f'missing door: {required_route}')
-    return _request(path) if family == 'display' else _settings_request(f'{path}/read', {})
+    return _settings_request(f'{path}/read', {}, timeout=_SETTINGS_TIMEOUTS.get(family, 30))
 
 
 def _write_settings(family: str, field: str, value: Any, door: str | None = None,
-                    mutation_method: str = 'PATCH') -> dict[str, Any]:
+                    mutation_method: str = 'PATCH', *, action: bool = False) -> dict[str, Any]:
     path = f'/api/v1/settings/{family}'
-    if family == 'display':
-        return _request(path, mutation_method, {field: value})
-    return _settings_request(door, {}) if door is not None else _settings_request(f'{path}/set', {field: value})
+    return _settings_request(door if door is not None else f'{path}/set',
+                             {} if door is not None and action else {field: value},
+                             timeout=_SETTINGS_TIMEOUTS.get(family, 30))
 
 
 def _signal(receipt: dict[str, Any]) -> str:
@@ -1462,7 +1463,8 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
         def write() -> tuple[dict[str, Any] | None, str]:
             try:
                 door = next((spec.get("door") for spec in specs if spec["field"] == field), None)
-                return _write_settings(family, field, value, door, mutation_method), ""
+                return _write_settings(family, field, value, door, mutation_method,
+                                       action=field in action_buttons), ""
             except _HTTPRefusal as refusal:
                 return None, str(refusal)
 

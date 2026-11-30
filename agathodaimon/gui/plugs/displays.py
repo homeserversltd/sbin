@@ -10,8 +10,8 @@ SPECS=[
  {"field":"orientation","title":"Orientation","kind":"choice"},
  {"field":"brightness","title":"Brightness (%)","kind":"spin","minimum":0,"maximum":100,"step":1,"absent":"Not available on this TV yet"},
  {"field":"night_light","title":"Night light","kind":"switch","absent":"Not available on this TV yet"},
- {"field":"hdr","title":"HDR","kind":"switch","absent":"This display doesn't report HDR"},
- {"field":"adaptive_sync","title":"Adaptive sync","kind":"switch","absent":"This display doesn't report adaptive sync"},
+ {"field":"hdr","title":"HDR","kind":"switch","door":"/api/v1/settings/display/hdr/set","absent":"This display doesn't report HDR"},
+ {"field":"adaptive_sync","title":"Adaptive sync","kind":"switch","door":"/api/v1/settings/display/adaptive-sync/set","absent":"This display doesn't report adaptive sync"},
  {"field":"overscan","title":"Overscan","kind":"spin","minimum":0,"maximum":100,"absent":"Not available on this TV yet"},
 ]
 
