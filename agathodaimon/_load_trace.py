@@ -251,15 +251,17 @@ def _load_seat(schema_id: str, base: str) -> dict[str, Any]:
             _SCHEMA_CACHE.move_to_end(schema_id)
             return cached
     request = UrlRequest(
-        f"{base}/api/v1/schema/{schema_id}",
-        headers={"Accept": "application/json"},
-        method="GET",
+        f"{base}/api/v1/appliance/caduceus-schema-registry/read-one-schema-seat-by-its-id",
+        data=json.dumps({"id": schema_id}).encode("utf-8"),
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+        method="POST",
     )
     with urlopen(request, timeout=2.0) as response:
         raw = response.read(64 * 1024 + 1)
     if len(raw) > 64 * 1024:
         raise ValueError("schema-seat-too-large")
-    seat = json.loads(raw.decode("utf-8"))
+    answer = json.loads(raw.decode("utf-8"))
+    seat = answer.get("seat") if isinstance(answer, dict) and answer.get("ok") is True else None
     if not isinstance(seat, dict) or seat.get("schema") != schema_id:
         raise ValueError("schema-seat-identity-mismatch")
     with _SCHEMA_LOCK:
