@@ -334,7 +334,7 @@ def read_model() -> dict[str, Any]:
 def _trust_fetch(server: str, renew: bool, prompt: Callable[[], str | None]) -> str:
     def post() -> tuple[int, dict[str, Any]]:
         request = urllib.request.Request(
-            CADUCEUS_URL + "/api/v1/cert/trust-fetch",
+            CADUCEUS_URL + "/api/v1/network/house-ca/install-the-house-ca-trust-bundle-fetched-from-a-named-peer-by-its-server",
             data=json.dumps({"server": server, "platform": "linux", "renew": renew}).encode("utf-8"),
             headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()}, method="POST")
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -392,6 +392,7 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
         "accept": "/api/v1/appliance/household-notification-ledger/admit-one-house-link-up-notification-by-its-id",
         "hide": "/api/v1/appliance/household-notification-ledger/set-one-household-notification-hidden-on-by-its-id",
         "unhide": "/api/v1/appliance/household-notification-ledger/set-one-household-notification-hidden-off-by-its-id",
+        "dismiss": "/api/v1/appliance/household-notification-ledger/retire-one-household-notification-from-view-by-its-id",
     }
     if verb in named_doors:
         path = named_doors[verb]
