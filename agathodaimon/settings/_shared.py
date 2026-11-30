@@ -32,19 +32,6 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "datetime": ("timezone", "ntp_enabled", "automatic_timezone", "time_format", "local_time"),
 }
 
-MIME_KEYS = {
-    "browser": ("x-scheme-handler/http", "x-scheme-handler/https"),
-    "mail": ("x-scheme-handler/mailto",),
-    "calendar": ("text/calendar",),
-    "music": ("audio/mpeg", "audio/ogg", "audio/*"),
-    "video": ("video/mp4", "video/*"),
-    "photos": ("image/jpeg", "image/png", "image/*"),
-    "text_editor": ("text/plain",),
-    "terminal": ("application/x-terminal",),
-    "file_manager": ("inode/directory",),
-}
-
-
 OWNER_USER = "owner"
 OWNER_HOME = Path("/home/owner")
 OWNER_SESSION_TOOLS = {"pactl", "wpctl", "hyprctl", "dunstctl", "xdg-settings", "gsettings", "pw-play", "paplay"}
@@ -407,28 +394,6 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
         require("dunstctl",field); val="true" if boolean(value,field) else "false"; cmd=["dunstctl","set-paused",val]; good,_,result=command(cmd); receipt.commands.append({"argv":cmd,"returncode":result.returncode})
         if not good: raise ValueError("command-failed:do_not_disturb")
         return
-    if kind == "default-apps":
-        app=str(scalar(value,field)); path=paths()[kind]
-        if field=="browser":
-            require("xdg-settings",field)
-            for scheme in ("http","https"):
-                cmd=["xdg-settings","set","default-url-scheme-handler",scheme,app]; good,_,result=command(cmd); receipt.commands.append({"argv":cmd,"returncode":result.returncode})
-                if not good: raise ValueError("command-failed:browser")
-        lines=ini_read(path); lines="".join(lines).splitlines(keepends=True)
-        try: start=next(i for i,line in enumerate(lines) if line.strip()=="[Default Applications]")
-        except StopIteration:
-            if lines and not lines[-1].endswith("\n"): lines[-1]+="\n"
-            lines.extend(["\n","[Default Applications]\n"]); start=len(lines)-1
-        end=start+1
-        while end<len(lines) and not lines[end].lstrip().startswith("["): end+=1
-        section=lines[start:end]
-        for i,line in enumerate(section):
-            for mime in MIME_KEYS[field]:
-                if line.startswith(mime+"="): section[i]=f"{mime}={app};\n"
-        present={line.split("=",1)[0] for line in section if "=" in line}
-        for mime in MIME_KEYS[field]:
-            if mime not in present: section.append(f"{mime}={app};\n")
-        lines[start:end]=section; receipt.replace(path,"".join(lines).encode()); return
     raise ValueError("unsupported:"+field)
 
 

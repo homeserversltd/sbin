@@ -1,12 +1,12 @@
 """Set default-apps settings."""
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
-from agathodaimon.settings import _shared
+from agathodaimon.settings import _program_pick, _programs, _shared
 
 
 def main(argv=None):
     try:
-        request = read(known_fields=('browser', 'mail', 'calendar', 'music', 'video', 'photos', 'text_editor', 'terminal', 'file_manager'))
+        request = read(known_fields=_programs.ROWS)
         source = request.value.get("payload", {}) if request.envelope else request.value
         if not isinstance(source, dict):
             source = {}
@@ -20,7 +20,10 @@ def main(argv=None):
             receipt = _shared.Receipt("default-apps", list(changes))
             try:
                 for field, value in changes.items():
-                    _shared.set_value("default-apps", field, value, receipt)
+                    if value is not None and not isinstance(value, str):
+                        raise ValueError(f"invalid:{field}:type")
+                for field, value in changes.items():
+                    _program_pick.pick(field, value, receipt)
                 result = receipt.finish(True, receipt.changed)
             except Exception as error:
                 receipt.restore_backups()
