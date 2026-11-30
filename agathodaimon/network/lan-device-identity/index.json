@@ -1,5 +1,6 @@
 {
   "children": [
+    "add-one-device-identity-with-its-reservation-and-dns-name-by-its-mac-hostname-and-ip-or-auto-ip",
     "verify-whether-a-device-identity-would-take-by-its-mac-hostname-and-ip-without-writing"
   ]
 }
