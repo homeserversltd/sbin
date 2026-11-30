@@ -56,9 +56,9 @@ def pick(row: str, program_id: str | None, receipt) -> None:
     primary = spec["primary"]
     if program_id is not None:
         app = _programs.probe("check", {"id": program_id})
-        if not app.get("loads") or (app.get("no_display") and not app.get("ours")):
-            raise ValueError("program-not-installed:" + row)
         supported = set(app.get("types", []))
+        if not app.get("loads") or (app.get("no_display") and not app.get("ours") and primary not in supported):
+            raise ValueError("program-not-installed:" + row)
     else:
         supported = set()
     registered = []
