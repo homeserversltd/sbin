@@ -18,6 +18,10 @@ from ._common import CADUCEUS_URL, _receipt_ok, _refusal_signal, build_settings_
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
 NOTIFICATIONS_DOOR = "/api/v1/notifications"
+_PENDING_NOTIFICATIONS_DOOR = (
+    "/api/v1/appliance/household-notification-ledger/"
+    "list-the-pending-household-notifications-by-reading-the-ledger-or-asking-the-gateway"
+)
 _HOUSE_CA_STATUS_DOOR = "/api/v1/network/house-ca/status-the-house-ca-root-and-leaf-certificates-and-their-validity"
 SCHEMA_ID = "caduceus.notifications.v1"
 SCHEMA_DOOR = f"/api/v1/schema/{SCHEMA_ID}"
@@ -142,21 +146,11 @@ def _read_notifications_model() -> dict[str, Any]:
         "message": "Notifications are unavailable. Try again.", "admin_mode": False,
     }
     try:
-        status, receipt = _get_json(NOTIFICATIONS_DOOR)
-        if receipt is not None and receipt.get("schema") == "caduceus.staff.receipt.v1":
-            stop = receipt.get("stop")
-            matches = (isinstance(stop, dict)
-                       and stop.get("noun") == NOTIFICATIONS_DOOR.removeprefix("/api/v1/")
-                       and stop.get("verb") == "")
-        else:
-            # Only the former form uses this public seat; an absent seat keeps
-            # the primitive reader on older profiles.
-            schema_status, seat = _get_json(SCHEMA_DOOR)
-            matches = receipt is not None and receipt.get("schema") in (None, SCHEMA_ID) and (
-                schema_status in (404, 405, 501) or (
-                    schema_status < 400 and seat is not None and seat.get("schema", seat.get("$id")) == SCHEMA_ID
-                )
-            )
+        status, receipt = _post_json(_PENDING_NOTIFICATIONS_DOOR, {})
+        noun, verb = _PENDING_NOTIFICATIONS_DOOR.removeprefix("/api/v1/").rsplit("/", 1)
+        stop = receipt.get("stop") if receipt is not None else None
+        matches = (receipt is not None and receipt.get("schema") == "caduceus.staff.receipt.v1"
+                   and isinstance(stop, dict) and stop.get("noun") == noun and stop.get("verb") == verb)
         if status in (404, 405, 501):
             model.update(state="empty", pending_count=0, message="No household notifications.")
             return model
@@ -339,7 +333,7 @@ def _trust_fetch(server: str, renew: bool, prompt: Callable[[], str | None]) -> 
             headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()}, method="POST")
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            response = opener.open(request, timeout=30)
+            response = opener.open(request, timeout=330)
         except urllib.error.HTTPError as error:
             response = error
         with response:
