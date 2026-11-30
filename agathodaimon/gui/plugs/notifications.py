@@ -392,8 +392,8 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
         path = named_doors[verb]
         data = json.dumps({"id": ident}).encode("utf-8")
     else:
-        path = f"{NOTIFICATIONS_DOOR}/{urllib.parse.quote(ident, safe='')}/{urllib.parse.quote(verb, safe='')}"
-        data = b"{}"
+        path = "/api/v1/appliance/household-notification-ledger/act-on-one-pending-household-notification-by-its-id-and-verb"
+        data = json.dumps({"id": ident, "verb": verb, "fields": {}}).encode("utf-8")
 
     def post() -> tuple[int, dict[str, Any]]:
         request = urllib.request.Request(
