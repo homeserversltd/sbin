@@ -1,17 +1,21 @@
-"""Read default-apps settings."""
+"""Read default-apps settings through the owner's platform."""
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
-from agathodaimon.settings import _options, _shared
+from agathodaimon.settings import _programs
 
 
 def main(argv=None):
     try:
         request = read(known_fields=())
-        values = _shared.get_values("default-apps")
+        answer = _programs.read_programs()
+        rows = answer["rows"]
         result = {
             "ok": True,
-            "values": values,
-            "options": _options.options("default-apps", current_values=values),
+            "values": {row: rows[row]["value"] for row in _programs.ROWS},
+            "options": {row: rows[row]["options"] for row in _programs.ROWS if rows[row]["options"]},
+            "details": {row: rows[row]["details"] for row in _programs.ROWS},
+            "applications": answer["applications"],
+            "native_tool": _programs.native_tool(),
             "mutationPerformed": False,
         }
         result = attach(result, request)

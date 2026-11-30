@@ -4,7 +4,6 @@ from __future__ import annotations
 import configparser
 import json
 import re
-import shlex
 from pathlib import Path
 
 from agathodaimon import _seat
@@ -154,56 +153,6 @@ def _themes():
     return {'icon_theme': _choices(icons), 'cursor_theme': _choices(cursors)}
 
 
-def _exec_basename(command):
-    lexer = shlex.shlex(command, posix=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ''
-    try:
-        program = lexer.get_token()
-    except ValueError:
-        return ''
-    return Path(program).name if program else ''
-
-
-def _applications(current_values=None):
-    result = {key: [] for key in _shared.MIME_KEYS}
-    current = current_values or {}
-    wanted = {current.get(field) for field in result}
-    current_labels = {}
-    seen = set()
-    for root in (_shared.home() / '.local/share/applications', Path('/usr/share/applications')):
-        if not root.is_dir():
-            continue
-        for path in sorted(root.rglob('*.desktop')):
-            desktop_id = '-'.join(path.relative_to(root).parts)
-            if desktop_id in seen:
-                continue
-            seen.add(desktop_id)
-            try:
-                entry = _ini(path, 'Desktop Entry')
-                if entry.get('Type') != 'Application':
-                    continue
-                label = entry.get('Name', '').strip()
-                # A current default can be named even when it is not a regular choice.
-                if desktop_id in wanted:
-                    current_labels[desktop_id] = label or _exec_basename(entry.get('Exec', ''))
-                if not label or entry.get('NoDisplay', '').lower() == 'true' or entry.get('Hidden', '').lower() == 'true':
-                    continue
-                mimes = set(entry.get('MimeType', '').split(';'))
-                categories = set(entry.get('Categories', '').split(';'))
-                for field, types in _shared.MIME_KEYS.items():
-                    if (field == 'terminal' and 'TerminalEmulator' in categories) or (field != 'terminal' and mimes.intersection(types)):
-                        result[field].append((desktop_id, label))
-            except (OSError, UnicodeError, configparser.Error):
-                continue
-    for field, entries in result.items():
-        desktop_id = current.get(field)
-        label = current_labels.get(desktop_id)
-        if label and all(value != desktop_id for value, _ in entries):
-            entries.append((desktop_id, label))
-    return {field: _choices(entries) for field, entries in result.items()}
-
-
 def _timezones():
     ok, text, _ = _shared.command(['timedatectl', 'list-timezones'])
     return _choices((zone, zone.replace('_', ' ')) for zone in text.splitlines()) if ok else []
@@ -219,9 +168,9 @@ def options(kind, *, current_values=None):
                      'time_format': lambda: _choices((('24h', '24-hour'), ('12h', '12-hour')))},
     }
     result = {}
-    if kind in ('appearance', 'default-apps'):
+    if kind == 'appearance':
         try:
-            result = _themes() if kind == 'appearance' else _applications(current_values)
+            result = _themes()
         except Exception:
             return {}
     else:

@@ -28,7 +28,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "energy": ("screen_off_seconds", "sleep_seconds", "power_button_action", "power_profile",
                "charge_limit", "battery_level", "battery_state", "lid_action"),
     "notifications": ("enabled", "do_not_disturb", "show_banners", "show_on_lock_screen", "sound_enabled"),
-    "default-apps": ("browser", "mail", "calendar", "music", "video", "photos", "text_editor", "terminal", "file_manager"),
+    "default-apps": ("browser", "mail", "calendar", "music", "video", "photos", "text_editor", "terminal", "file_manager", "archive_manager", "pdf_viewer"),
     "datetime": ("timezone", "ntp_enabled", "automatic_timezone", "time_format", "local_time"),
 }
 
@@ -242,12 +242,9 @@ def get_values(kind: str) -> dict[str, Any]:
         good, out, _ = command(["dunstctl", "is-paused"]); values["do_not_disturb"] = ("true" in out.lower()) if good else None
         for field in FIELDS[kind][2:]: values[field] = ini_get(lines, field)
     elif kind == "default-apps":
-        lines = ini_read(p[kind]); mapping = {}; active = False
-        for line in lines:
-            if line.strip().startswith("["): active = line.strip() == "[Default Applications]"
-            elif active and "=" in line and not line.lstrip().startswith("#"):
-                key, val = line.split("=", 1); mapping[key.strip()] = val.strip().rstrip(";")
-        for field, mime_types in MIME_KEYS.items(): values[field] = next((mapping.get(mime) for mime in mime_types if mime in mapping), None)
+        from agathodaimon.settings import _programs
+        rows = _programs.read_programs()["rows"]
+        return {field: rows[field]["value"] for field in FIELDS[kind]}
     elif kind == "datetime":
         from agathodaimon.settings.datetime._acts import read_values
         return read_values()
