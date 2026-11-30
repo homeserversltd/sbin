@@ -140,6 +140,7 @@ def _refusal(value: dict[str, Any]) -> str:
         "notification-act-on-homeserver": GATEWAY_INSTRUCTION,
         "notification-not-pending": "This notification was already handled.",
         "backup-pair-drive-absent": "Plug the backup drive into this device, then press Yes.",
+        "backup-pair-drive-needs-format": "This drive has to be formatted to use it.",
         "backup-pair-drive-choice-required": "More than one drive is plugged in. Unplug the ones you do not want to use, then press Yes.",
         "backup-pair-ask-not-standing": "Your HomeServer is not asking this device any more.",
         "backup-pair-already-accepted": "This device is already paired with your HomeServer.",
@@ -468,7 +469,7 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
     return receipt
 
 
-def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[], bool],
+def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[str], bool],
                   prompt: Callable[[], str | None]) -> dict[str, Any]:
     body = dict(item["act"]["fields"])
 
@@ -493,7 +494,11 @@ def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[], bool],
         return status, value
 
     _, receipt = _attended(post, prompt)
-    if _refusal_signal(receipt) == "nas-drive-not-blank" and confirm_erase():
+    message = {
+        "nas-drive-not-blank": "This drive holds files. Erase it and use it as your backup drive?",
+        "backup-pair-drive-needs-format": "This drive will be formatted for your backup. Format it?",
+    }.get(_refusal_signal(receipt))
+    if message and confirm_erase(message):
         body["flash"] = True
         _, receipt = _attended(post, prompt)
     return receipt
@@ -676,8 +681,8 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
             def run() -> None:
                 try:
                     if verb == "pair-yes" and item.get("act"):
-                        GLib.idle_add(finish, _run_pair_yes(item, lambda: GATE.pin_check(
-                            stack, "This drive holds files. Erase it and use it as your backup drive?"), prompt_pin), "")
+                        GLib.idle_add(finish, _run_pair_yes(item, lambda message: GATE.pin_check(
+                            stack, message), prompt_pin), "")
                         return
                     GLib.idle_add(finish, _run_action(item["id"], verb, prompt_pin), "")
                 except Exception as error:  # every failure re-enables the card
