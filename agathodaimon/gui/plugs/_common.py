@@ -1613,14 +1613,17 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
         show_status(field, "Looking for programs…")
         def finished(receipt: dict[str, Any] | None, error: str | None) -> bool:
             show_status(field)
+            current = state["values"].get(field)
             if error is None and receipt is not None and _receipt_ok(receipt) and isinstance(receipt.get("applications"), list):
                 state["applications"] = receipt["applications"]
+            if error is None and receipt is not None and _receipt_ok(receipt) and isinstance(receipt.get("values"), dict):
+                current = receipt["values"].get(field, current)
             if error is None and receipt is not None and _receipt_ok(receipt) and on_read is not None:
                 on_read(receipt)
             try:
                 from ._program_sheet import open_program_sheet
                 open_program_sheet(data["row"], title=program_specs[field]["sheet_title"], field=field,
-                                   applications=state.get("applications", []), current=state["values"].get(field),
+                                   applications=state.get("applications", []), current=current,
                                    on_pick=lambda value: begin_program_mutation(field, value),
                                    on_add=lambda request: begin_program_mutation(field, None, request))
             except ImportError:
