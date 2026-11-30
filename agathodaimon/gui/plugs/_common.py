@@ -1050,11 +1050,22 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             getters[field] = lambda item=row, data=data: data["values"][item.get_selected()] if 0 <= item.get_selected() < len(data["values"]) else None
             setters[field] = lambda value, item=row, data=data: item.set_selected(data["values"].index(value) if value in data["values"] else Gtk.INVALID_LIST_POSITION)
             undo.connect("clicked", lambda _button, key=field: begin_program_mutation(key, None))
+            def single_available(key: str) -> bool:
+                return (state["hydrated"] and key not in pending and key not in readonly_signals
+                        and key not in static_signals and len(programs[key]["values"]) == 1)
             def activate_single(_row: Any, key: str = field) -> None:
-                if (state["hydrated"] and key not in pending and key not in readonly_signals
-                        and len(programs[key]["values"]) == 1):
+                if single_available(key):
                     open_more(key)
-            row.connect("activated", activate_single)
+            row.connect("activate", activate_single)
+            click = Gtk.GestureClick.new()
+            click.set_button(1)
+            click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            def click_single(gesture: Any, _count: int, _x: float, _y: float, key: str = field) -> None:
+                if single_available(key):
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                    open_more(key)
+            click.connect("pressed", click_single)
+            row.add_controller(click)
             changed_signal = "notify::selected"
         elif kind == "combo":
             options = spec["options"]
@@ -1296,8 +1307,9 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                                 selection.set_can_unselect(True)
                 data["row"].set_activatable(True)
                 fallback = detail.get("fell_back_from")
-                if isinstance(fallback, dict) and fallback.get("label") and detail.get("name"):
-                    subtitle = GLib.markup_escape_text(f'{detail["name"]}, because {fallback["label"]} was removed')
+                if isinstance(fallback, dict) and fallback.get("value") and detail.get("name"):
+                    removed = fallback.get("label") or "the program you chose"
+                    subtitle = GLib.markup_escape_text(f'{detail["name"]}, because {removed} was removed')
                 elif detail.get("agrees") is False and isinstance(detail.get("differs"), int) and detail["differs"] > 0:
                     subtitle = "Some formats open in another program"
                 elif not offered and value is None:
