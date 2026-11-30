@@ -104,7 +104,8 @@ def new_pair(mac, credential, context):
         wipe(payload)
 
 
-def ask():
+def ask(request_route="/api/v1/storage/backup/pair/request",
+        status_route="/api/v1/storage/backup/pair/status", extra_fields=None):
     username = credential = body = None
     try:
         context = proof()
@@ -125,7 +126,7 @@ def ask():
                 raise ValueError("backup-drive-credential-invalid")
             body = bytearray(json.dumps({"mac": mac, "credential": token}, separators=(",", ":")), "ascii")
             del token
-            status, state = post(host, port, "/api/v1/storage/backup/pair/status", body)
+            status, state = post(host, port, status_route, body)
             wipe(body)
             body = None
             if status == 200:
@@ -134,8 +135,9 @@ def ask():
         credential = bytearray(secrets.token_urlsafe(48), "ascii")
         new_pair(mac, credential, context)
         body = bytearray(json.dumps({"mac": mac, "hostname": socket.gethostname(),
-                                     "credential_sha256": hashlib.sha256(credential).hexdigest()}, separators=(",", ":")), "ascii")
-        status, state = post(host, port, "/api/v1/storage/backup/pair/request", body)
+                                     "credential_sha256": hashlib.sha256(credential).hexdigest(),
+                                     **(extra_fields or {})}, separators=(",", ":")), "ascii")
+        status, state = post(host, port, request_route, body)
         if status != 200:
             raise ValueError("backup-drive-request-refused")
         return {"ok": True, "state": state, "homeserver": {"ipv4": host, "port": port}}
