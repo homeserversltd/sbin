@@ -211,13 +211,33 @@ def _kv(header: dict) -> int:
             * (positive("attention.key_length", dimension) + positive("attention.value_length", dimension)))
 
 
-def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: list[str] | None = None, allow_unpaired: bool = False) -> dict:
-    path = _model_path(local["shelf"], filename)
+def _file_facts(path: Path, known=None) -> dict:
+    stat = path.stat()
+    if (isinstance(known, dict) and type(known.get("bytes")) is int
+            and known["bytes"] == stat.st_size and type(known.get("mtime")) is int
+            and known["mtime"] == int(stat.st_mtime)
+            and "role" in known and (known["role"] is None or isinstance(known["role"], str))
+            and type(known.get("kv_bytes_per_ctx")) is int and known["kv_bytes_per_ctx"] > 0
+            and type(known.get("header_bytes")) is int and "architecture" in known):
+        return {key: known[key] for key in ("bytes", "mtime", "role", "kv_bytes_per_ctx", "architecture", "header_bytes")}
     header = gguf_metadata(path)
-    role = _role(header)
+    return {"bytes": stat.st_size, "mtime": int(stat.st_mtime), "role": _role(header),
+            "kv_bytes_per_ctx": _kv(header), "architecture": header["values"].get("general.architecture"),
+            "header_bytes": header["header_bytes"]}
+
+
+def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: list[str] | None = None, allow_unpaired: bool = False, facts=None, get_facts=None) -> dict:
+    path = _model_path(local["shelf"], filename)
+    if facts is None:
+        header = gguf_metadata(path)
+        role = _role(header)
+    else:
+        role = facts["role"]
     if role is None or filename.lower().startswith("mmproj"):
         raise LocalAIError("local-ai-projector-is-not-a-save")
-    name = next(name for name, expected in ROLES.items() if expected == role)
+    name = next((name for name, expected in ROLES.items() if expected == role), None)
+    if name is None:
+        raise LocalAIError("local-ai-model-role-invalid")
     configured = {"ctx": DEFAULT_CTX[name]} if name == "rerank" and name not in local["slots"] else _slot(local, name)
     ctx = (slot or configured)["ctx"]
     mmproj = None
@@ -236,59 +256,75 @@ def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: l
                 raise LocalAIError("local-ai-speech-projector-ambiguous-or-missing")
         else:
             projector = _model_path(local["shelf"], mmproj)
-            if _role(gguf_metadata(projector)) is not None and not mmproj.lower().startswith("mmproj"):
+            projector_role = get_facts(mmproj)["role"] if get_facts is not None else _role(gguf_metadata(projector))
+            if projector_role is not None and not mmproj.lower().startswith("mmproj"):
                 raise LocalAIError("local-ai-speech-projector-invalid")
             mmproj_bytes = projector.stat().st_size
     file_bytes = path.stat().st_size + mmproj_bytes
-    per_ctx = _kv(header)
+    per_ctx = _kv(header) if facts is None else facts["kv_bytes_per_ctx"]
     kv_bytes = ctx * per_ctx
     return {"file": filename, "role": role, "bytes": path.stat().st_size,
             "mmproj": mmproj, "mmproj_bytes": mmproj_bytes, "file_bytes": file_bytes,
             "ctx": ctx, "kv_bytes_per_ctx": per_ctx, "kv_bytes": kv_bytes,
             "blocks": (file_bytes + kv_bytes + GIB - 1) // GIB,
-            "architecture": header["values"].get("general.architecture"),
-            "header_bytes": header["header_bytes"],
+            "architecture": header["values"].get("general.architecture") if facts is None else facts["architecture"],
+            "header_bytes": header["header_bytes"] if facts is None else facts["header_bytes"],
             "selectable": role != "speech-to-text" or mmproj is not None,
             "firstMissingSignal": "local-ai-speech-projector-ambiguous-or-missing" if role == "speech-to-text" and mmproj is None else "none"}
 
 
-def library(local: dict) -> dict:
+def library(local: dict, known=None) -> dict:
     root = Path(local["shelf"])
     if not root.is_dir():
         raise LocalAIError("local-ai-shelf-unavailable")
     files = sorted(item.name for item in root.iterdir() if item.name.lower().endswith(".gguf"))
-    projectors, headers, failures = [], {}, {}
+    projectors, facts, failures = [], {}, {}
+    known = known if isinstance(known, dict) else {}
+
+    def get_facts(name):
+        if name in failures:
+            raise failures[name]
+        if name not in facts:
+            try:
+                facts[name] = _file_facts(_model_path(local["shelf"], name), known.get(name))
+            except (LocalAIError, OSError, ValueError, UnicodeError) as error:
+                failures[name] = error
+                raise
+        return facts[name]
+
     for name in files:
         if name.lower().startswith("mmproj"):
             projectors.append(name)
-            continue
         try:
-            headers[name] = gguf_metadata(_model_path(local["shelf"], name))
-            if _role(headers[name]) is None:
+            item = get_facts(name)
+            if item["role"] is None and name not in projectors:
                 projectors.append(name)
-        except (LocalAIError, OSError, ValueError, UnicodeError) as error:
-            failures[name] = str(error) if isinstance(error, LocalAIError) else "local-ai-gguf-unreadable"
+        except (LocalAIError, OSError, ValueError, UnicodeError):
+            pass
     saves = []
     for name in files:
         if name in projectors:
             continue
         try:
             if name in failures:
-                raise LocalAIError(failures[name])
-            saves.append(_save(local, name, projectors=projectors, allow_unpaired=True))
+                error = failures[name]
+                raise LocalAIError(str(error) if isinstance(error, LocalAIError) else "local-ai-gguf-unreadable")
+            saves.append(_save(local, name, projectors=projectors, allow_unpaired=True,
+                               facts=facts[name], get_facts=get_facts))
         except (LocalAIError, OSError, ValueError, UnicodeError) as error:
             # A broken save remains visible; never hide the rest of the shelf.
-            header = headers.get(name)
+            item = facts.get(name)
             try:
                 size = _model_path(local["shelf"], name).stat().st_size
             except (OSError, LocalAIError):
                 size = None
-            saves.append({"file": name, "role": _role(header) if header else None,
+            saves.append({"file": name, "role": item["role"] if item else None,
                           "bytes": size, "blocks": None, "selectable": False,
                           "firstMissingSignal": str(error) if isinstance(error, LocalAIError) else "local-ai-save-unreadable"})
     return {"ok": True, "shelf": local["shelf"], "saves": saves,
             "unavailable_saves": sum(not save["selectable"] for save in saves),
-            "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutationPerformed": False}
+            "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutationPerformed": False,
+            "facts": facts}
 
 
 def _vulkan_devices() -> list[dict]:
@@ -617,9 +653,9 @@ def main(verb: str, args=None) -> int:
         else:
             if arguments:
                 raise LocalAIError("local-ai-read-arguments-invalid")
-            request = _optional_request()
+            request = _optional_request("known") if verb == "library" else _optional_request()
             local = _config()
-            reply = card(local) if verb == "card" else memory(local) if verb == "memory" else library(local)
+            reply = card(local) if verb == "card" else memory(local) if verb == "memory" else library(local, request.payload.get("known") if request else None)
     except (LocalAIError, EnvelopeError, OSError, UnicodeError, ValueError, RecursionError, subprocess.TimeoutExpired) as error:
         signal = str(error) if isinstance(error, (LocalAIError, EnvelopeError)) else "local-ai-observation-failed:" + type(error).__name__
         reply = {"ok": False, "firstMissingSignal": signal, "mutationPerformed": attempted}
