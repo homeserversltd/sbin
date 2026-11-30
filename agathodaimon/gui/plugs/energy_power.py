@@ -47,8 +47,9 @@ def build_widget():
     sleep = Adw.ActionRow(title="Sleep")
     level, level_value = value_row("Battery level")
     battery, battery_value = value_row("Battery state")
-    lid, lid_value = value_row("Lid action", "Set by the system")
-    combos = {"power_button_action": power_button, "power_profile": profile, "screen_off_seconds": screen}
+    lid = Adw.ComboRow(title="Lid action")
+    combos = {"power_button_action": power_button, "power_profile": profile, "screen_off_seconds": screen,
+              "lid_action": lid}
     controls = {**combos, "charge_limit": charge_limit}
     # If an edited control becomes unavailable, its refusal still needs a
     # selectable subtitle; an insensitive widget can't receive text selection.
@@ -94,10 +95,11 @@ def build_widget():
         row = screen_readonly if readonly_screen else controls[field]
         message, signal, _ = outcomes.get(field, (base_subtitles[row], "", None))
         alternate, alternate_value = unavailable[field]
-        needs_alternate = bool(signal) and not readonly_screen and field not in editable
+        present = field not in {"charge_limit", "lid_action"} or field in values
+        needs_alternate = bool(signal) and not readonly_screen and field not in editable and present
         alternate.set_visible(needs_alternate)
         if not readonly_screen:
-            row.set_visible(not needs_alternate and (field != "charge_limit" or field in values))
+            row.set_visible(not needs_alternate and present)
         if needs_alternate:
             current = values.get(field)
             if field == "charge_limit":
@@ -147,6 +149,10 @@ def build_widget():
         offered = options.get("power_profile") if isinstance(options, dict) else None
         offered = [item for item in offered if isinstance(item, dict) and isinstance(item.get("value"), str)
                    and isinstance(item.get("label"), str)] if isinstance(offered, list) else []
+        lid_offered = options.get("lid_action") if isinstance(options, dict) else None
+        lid_offered = [item for item in lid_offered if isinstance(item, dict)
+                       and all(isinstance(item.get(key), str) and item[key] for key in ("value", "label", "meaning"))] \
+            if isinstance(lid_offered, list) else []
 
         power_action = values.get("power_button_action")
         set_choices("power_button_action", _POWER_BUTTON, power_action if isinstance(power_action, str) else None)
@@ -184,8 +190,10 @@ def build_widget():
         state = values.get("battery_state")
         battery_value.set_label(state if isinstance(state, str) and state else "Unavailable")
         action = values.get("lid_action")
-        lid_value.set_label(dict(_POWER_BUTTON).get(action, action.replace("-", " ").capitalize())
-                            if isinstance(action, str) and action else "Unavailable")
+        action = action if isinstance(action, str) and action else None
+        set_choices("lid_action", [(item["value"], item["label"]) for item in lid_offered], action,
+                    extra_label=action.replace("-", " ").capitalize() if action is not None else None)
+        base_subtitles[lid] = next((item["meaning"] for item in lid_offered if item["value"] == action), "")
         charge_limit.set_visible("charge_limit" in values)
         limit = values.get("charge_limit")
         if isinstance(limit, bool):
