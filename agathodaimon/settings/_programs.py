@@ -53,7 +53,7 @@ def _environment(account):
                DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus", LANG="C.UTF-8")
     command = ["systemctl", "--user", "show-environment"]
     if os.geteuid() == 0:
-        command = ["runuser", "-u", account.pw_name, "--", *command]
+        command = ["/usr/sbin/runuser", "-u", account.pw_name, "--", *command]
     try:
         result = run(command, timeout=8, env=env)
         if result.returncode == 0:
@@ -71,7 +71,7 @@ def _environment(account):
 def probe(op, request, timeout=20):
     account = _owner()
     env = _environment(account)
-    prefix = ["runuser", "-u", account.pw_name, "--"] if os.geteuid() == 0 else []
+    prefix = ["/usr/sbin/runuser", "-u", account.pw_name, "--"] if os.geteuid() == 0 else []
     command = prefix + ["/usr/bin/python3", "-I", str(Path(__file__).with_name("_programs_owner.py"))]
     try:
         completed = run(command, input=json.dumps({**request, "op": op}), env=env, timeout=timeout, kill_group=True)
