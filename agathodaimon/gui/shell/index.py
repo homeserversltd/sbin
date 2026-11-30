@@ -495,7 +495,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
                 def unlock(secret: str) -> None:
                     from agathodaimon.gui.plugs._common import _direct_request
                     try:
-                        receipt = _direct_request("/api/v1/storage/vault/unlock", "POST",
+                        receipt = _direct_request("/api/v1/storage/vault-unlock/open-the-vault-by-its-passphrase-and-mount-it", "POST",
                                                   {"password": secret}, timeout=300)
                         GLib.idle_add(finish, receipt, "")
                     except RuntimeError as error:
