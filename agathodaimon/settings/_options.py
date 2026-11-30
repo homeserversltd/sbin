@@ -7,6 +7,8 @@ import re
 import shlex
 from pathlib import Path
 
+from agathodaimon import _seat
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.settings import _shared
 
 
@@ -38,6 +40,21 @@ def power_profiles() -> tuple[str | None, list[dict[str, str | bool]]]:
             # The door preserves extra properties of an accepted choice.
             choice["cpu_only"] = True
     return current, choices
+
+
+def lid_actions() -> list[dict[str, str]]:
+    seat = _seat.read_intent_seat(appliance_runtime_path("seats"), "settings/energy/set")
+    if seat is None:
+        return []
+    try:
+        rows = seat["payload"]["fields"]["lid_action"]["options"]
+    except (TypeError, KeyError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    keys = ("value", "label", "meaning")
+    return [{key: row[key] for key in keys} for row in rows
+            if isinstance(row, dict) and all(isinstance(row.get(key), str) and row[key].strip() for key in keys)]
 
 
 def _sound(devices):

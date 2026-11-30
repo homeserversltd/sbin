@@ -110,6 +110,26 @@ def _read_intent_seat(name: str, directory_fd: int, intent: str) -> dict[str, An
     return None
 
 
+def read_intent_seat(folder: Path, intent: str) -> dict[str, Any] | None:
+    """Read one intent, without following symlinks in its path."""
+    parts = intent.split("/")
+    if not parts or any(not part or part in (".", "..") for part in parts):
+        return None
+    descriptors = []
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        descriptors.append(fd)
+        for part in ["intents", *parts[:-1]]:
+            fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            descriptors.append(fd)
+        return _read_intent_seat(parts[-1] + ".json", fd, intent)
+    except (OSError, ValueError):
+        return None
+    finally:
+        for fd in reversed(descriptors):
+            os.close(fd)
+
+
 @lru_cache(maxsize=1)
 def read_intent_seats(folder: Path) -> tuple[dict[str, dict[str, Any]], list[str]] | None:
     """Load one process snapshot; None means there is no real intents directory."""

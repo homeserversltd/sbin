@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 CHARGE_LIMIT_DROP_IN = "tmpfiles.d/60-appliance-charge-limit.conf"
-SYSTEM_FIELDS = ("battery_level", "battery_state", "lid_action")
+SYSTEM_FIELDS = ("battery_level", "battery_state")
 
 
 def _text(path: Path) -> str | None:
@@ -28,6 +28,17 @@ def battery_values() -> dict[str, int | str | None]:
             "battery_state": _text(supply / "status") or None,
         }
     return {}
+
+
+def lid_switch() -> bool:
+    for path in Path("/sys/class/input").glob("input*/capabilities/sw"):
+        words = (_text(path) or "").split()
+        try:
+            if words and int(words[-1], 16) & 1:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def conservation_mode() -> Path | None:

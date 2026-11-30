@@ -151,16 +151,25 @@ def read_energy() -> dict[str, Any]:
                               "power_button_action": power_key if power_key in _POWER_BUTTON_ACTIONS else None}
     battery = _hardware.battery_values()
     if battery:
-        values.update(battery, lid_action=_logind_action("HandleLidSwitch"))
+        values.update(battery)
         readonly.update(dict.fromkeys(_hardware.SYSTEM_FIELDS, "system-owned"))
+        if _hardware.lid_switch():
+            values["lid_action"] = _logind_action("HandleLidSwitch")
     conservation_mode = _hardware.conservation_mode()
     if conservation_mode is not None:
         values["charge_limit"] = _hardware.charge_limit(conservation_mode)
     result: dict[str, Any] = {"values": values}
     profile, choices = _options.power_profiles()
+    options = {}
     if profile is not None:
         values["power_profile"] = profile
-        result["options"] = {"power_profile": choices}
+        options["power_profile"] = choices
+    if "lid_action" in values:
+        lid_choices = _options.lid_actions()
+        if lid_choices:
+            options["lid_action"] = lid_choices
+    if options:
+        result["options"] = options
     if readonly:
         result["readonly"] = readonly
     return result
@@ -463,6 +472,20 @@ def _confirm_power_key(expected: str) -> str:
         time.sleep(0.05)
 
 
+_LID_KEYS = ("HandleLidSwitch", "HandleLidSwitchExternalPower", "HandleLidSwitchDocked")
+
+
+def _confirm_lid_action(expected: str) -> str:
+    deadline = time.monotonic() + 2
+    while True:
+        observed = [_logind_action(key) for key in _LID_KEYS]
+        if all(value == expected for value in observed):
+            return expected
+        if time.monotonic() >= deadline:
+            raise ValueError("logind-lid-action-observation-failed" if None in observed else "logind-lid-action-shadowed")
+        time.sleep(0.05)
+
+
 @dataclass
 class _EnergyFile:
     edit: dict[str, Any]
@@ -542,6 +565,33 @@ def _plan_energy_file(field: str, value: Any, environment: dict[str, str] | None
         return _EnergyFile({"path": drop_in, "candidate": rule.encode()}, apply_charge,
                            lambda: _restore_charge_limit(sysfs, original), read_charge,
                            reconcile=original is not enabled)
+    if field == "lid_action":
+        if not isinstance(value, str) or not any(row["value"] == value for row in _options.lid_actions()):
+            raise ValueError("invalid:lid_action")
+        if not _hardware.battery_values() or not _hardware.lid_switch():
+            raise ValueError("unsupported:lid-switch-absent")
+        path = _etc() / "systemd/logind.conf.d/60-appliance-lid.conf"
+        text = "[Login]\n" + "".join(f"{key}={value}\n" for key in _LID_KEYS)
+        if receipt is None:
+            preview.extend([{"write": str(path), "contents": text, "dryRun": True},
+                            {"argv": ["systemctl", "kill", "-s", "HUP", "systemd-logind"], "dryRun": True}])
+            return
+        original = {key: _logind_action(key) for key in _LID_KEYS}
+
+        def restore_lid():
+            _reload_logind(receipt)
+            deadline = time.monotonic() + 2
+            while True:
+                observed = {key: _logind_action(key) for key, prior in original.items() if prior is not None}
+                if all(observed[key] == original[key] for key in observed):
+                    return
+                if time.monotonic() >= deadline:
+                    raise ValueError("logind-lid-action-observation-failed" if None in observed.values()
+                                     else "logind-lid-action-shadowed")
+                time.sleep(0.05)
+
+        return _EnergyFile({"path": path, "candidate": text.encode()}, lambda: _reload_logind(receipt),
+                           restore_lid, lambda: _confirm_lid_action(value))
     if field != "power_button_action":
         raise ValueError("unsupported:" + field)
     if not isinstance(value, str) or value not in _POWER_BUTTON_ACTIONS:
