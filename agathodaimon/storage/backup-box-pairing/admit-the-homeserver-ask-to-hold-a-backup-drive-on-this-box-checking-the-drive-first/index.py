@@ -30,20 +30,30 @@ def refusal(signal, stage=None):
     return result
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
 def standing_ask(mac, size):
     own = drive_ask.own_mac(None)
     path = ("/api/v1/appliance/household-notification-ledger/"
             "list-the-pending-household-notifications-by-reading-the-ledger-or-asking-the-gateway")
     request = urllib.request.Request(_caduceus_base_url() + path, data=b"{}", method="POST",
                                      headers={"Content-Type": "application/json", "Accept": "application/json"})
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=4) as response:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=4) as response:
+        if response.status != 200:
+            raise ValueError("backup-drive-ask-failed")
         raw = response.read(256 * 1024 + 1)
     if len(raw) > 256 * 1024:
         raise ValueError("backup-drive-ask-failed")
     receipt = json.loads(raw)
-    if (not isinstance(receipt, dict) or receipt.get("ok") is False
+    stop = receipt.get("stop") if isinstance(receipt, dict) else None
+    noun, verb = path.removeprefix("/api/v1/").rsplit("/", 1)
+    if (not isinstance(receipt, dict) or receipt.get("ok") is not True
             or receipt.get("gateway") == "unreachable"
             or receipt.get("schema") != "caduceus.staff.receipt.v1"
+            or not isinstance(stop, dict) or stop.get("noun") != noun or stop.get("verb") != verb
             or not isinstance(receipt.get("notifications"), list)):
         raise ValueError("backup-drive-ask-failed")
     rows = [row for row in receipt["notifications"] if isinstance(row, dict)
