@@ -43,8 +43,9 @@ def _owner():
 
 def _environment(account):
     env = os.environ.copy()
-    for key in ("XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "LANG"):
+    for key in ("XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "LANG", "PATH"):
         env.pop(key, None)
+    env["PATH"] = os.defpath
     home = _shared.home()
     runtime = f"/run/user/{account.pw_uid}"
     env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
@@ -58,9 +59,11 @@ def _environment(account):
         if result.returncode == 0:
             for line in result.stdout.splitlines():
                 key, sep, value = line.partition("=")
-                if sep and key in ("LANG", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS") and value:
+                if sep and key in ("LANG", "PATH", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS") and value:
                     env[key] = value
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired as exc:
+        raise ProbeError("programs-probe-failed:session-timeout") from exc
+    except OSError:
         pass
     return env
 
