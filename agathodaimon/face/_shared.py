@@ -286,6 +286,22 @@ def _systemctl_environment(account: pwd.struct_passwd, home: Path, runtime: Path
     return _systemctl_environment_observed(account, home, runtime)[0]
 
 
+def _carry_presentation_environment(environment: dict[str, str]) -> list[str]:
+    keys = (
+        "QT_QPA_PLATFORM", "QT_QPA_PLATFORMTHEME", "QT_AUTO_SCREEN_SCALE_FACTOR",
+        "QT_WAYLAND_DISABLE_WINDOWDECORATION", "XCURSOR_SIZE", "XDG_SESSION_TYPE",
+        "XDG_SESSION_DESKTOP", "XDG_CURRENT_DESKTOP", "GDK_BACKEND", "GTK_USE_PORTAL",
+        "SDL_VIDEODRIVER", "CLUTTER_BACKEND",
+    )
+    account = _owner()
+    presentation, observed = _systemctl_environment_observed(
+        account, Path(environment["HOME"]), _runtime_dir(account), keys=keys,
+    )
+    carried = {key: presentation[key] for key in keys if observed and key in presentation}
+    environment.update(carried)
+    return sorted(carried)
+
+
 def _owner_session_environment(
     *, home: Path | None = None, discover: bool = True,
     require_sway: bool = False, require_wayland: bool = False,
@@ -872,26 +888,16 @@ def launch(payload: dict[str, Any]) -> Mapping[str, Any]:
             "--sort-order", "default", "--allow-images", "--parse-search", "--no-custom-entry",
         ]
         launcher = "wofi"
-    presentation_keys = (
-        "QT_QPA_PLATFORM", "QT_QPA_PLATFORMTHEME", "QT_AUTO_SCREEN_SCALE_FACTOR",
-        "QT_WAYLAND_DISABLE_WINDOWDECORATION", "XCURSOR_SIZE", "XDG_SESSION_TYPE",
-        "XDG_SESSION_DESKTOP", "XDG_CURRENT_DESKTOP", "GDK_BACKEND", "GTK_USE_PORTAL",
-        "SDL_VIDEODRIVER", "CLUTTER_BACKEND",
-    )
-    account = _owner()
-    presentation, observed = _systemctl_environment_observed(
-        account, home, _runtime_dir(account), keys=presentation_keys,
-    )
-    carried = {key: presentation[key] for key in presentation_keys if observed and key in presentation}
-    environment.update(carried)
+    carried = _carry_presentation_environment(environment)
     process, exit_code = owner_spawn(argv, environment)
     result = {
         "ok": True, "firstMissingSignal": "none", "launched": True,
         "detached": True, "launcher": launcher, "pid": process.pid,
         "early_exit": exit_code, "socket_source": socket_source,
-        "presentation_keys": sorted(carried),
+        "presentation_keys": carried,
     }
     if launcher == "wofi":
+        account = _owner()
         # When root calls runuser, Popen's PID is the runuser supervisor, not
         # the owner process that Sway identifies. Resolve its direct child.
         wofi_pid = process.pid
@@ -2544,6 +2550,7 @@ def _toggle_component_chooser() -> Mapping[str, Any]:
             environment, socket_source = owner_session_environment(
                 require_wayland=True, prefer_direct_keys=("WAYLAND_DISPLAY",),
             )
+            _carry_presentation_environment(environment)
             if "DBUS_SESSION_BUS_ADDRESS" not in environment:
                 raise FaceError("face-app-kcm-owner-bus-unavailable", program=_COMPONENT_CHOOSER)
             standalone = Path(argv[0]).name == "kcmshell6"
@@ -2642,6 +2649,7 @@ def app(payload: dict[str, Any]) -> Mapping[str, Any]:
             discover=True,
             prefer_direct_keys=("WAYLAND_DISPLAY",),
         )
+        _carry_presentation_environment(environment)
         process, exit_code = owner_spawn([program], environment)
         post_launch = _pgrep(program, account, environment)
         if post_launch != 0:
