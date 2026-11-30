@@ -240,6 +240,33 @@ def _read_trust() -> dict[str, Any] | None:
         return None
     trust = {"state": "unavailable", "fingerprint": "", "gateway_fingerprint": "",
              "server": "", "message": "Your HomeServer could not be reached."}
+    def named_read(path: str, base: str, limit: int) -> tuple[int, dict[str, Any] | None]:
+        request = urllib.request.Request(
+            base + path, data=b"{}", method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            response = opener.open(request, timeout=4)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            status = response.code
+            raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("response too large")
+        try:
+            value = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            return status, None
+        return status, value if isinstance(value, dict) else None
+
+    def matches(status: int, value: dict[str, Any] | None, path: str) -> bool:
+        noun, verb = path.removeprefix("/api/v1/").rsplit("/", 1)
+        stop = value.get("stop") if isinstance(value, dict) else None
+        return (status == 200 and isinstance(value, dict)
+                and value.get("schema") == "caduceus.staff.receipt.v1"
+                and isinstance(stop, dict) and stop.get("noun") == noun and stop.get("verb") == verb)
+
     try:
         status, own = _post_json(_HOUSE_CA_STATUS_DOOR, {})
         if status >= 400 or not own or own.get("ok") is False:
@@ -251,7 +278,14 @@ def _read_trust() -> dict[str, Any] | None:
         seat_port = _seat_port()
         if not gateway or seat_port is None:
             return trust
-        status, roster = _get_json("/api/v1/ruyi", f"http://{gateway}:{seat_port}")
+        roster_door = ("/api/v1/network/ruyi-staff-roster/"
+                       "list-the-ruyi-staves-of-the-lan-with-their-trust-by-reading-the-store-and-sweeping-the-peers")
+        seat_base = f"http://{gateway}:{seat_port}"
+        status, roster = named_read(roster_door, seat_base, 16 * 1024 * 1024)
+        if (not matches(status, roster, roster_door) or roster is None
+                or not isinstance(roster.get("seat"), dict)
+                or not isinstance(roster.get("staves"), list)):
+            status, roster = _get_json("/api/v1/ruyi", seat_base)
         if status >= 400 or not roster or roster.get("ok") is False:
             return trust
         seat = roster.get("seat")
@@ -266,7 +300,10 @@ def _read_trust() -> dict[str, Any] | None:
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             return trust
         trust["server"] = f"{gateway}:{port}"
-        status, remote = _post_json(_HOUSE_CA_STATUS_DOOR, {}, f"http://{trust['server']}")
+        server_base = f"http://{trust['server']}"
+        status, remote = named_read(_HOUSE_CA_STATUS_DOOR, server_base, 256 * 1024)
+        if not matches(status, remote, _HOUSE_CA_STATUS_DOOR) or remote is None or "ca_fingerprint" not in remote:
+            status, remote = _get_json("/api/v1/cert/status", server_base)
         if status >= 400 or not remote or remote.get("ok") is False:
             return trust
         served = _text(remote.get("ca_fingerprint"))
