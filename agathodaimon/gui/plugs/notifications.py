@@ -351,11 +351,21 @@ def _attended(post: Callable[[], tuple[int, dict[str, Any]]],
 
 
 def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict[str, Any]:
-    path = f"{NOTIFICATIONS_DOOR}/{urllib.parse.quote(ident, safe='')}/{urllib.parse.quote(verb, safe='')}"
+    named_doors = {
+        "accept": "/api/v1/appliance/household-notification-ledger/admit-one-house-link-up-notification-by-its-id",
+        "hide": "/api/v1/appliance/household-notification-ledger/set-one-household-notification-hidden-on-by-its-id",
+        "unhide": "/api/v1/appliance/household-notification-ledger/set-one-household-notification-hidden-off-by-its-id",
+    }
+    if verb in named_doors:
+        path = named_doors[verb]
+        data = json.dumps({"id": ident}).encode("utf-8")
+    else:
+        path = f"{NOTIFICATIONS_DOOR}/{urllib.parse.quote(ident, safe='')}/{urllib.parse.quote(verb, safe='')}"
+        data = b"{}"
 
     def post() -> tuple[int, dict[str, Any]]:
         request = urllib.request.Request(
-            CADUCEUS_URL + path, data=b"{}", method="POST",
+            CADUCEUS_URL + path, data=data, method="POST",
             headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
