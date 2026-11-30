@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,8 @@ _PENDING_NOTIFICATIONS_DOOR = (
     "list-the-pending-household-notifications-by-reading-the-ledger-or-asking-the-gateway"
 )
 _HOUSE_CA_STATUS_DOOR = "/api/v1/network/house-ca/status-the-house-ca-root-and-leaf-certificates-and-their-validity"
+_PAIR_YES_DOOR = ("/api/v1/storage/backup-box-pairing/"
+                  "admit-the-homeserver-ask-to-hold-a-backup-drive-on-this-box-checking-the-drive-first")
 SCHEMA_ID = "caduceus.notifications.v1"
 SCHEMA_DOOR = f"/api/v1/schema/{SCHEMA_ID}"
 
@@ -128,7 +131,7 @@ def _post_json(path: str, payload: dict[str, Any], base: str = CADUCEUS_URL) -> 
 
 
 def _refusal(value: dict[str, Any]) -> str:
-    signal = _text(value.get("firstMissingSignal", value.get("first_missing_signal", value.get("signal"))))
+    signal = _refusal_signal(value) or _text(value.get("signal"))
     return {
         "link-up-name-invalid": "Choose a valid household name on your HomeServer.",
         "link-up-name-taken": "That household name is already in use.",
@@ -136,6 +139,15 @@ def _refusal(value: dict[str, Any]) -> str:
         "link-up-accept-on-homeserver": GUEST_INSTRUCTION,
         "notification-act-on-homeserver": GATEWAY_INSTRUCTION,
         "notification-not-pending": "This notification was already handled.",
+        "backup-pair-drive-absent": "Plug the backup drive into this device, then press Yes.",
+        "backup-pair-drive-choice-required": "More than one drive is plugged in. Unplug the ones you do not want to use, then press Yes.",
+        "backup-pair-ask-not-standing": "Your HomeServer is not asking this device any more.",
+        "backup-pair-already-accepted": "This device is already paired with your HomeServer.",
+        "nas-backup-too-small": "This drive is too small for your NAS.",
+        "nas-drive-not-blank": "This drive holds files. Erase it to use it.",
+        "nas-prefire-unavailable": "The drive check is not available right now.",
+        "mirror-home-unproven": "This device cannot confirm your HomeServer.",
+        "backup-drive-ask-failed": "Pairing did not go through. Try again.",
     }.get(signal, "Notifications are not available on this device yet.")
 
 
@@ -184,7 +196,7 @@ def _read_notifications_model() -> dict[str, Any]:
                 for action in (actions if isinstance(actions, list) else [])
                 if isinstance(action, dict) and _text(action.get("verb"))
             ] if state == "pending" and _text(value.get("id")) else []
-            items.append({
+            item = {
                 "id": _text(value.get("id")),
                 "title": _text(value.get("title")) or "Household notification",
                 "body": _text(value.get("body")),
@@ -197,7 +209,18 @@ def _read_notifications_model() -> dict[str, Any]:
                 "names": names, "actions": actions,
                 "status": {"pending": "Waiting", "accepted": "Accepted", "dismissed": "Dismissed", "expired": "Expired"}.get(state, ""),
                 "instruction": GUEST_INSTRUCTION if kind == "house-link-up" and state == "pending" else "",
-            })
+            }
+            act = value.get("act")
+            fields = act.get("fields") if isinstance(act, dict) else None
+            if state == "pending" and isinstance(fields, dict) and act.get("verb") == "pair-yes":
+                homeserver_mac = fields.get("homeserver_mac")
+                size = fields.get("main_size_bytes")
+                if (isinstance(homeserver_mac, str)
+                        and re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", homeserver_mac)
+                        and type(size) is int and size >= 1):
+                    item["act"] = {"verb": "pair-yes", "fields": {
+                        "homeserver_mac": homeserver_mac, "main_size_bytes": size}}
+            items.append(item)
         count = sum(isinstance(item, dict) and item.get("state") == "pending" for item in values)
         model.update(state="ready" if items else "empty", pending_count=count, notifications=_fold(items),
                      message="" if items else "No household notifications.")
@@ -424,6 +447,32 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
     return receipt
 
 
+def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[], bool]) -> dict[str, Any]:
+    body = dict(item["act"]["fields"])
+
+    def post() -> tuple[int, dict[str, Any]]:
+        request = urllib.request.Request(
+            CADUCEUS_URL + _PAIR_YES_DOOR, data=json.dumps(body).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            response = opener.open(request, timeout=120)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            status = response.code
+            value = json.loads(response.read(256 * 1024))
+        if not isinstance(value, dict):
+            raise RuntimeError("Caduceus returned an invalid receipt")
+        return status, value
+
+    _, receipt = _attended(post, lambda: None)
+    if _refusal_signal(receipt) == "nas-drive-not-blank" and confirm_erase():
+        body["flash"] = True
+        _, receipt = _attended(post, lambda: None)
+    return receipt
+
+
 def _watch(widget: Any, render: Callable[[dict[str, Any]], None]) -> Callable[..., None]:
     """One bounded read on entry or a deliberate refresh; no polling or disk state."""
     from gi.repository import GLib
@@ -578,6 +627,7 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
         status = Gtk.Label(xalign=1, wrap=True, visible=False, max_width_chars=24)
         status.add_css_class("dim-label")
         buttons = []
+        pair_buttons = []
 
         def finish(receipt: dict[str, Any] | None, error: str) -> bool:
             if receipt is not None and _receipt_ok(receipt):
@@ -588,6 +638,8 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
             status.set_visible(True)
             for button in buttons:
                 button.set_sensitive(gateway)
+            for button in pair_buttons:
+                button.set_sensitive(True)
             return False
 
         def act(_button: Any, verb: str) -> None:
@@ -597,6 +649,10 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
 
             def run() -> None:
                 try:
+                    if verb == "pair-yes" and item.get("act"):
+                        GLib.idle_add(finish, _run_pair_yes(item, lambda: GATE.pin_check(
+                            stack, "This drive holds files. Erase it and use it as your backup drive?")), "")
+                        return
                     GLib.idle_add(finish, _run_action(item["id"], verb, prompt_pin), "")
                 except Exception as error:  # every failure re-enables the card
                     GLib.idle_add(finish, None, str(error) or "Caduceus is unavailable")
@@ -608,12 +664,15 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
             if action["verb"] == "accept":
                 button.add_css_class("suggested-action")
             button.connect("clicked", act, action["verb"])
-            if not gateway:
+            pair_yes = action["verb"] == "pair-yes" and bool(item.get("act"))
+            if pair_yes:
+                pair_buttons.append(button)
+            if not gateway and not pair_yes:
                 button.set_sensitive(False)
                 button.set_tooltip_text(GATEWAY_INSTRUCTION)
             buttons.append(button)
             column.append(button)
-        if buttons and not gateway:
+        if buttons and not gateway and len(pair_buttons) != len(buttons):
             status.set_text(GATEWAY_INSTRUCTION)
             status.set_visible(True)
         column.append(status)
