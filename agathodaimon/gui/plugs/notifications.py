@@ -151,6 +151,18 @@ def _refusal(value: dict[str, Any]) -> str:
     }.get(signal, "Notifications are not available on this device yet.")
 
 
+def _own_mac() -> str:
+    try:
+        status, receipt = _get_json("/api/v1/ruyi?seat=1", CADUCEUS_URL)
+        if status != 200 or not receipt or receipt.get("ok") is not True or receipt.get("service") != "caduceus":
+            return ""
+        seat = receipt.get("seat")
+        mac = seat.get("mac") if isinstance(seat, dict) else None
+        return mac if isinstance(mac, str) and re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac) else ""
+    except (OSError, ValueError, urllib.error.URLError):
+        return ""
+
+
 def _read_notifications_model() -> dict[str, Any]:
     """Transient, guest-only projection; missing doors are quiet, failed reads are not."""
     model: dict[str, Any] = {
@@ -177,6 +189,7 @@ def _read_notifications_model() -> dict[str, Any]:
         if not isinstance(values, list):
             return model
         items = []
+        own_mac = None
         for value in values:
             if not isinstance(value, dict):
                 continue
@@ -194,7 +207,7 @@ def _read_notifications_model() -> dict[str, Any]:
             actions = [
                 {"verb": _text(action.get("verb")), "label": _text(action.get("label")) or _text(action.get("verb"))}
                 for action in (actions if isinstance(actions, list) else [])
-                if isinstance(action, dict) and _text(action.get("verb"))
+                if isinstance(action, dict) and _text(action.get("verb")) and _text(action.get("verb")) != "pair-yes"
             ] if state == "pending" and _text(value.get("id")) else []
             item = {
                 "id": _text(value.get("id")),
@@ -212,13 +225,21 @@ def _read_notifications_model() -> dict[str, Any]:
             }
             act = value.get("act")
             fields = act.get("fields") if isinstance(act, dict) else None
-            if state == "pending" and isinstance(fields, dict) and act.get("verb") == "pair-yes":
+            if state == "pending" and isinstance(act, dict) and act.get("verb") == "pair-yes":
+                if own_mac is None:
+                    own_mac = _own_mac()
+                target = act.get("target")
+                target_mac = target.get("mac") if isinstance(target, dict) else None
+            else:
+                target_mac = None
+            if (own_mac and isinstance(act, dict) and isinstance(target_mac, str)
+                    and target_mac.lower() == own_mac and isinstance(fields, dict)):
                 homeserver_mac = fields.get("homeserver_mac")
                 size = fields.get("main_size_bytes")
                 if (isinstance(homeserver_mac, str)
                         and re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", homeserver_mac)
                         and type(size) is int and size >= 1):
-                    item["act"] = {"verb": "pair-yes", "fields": {
+                    item["act"] = {"verb": "pair-yes", "label": _text(act.get("label")) or "Yes", "fields": {
                         "homeserver_mac": homeserver_mac, "main_size_bytes": size}}
             items.append(item)
         count = sum(isinstance(item, dict) and item.get("state") == "pending" for item in values)
@@ -447,7 +468,8 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
     return receipt
 
 
-def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[], bool]) -> dict[str, Any]:
+def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[], bool],
+                  prompt: Callable[[], str | None]) -> dict[str, Any]:
     body = dict(item["act"]["fields"])
 
     def post() -> tuple[int, dict[str, Any]]:
@@ -461,15 +483,19 @@ def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[], bool]) -> di
             response = error
         with response:
             status = response.code
-            value = json.loads(response.read(256 * 1024))
+            raw = response.read(256 * 1024)
+        try:
+            value = json.loads(raw)
+        except (UnicodeDecodeError, ValueError) as error:
+            raise RuntimeError("Caduceus returned an unreadable receipt") from error
         if not isinstance(value, dict):
             raise RuntimeError("Caduceus returned an invalid receipt")
         return status, value
 
-    _, receipt = _attended(post, lambda: None)
+    _, receipt = _attended(post, prompt)
     if _refusal_signal(receipt) == "nas-drive-not-blank" and confirm_erase():
         body["flash"] = True
-        _, receipt = _attended(post, lambda: None)
+        _, receipt = _attended(post, prompt)
     return receipt
 
 
@@ -651,7 +677,7 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
                 try:
                     if verb == "pair-yes" and item.get("act"):
                         GLib.idle_add(finish, _run_pair_yes(item, lambda: GATE.pin_check(
-                            stack, "This drive holds files. Erase it and use it as your backup drive?")), "")
+                            stack, "This drive holds files. Erase it and use it as your backup drive?"), prompt_pin), "")
                         return
                     GLib.idle_add(finish, _run_action(item["id"], verb, prompt_pin), "")
                 except Exception as error:  # every failure re-enables the card
@@ -664,17 +690,20 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
             if action["verb"] == "accept":
                 button.add_css_class("suggested-action")
             button.connect("clicked", act, action["verb"])
-            pair_yes = action["verb"] == "pair-yes" and bool(item.get("act"))
-            if pair_yes:
-                pair_buttons.append(button)
-            if not gateway and not pair_yes:
+            if not gateway:
                 button.set_sensitive(False)
                 button.set_tooltip_text(GATEWAY_INSTRUCTION)
             buttons.append(button)
             column.append(button)
-        if buttons and not gateway and len(pair_buttons) != len(buttons):
+        if buttons and not gateway:
             status.set_text(GATEWAY_INSTRUCTION)
             status.set_visible(True)
+        if item.get("act"):
+            button = Gtk.Button(label=item["act"]["label"])
+            button.connect("clicked", act, "pair-yes")
+            pair_buttons.append(button)
+            buttons.append(button)
+            column.append(button)
         column.append(status)
         return column
 
