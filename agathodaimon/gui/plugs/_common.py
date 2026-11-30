@@ -485,7 +485,7 @@ def _combo_search(Gtk: Any, Gdk: Any, row: Any) -> None:
 
 
 def add_manager_row(page: Any, title: str, button_text: str, program: str, *,
-                    resting_sentence: str = "", refusal_sentences: dict[str, str] | None = None) -> None:
+                    resting_sentence: str = "", refusal_sentences: dict[str, str] | None = None) -> Any:
     """Toggle a native app and show the outcome on the row that asked."""
     import gi
     gi.require_version("Gtk", "4.0")
@@ -573,6 +573,7 @@ def add_manager_row(page: Any, title: str, button_text: str, program: str, *,
 
     button.connect("clicked", on_click)
     _background(GLib, lambda: _settings_request(_DOOR_LIST, {}), checked)
+    return group
 
 
 _SWAY_ONLY_SIGNALS = {"sway-session-unavailable", "unsupported:sway-session-unavailable"}
@@ -772,7 +773,7 @@ class _LiveSlider:
             self._advance()
 
 
-def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, specs: list[dict[str, Any]], *, required_route: str | None = None, mutation_method: str = "PATCH", page: Any = None) -> Any:
+def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, specs: list[dict[str, Any]], *, required_route: str | None = None, mutation_method: str = "PATCH", page: Any = None, on_read: Callable[[dict[str, Any]], None] | None = None) -> Any:
     """Build one receipt-backed settings pane over its admitted Caduceus door."""
     import gi
 
@@ -798,6 +799,11 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
     spin_locks: dict[str, Callable[[bool], None]] = {}
     action_buttons: dict[str, Any] = {}
     choices: dict[str, dict[str, Any]] = {}
+    programs: dict[str, dict[str, Any]] = {}
+    more = object()
+    program_specs = {spec["field"]: spec for spec in specs if spec.get("kind") == "program"}
+    reset_queue: list[str] = []
+    reset_group = reset_row = None
     pending: dict[str, Any] = {}
     awaiting_read: set[str] = set()
     slider_reads: set[str] = set()
@@ -869,7 +875,8 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
         for row in (choice["entry"], choice["combo"]) if choice else (rows[field],):
             if isinstance(row, Adw.ComboRow):
                 model = row.get_model()
-                row.set_activatable(not locked and model is not None and model.get_n_items() > 1)
+                minimum = 0 if field in programs else 1
+                row.set_activatable(not locked and model is not None and model.get_n_items() > minimum)
             elif isinstance(row, Adw.SwitchRow):
                 row.set_activatable(not locked)
             elif isinstance(row, Gtk.Editable):
@@ -993,6 +1000,56 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
 
             setters[field] = set_slider
             changed_signal = "value-changed"
+        elif kind == "program":
+            row = Adw.ComboRow(title=title, model=Gtk.StringList.new(["More programs…"]))
+            data = programs[field] = {"row": row, "values": [more], "icons": [None], "offered": [], "details": {}}
+            undo = Gtk.Button.new_from_icon_name("edit-undo-symbolic")
+            undo.add_css_class("flat")
+            undo.set_valign(Gtk.Align.CENTER)
+            undo.set_tooltip_text("Use the unit's own choice")
+            undo.update_property([Gtk.AccessibleProperty.LABEL], ["Use the unit's own choice"])
+            undo.set_visible(False)
+            row.add_suffix(undo)
+            data["undo"] = undo
+
+            def factory_for(data: dict[str, Any] = data) -> Any:
+                factory = Gtk.SignalListItemFactory()
+                def setup(_factory: Any, item: Any) -> None:
+                    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                    outer.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+                    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                    box.append(Gtk.Image())
+                    box.append(Gtk.Label(xalign=0))
+                    outer.append(box)
+                    item.set_child(outer)
+                def bind(_factory: Any, item: Any) -> None:
+                    outer = item.get_child()
+                    separator = outer.get_first_child()
+                    box = separator.get_next_sibling()
+                    image = box.get_first_child()
+                    label = image.get_next_sibling()
+                    position = item.get_position()
+                    separator.set_visible(position == len(data["values"]) - 1 and position > 0 and _factory is data.get("list_factory"))
+                    icon = data["icons"][position] if position < len(data["icons"]) else None
+                    if isinstance(icon, str) and icon.startswith("/"):
+                        image.set_from_file(icon)
+                    elif isinstance(icon, str) and icon:
+                        image.set_from_icon_name(icon)
+                    else:
+                        image.clear()
+                    image.set_visible(bool(icon))
+                    string = item.get_item()
+                    label.set_label(string.get_string() if string is not None else "")
+                factory.connect("setup", setup)
+                factory.connect("bind", bind)
+                return factory
+            row.set_factory(factory_for())
+            data["list_factory"] = factory_for()
+            row.set_list_factory(data["list_factory"])
+            getters[field] = lambda item=row, data=data: data["values"][item.get_selected()] if 0 <= item.get_selected() < len(data["values"]) else None
+            setters[field] = lambda value, item=row, data=data: item.set_selected(data["values"].index(value) if value in data["values"] else Gtk.INVALID_LIST_POSITION)
+            undo.connect("clicked", lambda _button, key=field: begin_program_mutation(key, None))
+            changed_signal = "notify::selected"
         elif kind == "combo":
             options = spec["options"]
             typed = bool(options) and isinstance(options[0], dict)
@@ -1093,6 +1150,14 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                 return
             previous = state["values"].get(selected)
             pick = value = getters[selected]()
+            if selected in programs and value is more:
+                state["hydrating"] = True
+                try:
+                    setters[selected](previous)
+                finally:
+                    state["hydrating"] = False
+                open_more(selected)
+                return
             if selected in choices and rows[selected] is choices[selected]["combo"] and value is None:
                 return
             if value == previous and selected not in action_buttons:
@@ -1197,6 +1262,35 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                                 if field in rows and isinstance(signal, str) and signal)
         state["hydrating"] = True
         try:
+            details = state.get("details", {})
+            for field, data in programs.items():
+                if field in pending and field not in lost_replies:
+                    continue
+                raw = options.get(field)
+                offered = [item for item in raw if isinstance(item, dict) and isinstance(item.get("value"), str) and isinstance(item.get("label"), str)] if isinstance(raw, list) else []
+                detail = details.get(field) if isinstance(details.get(field), dict) else {}
+                value = values.get(field)
+                entries = list(offered)
+                if value is not None and not any(item["value"] == value for item in entries):
+                    entries.insert(0, {"value": value, "label": detail.get("name") or "", "icon": detail.get("icon")})
+                data["offered"], data["details"] = offered, detail
+                data["values"] = [item["value"] for item in entries] + [more]
+                data["icons"] = [item.get("icon") for item in entries] + [None]
+                data["row"].set_model(Gtk.StringList.new([item["label"] for item in entries] + ["More programs…"]))
+                data["row"].set_activatable(True)
+                fallback = detail.get("fell_back_from")
+                if isinstance(fallback, dict) and fallback.get("label") and detail.get("name"):
+                    subtitle = GLib.markup_escape_text(f'{detail["name"]}, because {fallback["label"]} was removed')
+                elif detail.get("agrees") is False and isinstance(detail.get("differs"), int) and detail["differs"] > 0:
+                    subtitle = "Some formats open in another program"
+                elif not offered and value is None:
+                    subtitle = program_specs[field].get("none", "")
+                else:
+                    subtitle = ""
+                data["row"].set_subtitle(subtitle)
+                data["undo"].set_visible(bool(detail.get("own")))
+            if reset_group is not None:
+                reset_group.set_visible(any(data["details"].get("own") for data in programs.values()))
             for field, choice in choices.items():
                 if field in pending and field not in lost_replies:
                     continue
@@ -1262,7 +1356,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                         slider.discard()
                     slider.dragging = False
                     slider.held_keys.clear()
-                available = (field in action_buttons or value is not None
+                available = (field in programs or field in action_buttons or value is not None
                              or (field in choices and row is choices[field]["combo"]))
                 show_unavailable = not available and (field not in static_signals or bool(readonly_signal))
                 row.set_visible(not show_unavailable)
@@ -1354,6 +1448,8 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             return fail_read(error or (_refusal_signal(receipt) if receipt is not None else "") or "Settings read refused", settled)
         options = receipt.get("options")
         readonly = receipt.get("readonly")
+        state["details"] = receipt.get("details") if isinstance(receipt.get("details"), dict) else {}
+        state["applications"] = receipt.get("applications") if isinstance(receipt.get("applications"), list) else []
         try:
             apply_values(receipt["values"], options if isinstance(options, dict) else {},
                          readonly if isinstance(readonly, dict) else {}, awaiting_read - lost_replies.keys())
@@ -1367,6 +1463,9 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                 any(focus_field(field) for field in rows)
         read_focus_field = None
         read_error.set_visible(False)
+        if on_read is not None:
+            on_read(receipt)
+        next_reset()
         return False
 
     def read_door() -> dict[str, Any]:
@@ -1442,7 +1541,11 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                 static_signals[field] = staff_signal if staff_signal in _SWAY_ONLY_SIGNALS else signal
                 show_readonly(field, static_signals[field])
             else:
-                show_status(field, "Not saved", signal)
+                sentence = next((text for prefix, text in program_specs.get(field, {}).get("refusal_sentences", {}).items() if signal.startswith(prefix)), "")
+                show_status(field, "Not saved", signal if not sentence else "")
+                if sentence:
+                    rows[field].set_subtitle(GLib.markup_escape_text(sentence) + "\n<small>" + GLib.markup_escape_text(signal) + "</small>")
+                    selectable_subtitle(rows[field])
                 standing = staff_signal or refusal
                 if standing.startswith(("unsupported:", "privilege:")):
                     static_signals[field] = standing
@@ -1457,12 +1560,15 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             set_control_sensitive(field, enabled)
         finally:
             state["hydrating"] = False
+        next_reset()
         return False
 
-    def start_mutation(field: str, value: Any, previous: Any) -> None:
+    def start_mutation(field: str, value: Any, previous: Any, add_request: dict[str, Any] | None = None) -> None:
         def write() -> tuple[dict[str, Any] | None, str]:
             try:
                 door = next((spec.get("door") for spec in specs if spec["field"] == field), None)
+                if add_request is not None:
+                    return _settings_request(f'/api/v1/settings/{family}/add', add_request), ""
                 return _write_settings(family, field, value, door, mutation_method,
                                        action=field in action_buttons), ""
             except _HTTPRefusal as refusal:
@@ -1473,6 +1579,64 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             return finish_mutation(field, value, previous, receipt, error, refusal)
 
         _background(GLib, write, finish)
+
+    def begin_program_mutation(field: str, value: Any, add_request: dict[str, Any] | None = None) -> None:
+        if field in pending or field in readonly_signals or field in static_signals:
+            return
+        previous = state["values"].get(field)
+        status_generation[field] += 1
+        state["status"].pop(field, None)
+        pending[field] = value
+        lock_editing(field, True)
+        show_status(field, "Saving…")
+        start_mutation(field, value, previous, add_request)
+
+    def open_more(field: str) -> None:
+        data = programs[field]
+        show_status(field, "Looking for programs…")
+        def finished(receipt: dict[str, Any] | None, error: str | None) -> bool:
+            show_status(field)
+            if error is None and receipt is not None and _receipt_ok(receipt) and isinstance(receipt.get("applications"), list):
+                state["applications"] = receipt["applications"]
+            if error is None and receipt is not None and _receipt_ok(receipt) and on_read is not None:
+                on_read(receipt)
+            try:
+                from ._program_sheet import open_program_sheet
+                open_program_sheet(data["row"], title=program_specs[field]["sheet_title"], field=field,
+                                   applications=state.get("applications", []), current=state["values"].get(field),
+                                   on_pick=lambda value: begin_program_mutation(field, value),
+                                   on_add=lambda request: begin_program_mutation(field, None, request))
+            except ImportError:
+                show_status(field, "Couldn't open the program chooser.")
+            return False
+        _background(GLib, read_door, finished)
+
+    def next_reset() -> None:
+        if reset_queue and not pending and not awaiting_read and not lost_replies:
+            begin_program_mutation(reset_queue.pop(0), None)
+
+    if programs:
+        reset_group = Adw.PreferencesGroup()
+        reset_row = Adw.ButtonRow(title="Reset all")
+        reset_group.add(reset_row)
+        reset_group.set_visible(False)
+        page.add(reset_group)
+        page._settings_reset_group = reset_group
+        _connect_row_navigation(reset_row, Gtk, Adw, GObject)
+        def confirm_reset(_row: Any) -> None:
+            dialog = Adw.AlertDialog(heading="Reset all default programs?")
+            dialog.add_response("cancel", "Cancel")
+            dialog.add_response("reset", "Reset all")
+            dialog.set_response_appearance("reset", Adw.ResponseAppearance.DESTRUCTIVE)
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            def responded(_dialog: Any, response: str) -> None:
+                if response == "reset":
+                    reset_queue[:] = [field for field, data in programs.items() if data["details"].get("own")]
+                    next_reset()
+            dialog.connect("response", responded)
+            dialog.present(page)
+        reset_row.connect("activated", confirm_reset)
 
     _connect_row_navigation(read_error, Gtk, Adw, GObject)
     read_error.connect("activated", lambda _row: refresh())
