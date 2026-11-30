@@ -5,9 +5,11 @@ import os
 import re
 import subprocess
 import time
+import urllib.request
 from contextlib import redirect_stderr
 
 from agathodaimon import _envelope
+from agathodaimon._load_trace import _caduceus_base_url
 from agathodaimon._deed import send
 from agathodaimon.storage.backup.drive.ask import index as drive_ask
 from agathodaimon.storage.backup.mirror.pull import index as pull
@@ -26,6 +28,57 @@ def refusal(signal, stage=None):
     if stage is not None:
         result["failedStage"] = stage
     return result
+
+
+def standing_ask(mac, size):
+    own = drive_ask.own_mac(None)
+    path = ("/api/v1/appliance/household-notification-ledger/"
+            "list-the-pending-household-notifications-by-reading-the-ledger-or-asking-the-gateway")
+    request = urllib.request.Request(_caduceus_base_url() + path, data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=4) as response:
+        raw = response.read(256 * 1024 + 1)
+    if len(raw) > 256 * 1024:
+        raise ValueError("backup-drive-ask-failed")
+    receipt = json.loads(raw)
+    if (not isinstance(receipt, dict) or receipt.get("ok") is False
+            or receipt.get("gateway") == "unreachable"
+            or receipt.get("schema") != "caduceus.staff.receipt.v1"
+            or not isinstance(receipt.get("notifications"), list)):
+        raise ValueError("backup-drive-ask-failed")
+    rows = [row for row in receipt["notifications"] if isinstance(row, dict)
+            and row.get("id") == "backup-pair-ask:" + own]
+    if len(rows) != 1:
+        return False
+    row = rows[0]
+    act = row.get("act")
+    if row.get("state") != "pending" or not isinstance(act, dict):
+        return False
+    fields = act.get("fields")
+    target = act.get("target")
+    return (act.get("verb") == "pair-yes" and isinstance(target, dict) and target.get("mac") == own
+            and isinstance(fields, dict) and fields.get("homeserver_mac") == mac
+            and type(fields.get("main_size_bytes")) is int and fields["main_size_bytes"] == size)
+
+
+def drive_identity(device):
+    result = subprocess.run(["/usr/bin/lsblk", "--json", "--bytes", "--paths", "--output",
+                             "PATH,SIZE,SERIAL,WWN,PTUUID", "--", device],
+                            capture_output=True, timeout=15, check=False)
+    if result.returncode:
+        raise ValueError("nas-prefire-unavailable")
+    nodes = json.loads(result.stdout).get("blockdevices")
+    if not isinstance(nodes, list):
+        raise ValueError("nas-prefire-unavailable")
+    matches = [row for row in nodes if isinstance(row, dict) and isinstance(row.get("path"), str)
+               and os.path.realpath(row["path"]) == os.path.realpath(device)]
+    if len(matches) != 1 or type(matches[0].get("size")) is not int:
+        raise ValueError("nas-prefire-unavailable")
+    row = matches[0]
+    if any(key not in row or (row[key] is not None and not isinstance(row[key], str))
+           for key in ("serial", "wwn", "ptuuid")):
+        raise ValueError("nas-prefire-unavailable")
+    return tuple(row[key] for key in ("path", "size", "serial", "wwn", "ptuuid"))
 
 
 def disk_census():
@@ -82,11 +135,20 @@ def stage_request(device, flash):
     return _setup._request(envelope)
 
 
-def stamp(device, flash, intent_id):
+def stamp(device, flash, intent_id, observed, identity):
+    if flash is not True:
+        return refusal("backup-drive-ask-failed")
     request = stage_request(device, flash)
     results = {}
     for name, action in (("plan", _setup.plan), ("key-create", _setup.key_create),
                          ("format", _setup.format), ("seat", _setup.seat)):
+        if name == "key-create":
+            current = prefire.observe(device, "backup")
+            current_identity = drive_identity(device)
+            if (current.get("sizeBytes") != observed.get("sizeBytes")
+                    or current.get("blank") is not observed.get("blank")
+                    or current_identity != identity):
+                return refusal("agathodaimon-nas-device-changed-before-erasure")
         if name == "seat":
             request["createdPartitionIdentity"] = results["format"].get("createdPartitionIdentity")
         started = time.monotonic()
@@ -129,18 +191,26 @@ def admit(envelope):
         pull.prove_home(host, port, mac)
     except Exception:
         return refusal("mirror-home-unproven")
+    try:
+        if not standing_ask(mac, size):
+            return refusal("backup-pair-ask-not-standing")
+    except Exception:
+        return refusal("backup-drive-ask-failed")
     flashed = False
     try:
         device = choose_disk(device)
         observed = prefire.observe(device, "backup")
+        identity = drive_identity(device)
+        if identity[1] != observed["sizeBytes"]:
+            return refusal("agathodaimon-nas-device-changed-before-erasure")
         if observed["sizeBytes"] * 10000 < size * 9667:
             return refusal("nas-backup-too-small")
         blank = observed["blank"]
         ours = not blank and bool(observed.get("partUuid"))
-        if not blank and not ours and not flash:
-            return refusal("nas-drive-not-blank")
+        if not ours and not flash:
+            return refusal("backup-pair-drive-needs-format" if blank else "nas-drive-not-blank")
         if not ours:
-            failed = stamp(device, flash, envelope.intent_id)
+            failed = stamp(device, flash, envelope.intent_id, observed, identity)
             if failed is not None:
                 return failed
             flashed = True
@@ -149,11 +219,9 @@ def admit(envelope):
             result = refusal("nas-prefire-unavailable")
             result["flashed"] = flashed
             return result
-        # Re-prove the seat immediately before the existing ask selects its gateway.
-        host, port = pull.seat()
-        pull.prove_home(host, port, mac)
         result = drive_ask.ask(REQUEST_ROUTE, STATUS_ROUTE,
-                               {"part_uuid": observed["partUuid"], "size_bytes": observed["sizeBytes"]})
+                               {"part_uuid": observed["partUuid"], "size_bytes": observed["sizeBytes"]},
+                               proven_home=(host, port))
         if not result.get("ok"):
             result["flashed"] = flashed
             return result

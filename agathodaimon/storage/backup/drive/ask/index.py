@@ -105,12 +105,13 @@ def new_pair(mac, credential, context):
 
 
 def ask(request_route="/api/v1/storage/backup/pair/request",
-        status_route="/api/v1/storage/backup/pair/status", extra_fields=None):
+        status_route="/api/v1/storage/backup/pair/status", extra_fields=None,
+        proven_home=None):
     username = credential = body = None
     try:
         context = proof()
         mac = own_mac(context)
-        host, port = homeserver(context)
+        host, port = homeserver(context) if proven_home is None else proven_home
         try:
             if context:
                 username, credential = export_credential("backup_pair", scratch_root=str(context[0]), exporter=context[1])
@@ -130,7 +131,10 @@ def ask(request_route="/api/v1/storage/backup/pair/request",
             wipe(body)
             body = None
             if status == 200:
-                return {"ok": True, "state": state, "homeserver": {"ipv4": host, "port": port}}
+                if proven_home is None:
+                    return {"ok": True, "state": state, "homeserver": {"ipv4": host, "port": port}}
+                if state == "accepted":
+                    raise ValueError("backup-pair-already-accepted")
             wipe(credential)
         credential = bytearray(secrets.token_urlsafe(48), "ascii")
         new_pair(mac, credential, context)
