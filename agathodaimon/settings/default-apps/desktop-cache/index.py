@@ -44,23 +44,24 @@ def _absolute(value: str, signal: str) -> Path:
     return path.resolve(strict=False)
 
 
-def _user_dirs(user: str) -> tuple[pwd.struct_passwd, dict[str, Path]]:
+def _user_dirs(user: str, home=None) -> tuple[pwd.struct_passwd, dict[str, Path]]:
     try:
         account = pwd.getpwnam(user)
     except KeyError as error:
         raise DesktopCacheError("agathodaimon-desktop-cache-user-missing") from error
 
     owns_environment = os.geteuid() == account.pw_uid
-    home_value = os.environ.get("HOME") if owns_environment else None
+    home_value = str(home) if home is not None else (os.environ.get("HOME") if owns_environment else None)
+    explicit_home = home is not None
     home = _absolute(home_value or account.pw_dir, "agathodaimon-desktop-cache-home-invalid")
 
     def xdg(name: str, fallback: Path, signal: str) -> Path:
-        value = os.environ.get(name) if owns_environment else None
+        value = os.environ.get(name) if owns_environment and not explicit_home else None
         return _absolute(value, signal) if value else fallback.resolve(strict=False)
 
     state = xdg("XDG_STATE_HOME", home / ".local/state", "agathodaimon-desktop-cache-state-invalid")
     cache = xdg("XDG_CACHE_HOME", home / ".cache", "agathodaimon-desktop-cache-cache-invalid")
-    runtime = xdg("XDG_RUNTIME_DIR", Path(f"/run/user/{account.pw_uid}"), "agathodaimon-desktop-cache-runtime-invalid")
+    runtime = xdg("XDG_RUNTIME_DIR", home / ".run" if explicit_home else Path(f"/run/user/{account.pw_uid}"), "agathodaimon-desktop-cache-runtime-invalid")
     return account, {"home": home, "state": state, "cache": cache, "runtime": runtime}
 
 
@@ -217,8 +218,8 @@ def _wofi_domain(optional: bool, directories: dict[str, Path]) -> dict[str, Any]
     return _result("wofi-drun", optional, "refreshed", path=str(cache_file), removed=True)
 
 
-def refresh(user: str, declarations: Sequence[tuple[str, bool]]) -> dict[str, Any]:
-    account, directories = _user_dirs(user)
+def refresh(user: str, declarations: Sequence[tuple[str, bool]], *, home=None) -> dict[str, Any]:
+    account, directories = _user_dirs(user, home)
     seen: set[str] = set()
     results: list[dict[str, Any]] = []
 

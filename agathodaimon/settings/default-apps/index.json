@@ -1,5 +1,6 @@
 {
   "children": [
+    "add",
     "desktop-cache",
     "read",
     "set"
