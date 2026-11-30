@@ -18,8 +18,11 @@ def listing(path, *, blacklisted=None, first_only=False):
         if (not isinstance(path, str) or path.startswith("/") or "\x00" in path
                 or (path and any(part in ("", ".", "..") for part in path.split("/")))):
             raise runtime.Refusal("agathodaimon-nas-list-path-invalid", "path")
-        if blacklisted is not None and blacklisted(path):
-            raise runtime.Refusal("upload-path-blacklisted", "path")
+        if blacklisted is not None:
+            if blacklisted(path):
+                raise runtime.Refusal("upload-path-blacklisted", "path")
+            if any(part.startswith(".") or part == "lost+found" for part in path.split("/") if part):
+                raise runtime.Refusal("agathodaimon-nas-list-path-invalid", "path")
         runtime._require_root({})
         info = runtime._role_info("primary")
         mounts = runtime._mountinfo()
