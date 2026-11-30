@@ -1,3 +1,6 @@
 {
-  "children": []
+  "children": [
+    "open-the-full-settings-shell-window-with-no-plug-selected",
+    "open-one-named-settings-plug-alone-in-its-own-window-after-the-registry-check"
+  ]
 }
