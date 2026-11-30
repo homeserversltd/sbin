@@ -26,7 +26,11 @@ def main(argv=None):
                     _program_pick.pick(field, value, receipt)
                 result = receipt.finish(True, receipt.changed)
             except Exception as error:
-                receipt.restore_backups()
+                try:
+                    _program_pick.restore(receipt)
+                    receipt.restore_backups()
+                except Exception as restore_error:
+                    error = ValueError(f"{error}; restore-failed:{restore_error}")
                 result = receipt.finish(False, False, str(error))
         result = attach(result, request)
     except (EnvelopeError, ValueError) as error:

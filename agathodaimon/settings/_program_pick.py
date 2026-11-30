@@ -109,15 +109,16 @@ def pick(row: str, program_id: str | None, receipt) -> None:
     # Select the primary and three evenly spaced other changed kinds.
     others = [kind for kind in changes if kind != primary]
     indexes = sorted({i * (len(others) - 1) // 2 for i in range(3)}) if others else []
-    sample = ([primary] if primary in changes else []) + [others[i] for i in indexes]
+    sample = [primary] + [others[i] for i in indexes]
     expected = {}
     for kind in sample:
-        for desktop_id in changes[kind]:
+        choices = changes.get(kind, current.get(kind, []))
+        for desktop_id in choices:
             if _programs.probe("check", {"id": desktop_id}).get("loads"):
                 expected[kind] = desktop_id
                 break
         else:
-            expected[kind] = None
+            expected[kind] = before.get(kind) if not choices else None
 
     def verify():
         answers = _programs.probe("effective", {"types": sample})
@@ -125,7 +126,10 @@ def pick(row: str, program_id: str | None, receipt) -> None:
             raise ValueError("verify-failed:" + row)
 
     if candidate != original or (metadata and (metadata.st_uid, metadata.st_gid) != (account.pw_uid, account.pw_gid)):
+        first_backup = target not in receipt._saved
         receipt.backup(target)
+        if first_backup and metadata is not None:
+            receipt.backups[-1]["mode"] = stat.S_IMODE(metadata.st_mode)
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         parts = write([{"path": target, "candidate": candidate, "mode": mode, "owner": owner}], verify=verify)
@@ -134,3 +138,19 @@ def pick(row: str, program_id: str | None, receipt) -> None:
             raise
         raise error.cause from error
     receipt.changed |= parts["changed"]
+
+
+def restore(receipt) -> None:
+    """Restore this receipt's original file through the same nidus walk."""
+    edits = []
+    for target, original in reversed(list(receipt._saved.items())):
+        metadata = next(item for item in receipt.backups if item["path"] == str(target))
+        edit = {"path": target, "candidate": original}
+        if original is not None:
+            edit.update(mode=metadata["mode"], owner=(pwd.getpwuid(metadata["uid"]).pw_name,
+                                                       grp.getgrgid(metadata["gid"]).gr_name))
+        edits.append(edit)
+    if edits:
+        write(edits)
+        receipt._saved.clear()
+    receipt.changed = False
