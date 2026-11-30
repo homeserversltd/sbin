@@ -152,6 +152,10 @@ def main_for(verb, request_override=None, return_result=False, deed_verb=None):
                 fail('shape', reason)
         else:
             request = request_override
+        if (request_override is None and isinstance(request, dict)
+                and 'actuator' not in request and isinstance(request.get('payload'), dict)):
+            payload = request['payload']
+            request = {**request, 'actuator': payload.get('actuator'), 'metadata': payload.get('metadata')}
         scheduled = (isinstance(request, dict) and verb == 'bucket-run'
                      and request.get('actuator') == 'bucket-run'
                      and request.get('transition') == 'storage/backup/backblaze/bucket-run')
