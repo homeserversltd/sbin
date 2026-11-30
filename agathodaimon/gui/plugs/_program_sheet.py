@@ -47,6 +47,9 @@ class _ProgramSheet:
         filtered = Gtk.FilterListModel.new(indices, self.filter)
         self.selection = Gtk.SingleSelection.new(filtered)
         self.selection.set_autoselect(False)
+        self.selection.set_can_unselect(True)
+        self.selection.set_selected(Gtk.INVALID_LIST_POSITION)
+        self.selection.set_can_unselect(False)
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", self._setup_item)
         factory.connect("bind", self._bind_item)
@@ -133,6 +136,8 @@ class _ProgramSheet:
             self._choose(self.applications[int(item.get_string())])
 
     def _search_activate(self, *_):
+        if not self.search.get_text():
+            return
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
         self._activate(self.results, 0)
 
@@ -151,8 +156,8 @@ class _ProgramSheet:
         in_search = focus is not None and (focus == self.search or focus.is_ancestor(self.search))
         if key in (Gdk.KEY_Down, Gdk.KEY_KP_Down) and in_search:
             if self.selection.get_model().get_n_items():
-                self.selection.set_selected(0)
                 self.results.grab_focus()
+                self.results.scroll_to(0, Gtk.ListScrollFlags.FOCUS | Gtk.ListScrollFlags.SELECT, None)
             return True
         return False
 
@@ -176,6 +181,8 @@ class _ProgramSheet:
         self._command_page(name, command)
 
     def _command_page(self, name, command):
+        if self.navigation.get_visible_page() != self.program_page:
+            return
         page = Adw.NavigationPage(title="Type a command")
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(Adw.HeaderBar())
@@ -217,7 +224,7 @@ class _ProgramSheet:
                     words = shlex.split(command_row.get_text())
                 except ValueError:
                     words = command_row.get_text().split()
-                proposed = os.path.splitext(os.path.basename(words[0]))[0] if words else ""
+                proposed = os.path.splitext(os.path.basename(words[0]))[0][:80] if words else ""
                 proposing[0] = True
                 name_row.set_text(proposed)
                 proposing[0] = False
