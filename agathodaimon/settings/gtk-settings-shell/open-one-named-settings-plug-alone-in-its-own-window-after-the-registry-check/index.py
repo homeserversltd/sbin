@@ -18,7 +18,7 @@ def main(argv=None):
             raise shared.FaceError("settings-shell-plug-unknown")
         try:
             registry = discover_plugs()
-        except (ImportError, ValueError, OSError):
+        except Exception:
             raise shared.FaceError("settings-shell-plug-registry-unavailable")
         if ident not in registry:
             raise shared.FaceError("settings-shell-plug-unknown")
