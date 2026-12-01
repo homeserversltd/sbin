@@ -1168,8 +1168,6 @@ def build_widget() -> Any:
         request_read("timer", TIMER_DOOR, finish_timer)
 
     def request_headline() -> None:
-        data["headline"] = None
-        render_status()
         request_read("headline", HEADLINE_DOOR, finish_headline)
 
     def refresh_all() -> None:
