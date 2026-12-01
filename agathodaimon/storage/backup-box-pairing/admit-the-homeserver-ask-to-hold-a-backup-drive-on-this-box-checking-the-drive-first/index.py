@@ -11,9 +11,10 @@ from contextlib import redirect_stderr
 from agathodaimon import _envelope
 from agathodaimon._load_trace import _caduceus_base_url
 from agathodaimon._deed import send
+from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 from agathodaimon.storage.backup.drive.ask import index as drive_ask
 from agathodaimon.storage.backup.mirror.pull import index as pull
-from agathodaimon.storage.nas import deed
+from agathodaimon.storage.nas import deed, runtime
 from agathodaimon.storage.nas.setup import _setup
 from agathodaimon.storage.nas.setup.prefire import index as prefire
 
@@ -176,8 +177,25 @@ def is_ours(device, observed):
                     return True
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         return False
-    # No lawful no-file Keyman export exists at this base; fail closed.
-    return False
+    partition = parts[0].get("path")
+    if not isinstance(partition, str) or not DEVICE.fullmatch(partition) or partition in ("/dev/.", "/dev/.."):
+        return False
+    username = material = None
+    try:
+        # The exporter owns and destroys its per-call exchange before returning.
+        username, material = export_credential(runtime._role_info("backup")["key"])
+        result = runtime._run([runtime.CRYPTSETUP, "open", "--test-passphrase",
+                               "--key-file", "-", "--", partition],
+                              input_data=material, timeout=120,
+                              step="backup-key-probe", suppress_output=True)
+        return result.returncode == 0
+    except (KeymanExportError, runtime.Refusal, OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        if username is not None:
+            _setup._zero(username)
+        if material is not None:
+            _setup._zero(material)
 
 
 def choose_disk(device):
@@ -279,10 +297,6 @@ def admit(envelope):
         ours = is_ours(device, observed)
         if not ours and not flash:
             return refusal("backup-pair-drive-needs-format" if blank else "nas-drive-not-blank")
-        if not ours and any(item.get("partlabel") == "homeserver-backup-nas"
-                            for item in observed.get("contents", []) if isinstance(item, dict)):
-            # Without the key check, a labelled backup may be ours: never erase it.
-            return refusal("nas-drive-not-blank")
         if not ours:
             failed = stamp(device, flash, envelope.intent_id, observed, identity)
             if failed is not None:
