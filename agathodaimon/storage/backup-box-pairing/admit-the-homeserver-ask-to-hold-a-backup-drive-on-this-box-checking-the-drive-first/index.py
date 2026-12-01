@@ -279,6 +279,10 @@ def admit(envelope):
         ours = is_ours(device, observed)
         if not ours and not flash:
             return refusal("backup-pair-drive-needs-format" if blank else "nas-drive-not-blank")
+        if not ours and any(item.get("partlabel") == "homeserver-backup-nas"
+                            for item in observed.get("contents", []) if isinstance(item, dict)):
+            # Without the key check, a labelled backup may be ours: never erase it.
+            return refusal("nas-drive-not-blank")
         if not ours:
             failed = stamp(device, flash, envelope.intent_id, observed, identity)
             if failed is not None:
