@@ -92,8 +92,8 @@ def drive_identity(device):
 
 
 def disk_census():
-    result = subprocess.run(["/usr/bin/lsblk", "--json", "--paths", "--tree", "--output",
-                             "PATH,TYPE,RM,TRAN,MOUNTPOINTS"], capture_output=True,
+    result = subprocess.run(["/usr/bin/lsblk", "--json", "--bytes", "--paths", "--tree", "--output",
+                             "PATH,TYPE,RM,TRAN,MOUNTPOINTS,MODEL,SIZE,FSTYPE,PTTYPE,PARTLABEL,PARTUUID,MAJ:MIN"], capture_output=True,
                             timeout=15, check=False)
     if result.returncode:
         raise ValueError("nas-prefire-unavailable")
@@ -120,6 +120,66 @@ def contains_root(row):
     return "/" in points or any(contains_root(child) for child in children)
 
 
+def descendants(row):
+    yield row
+    children = row.get("children") or []
+    if not isinstance(children, list):
+        raise ValueError("nas-prefire-unavailable")
+    for child in children:
+        if not isinstance(child, dict):
+            raise ValueError("nas-prefire-unavailable")
+        yield from descendants(child)
+
+
+def candidate_row(row):
+    path, size = row.get("path"), row.get("size")
+    if (not isinstance(path, str) or not DEVICE.fullmatch(path)
+            or path in ("/dev/.", "/dev/..") or type(size) is not int or size < 1):
+        raise ValueError("nas-prefire-unavailable")
+    nodes = list(descendants(row))
+    model = row.get("model")
+    if not isinstance(model, str) or not re.fullmatch(r"[\x20-\x2e\x30-\x7e]{0,64}", model):
+        model = None
+    transport = row.get("tran")
+    if transport not in ("usb", "sata", "ata", "nvme", "sas", "scsi", "mmc", "virtio", "iscsi", "fc", "spi", "ieee1394"):
+        transport = None
+    return {"device": path, "model": model, "sizeBytes": size, "transport": transport,
+            "blank": (len(nodes) == 1 and not row.get("pttype") and not row.get("fstype")
+                      and not prefire._signatures(path)),
+            "hasRoleLabel": any(node.get("type") == "part" and node.get("partlabel") == "homeserver-backup-nas" for node in nodes)}
+
+
+class DriveChoiceRequired(ValueError):
+    def __init__(self, candidates):
+        super().__init__("backup-pair-drive-choice-required")
+        self.candidates = candidates
+
+
+def is_ours(device, observed):
+    if observed.get("blank") is not False or not observed.get("partUuid"):
+        return False
+    try:
+        matches = [row for row in disk_census() if row.get("type") == "disk"
+                   and os.path.realpath(row.get("path", "")) == os.path.realpath(device)]
+        if len(matches) != 1:
+            return False
+        parts = [node for node in descendants(matches[0]) if node.get("type") == "part"
+                 and node.get("partlabel") == "homeserver-backup-nas"
+                 and node.get("partuuid") == observed["partUuid"]]
+        if len(parts) != 1:
+            return False
+        devices = {node.get("maj:min") for node in descendants(parts[0]) if node.get("maj:min")}
+        with open("/proc/self/mountinfo", encoding="utf-8") as stream:
+            for line in stream:
+                fields = line.split()
+                if len(fields) >= 6 and fields[4] == "/mnt/nas_backup" and fields[2] in devices:
+                    return True
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        return False
+    # No lawful no-file Keyman export exists at this base; fail closed.
+    return False
+
+
 def choose_disk(device):
     rows = disk_census()
     disks = [row for row in rows if row.get("type") == "disk"]
@@ -129,14 +189,14 @@ def choose_disk(device):
         if any(contains_root(row) for row in matches):
             raise ValueError("agathodaimon-nas-device-mounted")
         return device
-    candidates = [row["path"] for row in disks
+    candidates = [row for row in disks
                   if (row.get("rm") in (True, 1, "1") or row.get("tran") == "usb")
                   and not mounted(row)]
     if not candidates:
         raise ValueError("backup-pair-drive-absent")
-    if len(candidates) != 1:
-        raise ValueError("backup-pair-drive-choice-required")
-    return candidates[0]
+    if len(candidates) > 1:
+        raise DriveChoiceRequired([candidate_row(row) for row in candidates])
+    return candidates[0]["path"]
 
 
 def stage_request(device, flash):
@@ -216,7 +276,7 @@ def admit(envelope):
         if observed["sizeBytes"] * 10000 < size * 9667:
             return refusal("nas-backup-too-small")
         blank = observed["blank"]
-        ours = not blank and bool(observed.get("partUuid"))
+        ours = is_ours(device, observed)
         if not ours and not flash:
             return refusal("backup-pair-drive-needs-format" if blank else "nas-drive-not-blank")
         if not ours:
@@ -232,6 +292,7 @@ def admit(envelope):
         result = drive_ask.ask(REQUEST_ROUTE, STATUS_ROUTE,
                                {"part_uuid": observed["partUuid"], "size_bytes": observed["sizeBytes"]},
                                proven_home=(host, port))
+        result.pop("candidates", None)
         if not result.get("ok"):
             result["flashed"] = flashed
             return result
@@ -241,6 +302,9 @@ def admit(envelope):
             return result
         result["flashed"] = flashed
         return result
+    except DriveChoiceRequired as error:
+        result = refusal("backup-pair-drive-choice-required")
+        result["candidates"] = error.candidates
     except prefire.ObservationError as error:
         result = refusal(error.signal)
     except pull.nas.Refusal:
