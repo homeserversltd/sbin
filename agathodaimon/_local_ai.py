@@ -514,13 +514,12 @@ def edition_check(local: dict, edition: str) -> dict:
         return {"ok": True, "signal": None}
     if not _worker_drive_mounted():
         return {"ok": False, "signal": "drive_required"}
+    # Memory Max is offered on any measured VRAM (his word 2026-12-01).
     try:
-        vram = _gpu_memory()["bytes"]
+        _gpu_memory()
     except LocalAIError as error:
         if str(error) != "local-ai-no-gpu":
             raise
-        return {"ok": False, "signal": "card-too-small"}
-    if vram < 12 * GIB:
         return {"ok": False, "signal": "card-too-small"}
     return {"ok": True, "signal": None}
 
