@@ -57,10 +57,13 @@ def collect():
     result["front"] = front
     result["firstMissingSignal"] = "manual-root-unavailable"
     try:
-        root = runtime_root() / "opt/docs/docs"
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        directory = os.open(root, flags)
+        directory = os.open(runtime_root(), flags)
         try:
+            for part in ("opt", "docs", "docs"):
+                child = os.open(part, flags, dir_fd=directory)
+                os.close(directory)
+                directory = child
             keys = heapq.nsmallest(512, _keys(directory))
         finally:
             os.close(directory)
