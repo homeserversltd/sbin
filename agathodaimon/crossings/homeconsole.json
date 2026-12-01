@@ -3,6 +3,7 @@
   "profile": "homeconsole",
   "bands": [
     "appliance/appliance-config/read-the-caduceus-seat-port-from-the-appliance-config-file",
+    "appliance/appliance-docs/list-every-manual-page-with-its-reading-address",
     "appliance/appliance-system-summary/read-the-software-and-hardware-facts-of-the-about-page-in-one-call",
     "appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id",
     "appliance/harmonia-pending-interactables/list-every-pending-harmonia-interactable",
@@ -293,6 +294,7 @@
   "administrative": {
     "bands": [
       "appliance/appliance-config/read-the-caduceus-seat-port-from-the-appliance-config-file",
+      "appliance/appliance-docs/list-every-manual-page-with-its-reading-address",
       "appliance/appliance-system-summary/read-the-software-and-hardware-facts-of-the-about-page-in-one-call",
       "appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id",
       "appliance/power/poweroff",

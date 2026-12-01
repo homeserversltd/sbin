@@ -15,6 +15,7 @@
     "household-notification-ledger",
     "harmonia-module-profile",
     "appliance-config",
+    "appliance-docs",
     "appliance-system-summary"
   ]
 }
