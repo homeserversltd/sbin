@@ -75,7 +75,7 @@ def observe():
     deadline = time.monotonic() + 16
     result = {"ok": False, "present": False, "model": None, "sizeBytes": None,
               "usedBytes": None, "freeBytes": None, "health": "unknown",
-              "readErrors": None, "transport": None,
+              "readErrors": None, "transport": None, "candidates": [],
               "firstMissingSignal": "backup-drive-card-unavailable"}
     box = own_box()
     if box is not None:
@@ -84,7 +84,7 @@ def observe():
         if os.geteuid() != 0:
             return result
         census = runtime._run([LSBLK, "--all", "--json", "--tree", "--bytes", "--paths", "--output",
-                               "PATH,TYPE,PARTLABEL,MAJ:MIN,MODEL,SIZE,TRAN"],
+                               "PATH,TYPE,PARTLABEL,MAJ:MIN,MODEL,SIZE,TRAN,RM,FSTYPE,PTTYPE,MOUNTPOINTS"],
                               timeout=min(4, max(0, deadline - time.monotonic())), step="drive-census")
         if census.returncode:
             return result
@@ -143,6 +143,35 @@ def observe():
 
         for row in tree:
             visit(row)
+
+        def nodes(row):
+            yield row
+            for child in row.get("children", []) or []:
+                yield from nodes(child)
+
+        candidates = []
+        for disk in tree:
+            if disk.get("type") != "disk" or not (disk.get("rm") in (True, 1, "1") or disk.get("tran") == "usb"):
+                continue
+            path, size = disk.get("path"), disk.get("size")
+            if (not isinstance(path, str) or not re.fullmatch(r"/dev/(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}", path)
+                    or type(size) is not int or size < 1):
+                continue
+            family = list(nodes(disk))
+            if any(any(point for point in (node.get("mountpoints") or [])) for node in family):
+                continue
+            model = disk.get("model")
+            if not isinstance(model, str) or len(model) > 64 or not re.fullmatch(r"[\x20-\x2e\x30-\x7e]*", model):
+                model = None
+            transport = disk.get("tran")
+            if not isinstance(transport, str) or transport not in TRANSPORTS:
+                transport = None
+            candidates.append({"device": path, "model": model, "sizeBytes": int(size),
+                               "transport": transport,
+                               "blank": not (disk.get("children") or disk.get("pttype") or disk.get("fstype")),
+                               "hasRoleLabel": any(node.get("type") == "part" and node.get("partlabel") == ROLE
+                                                   for node in family[1:])})
+        result["candidates"] = candidates
         # Only matching partitions backing the active mount can be the card.
         # Other attached disks may legitimately carry the same role label.
         result.update(ok=True, firstMissingSignal="none")
@@ -150,7 +179,7 @@ def observe():
             return result
         mounted_matches = [(disk, part) for disk, part in matches if mounted_id in descendants(part)]
         if len(mounted_matches) > 1:
-            result.update(ok=False, firstMissingSignal="backup-drive-card-unavailable")
+            result.update(ok=False, candidates=[], firstMissingSignal="backup-drive-card-unavailable")
             return result
         if not mounted_matches:
             return result
@@ -185,7 +214,7 @@ def observe():
         return result
     except (OSError, runtime.Refusal, ValueError, KeyError, TypeError, UnicodeError, RecursionError):
         result.update(ok=False, present=False, model=None, sizeBytes=None, usedBytes=None,
-                      freeBytes=None, health="unknown", readErrors=None, transport=None,
+                      freeBytes=None, health="unknown", readErrors=None, transport=None, candidates=[],
                       firstMissingSignal="backup-drive-card-unavailable")
         return result
 
@@ -198,7 +227,7 @@ def main(argv=None):
     except (ValueError, UnicodeError):
         result = {"ok": False, "present": False, "model": None, "sizeBytes": None,
                   "usedBytes": None, "freeBytes": None, "health": "unknown",
-                  "readErrors": None, "transport": None,
+                  "readErrors": None, "transport": None, "candidates": [],
                   "firstMissingSignal": "backup-drive-card-unavailable"}
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result["ok"] else 1
