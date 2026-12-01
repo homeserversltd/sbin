@@ -26,6 +26,7 @@ UPDATE_DOOR = "/api/v1/appliance/harmonia-update-engine/converge-this-appliance-
 MODULES_DOOR = "/api/v1/appliance/harmonia-module-profile/list-all-modules-with-enabled-state-and-metadata"
 MODULE_TOGGLE_DOOR = "/api/v1/appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id"
 HISTORY_DOOR = "/api/v1/appliance/harmonia-update-engine/list-every-harmonia-update-history-entry"
+HEADLINE_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-update-headline-from-the-pending-interactable-files-and-the-last-run"
 INTERACTABLES_DOOR = "/api/v1/appliance/harmonia-pending-interactables/list-every-pending-harmonia-interactable"
 INTERACTABLE_RUN_DOOR = "/api/v1/appliance/harmonia-pending-interactables/run-one-pending-harmonia-interactable-by-its-id"
 INTERACTABLE_SILENCE_DOOR = "/api/v1/appliance/harmonia-pending-interactables/set-one-harmonia-interactable-silenced-on-by-its-id"
@@ -285,7 +286,7 @@ def build_widget() -> Any:
     ModuleSquareCard = _module_card_class(Gtk)
     active_dialog: dict[str, Any] = {}
 
-    reads = {name: 0 for name in ("status", "timer", "modules", "interactables", "history")}
+    reads = {name: 0 for name in ("status", "timer", "modules", "interactables", "history", "headline")}
     data: dict[str, Any] = {
         "alive": True,
         "status_ready": False,
@@ -310,6 +311,7 @@ def build_widget() -> Any:
         "history_ready": False,
         "history_error": "",
         "history": [],
+        "headline": None,
         "update_busy": False,
         "update_sequence": 0,
         "update_message": "",
@@ -671,30 +673,16 @@ def build_widget() -> Any:
         update_button.set_sensitive(data["status_ready"] and not data["update_busy"])
 
         latest_failed = _latest_run_failed(data["history"]) if data["history_ready"] else None
-        headline = "Update status unavailable"
-        style = "error"
-        if data["history_ready"] and not data["history"]:
-            headline = "No update runs recorded yet"
-            style = ""
-        elif data["status_ready"] and data["interactables_ready"] and data["history_ready"]:
-            if latest_failed is True:
-                headline = "Last update failed"
-                style = "error"
-            elif latest_failed is None and data["history"]:
-                headline = "Update status unavailable"
-                style = "error"
-            elif pending:
-                headline = f"{len(pending)} updates waiting"
-                style = ""
-            else:
-                headline = "Up to date"
-                style = "success"
+        answer = data["headline"]
+        headline = answer["headline"] if answer is not None else "Update status unavailable"
+        state = answer["state"] if answer is not None else "unavailable"
+        style = "error" if state in ("failed", "unavailable") else "success" if state == "current" else ""
         headline_label.set_text(headline)
         for css_class in ("success", "error"):
             headline_label.remove_css_class(css_class)
         if style:
             headline_label.add_css_class(style)
-        if headline == "Up to date":
+        if state == "current":
             icon_name, icon_style = "object-select-symbolic", "success"
         elif style == "error":
             icon_name, icon_style = "dialog-error-symbolic", "error"
@@ -998,6 +986,17 @@ def build_widget() -> Any:
     def _refresh_headline() -> None:
         render_status()
 
+    def finish_headline(receipt: Any, error: str | None, generation: int) -> bool:
+        if generation != reads["headline"] or not data["alive"]:
+            return False
+        if (not error and isinstance(receipt, dict) and _receipt_ok(receipt)
+                and isinstance(receipt.get("headline"), str) and isinstance(receipt.get("state"), str)):
+            data["headline"] = receipt
+        else:
+            data["headline"] = None
+        render_status()
+        return False
+
     def finish_status(receipt: Any, error: str | None, generation: int) -> bool:
         if generation != reads["status"] or not data["alive"]:
             return False
@@ -1168,6 +1167,11 @@ def build_widget() -> Any:
             return
         request_read("timer", TIMER_DOOR, finish_timer)
 
+    def request_headline() -> None:
+        data["headline"] = None
+        render_status()
+        request_read("headline", HEADLINE_DOOR, finish_headline)
+
     def refresh_all() -> None:
         if not data["alive"]:
             return
@@ -1175,6 +1179,7 @@ def build_widget() -> Any:
         request_read("modules", MODULES_DOOR, finish_modules)
         request_read("interactables", INTERACTABLES_DOOR, finish_interactables)
         request_read("history", HISTORY_DOOR, finish_history)
+        request_headline()
         request_timer()
 
     def toggle_timer(_switch: Any, requested: bool) -> bool:
@@ -1286,6 +1291,7 @@ def build_widget() -> Any:
             if data["alive"]:
                 render_pending()
                 request_read("interactables", INTERACTABLES_DOOR, finish_interactables)
+                request_headline()
             return False
 
         threading.Thread(target=mutate_interactable, args=(action, identifier, finish), daemon=True).start()
@@ -1311,6 +1317,7 @@ def build_widget() -> Any:
                 render_pending()
                 if not error and _receipt_ok(receipt or {}):
                     request_read("interactables", INTERACTABLES_DOOR, finish_interactables)
+                request_headline()
             return False
 
         threading.Thread(target=mutate_interactable, args=(action, identifier, finish), daemon=True).start()
