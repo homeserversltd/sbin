@@ -321,6 +321,16 @@ def library(local: dict, known=None) -> dict:
             saves.append({"file": name, "role": item["role"] if item else None,
                           "bytes": size, "blocks": None, "selectable": False,
                           "firstMissingSignal": str(error) if isinstance(error, LocalAIError) else "local-ai-save-unreadable"})
+    try:
+        card_info = card(local)
+    except LocalAIError:
+        card_info = None
+    role_slots = {role: slot for slot, role in ROLES.items()}
+    for entry in saves:
+        slot_name = role_slots.get(entry.get("role"))
+        entry["fits"] = (card_info is not None and slot_name in card_info["slots"]
+                         and isinstance(entry.get("blocks"), int)
+                         and entry["blocks"] <= card_info["free_blocks"] + card_info["slots"][slot_name]["blocks"])
     return {"ok": True, "shelf": local["shelf"], "saves": saves,
             "unavailable_saves": sum(not save["selectable"] for save in saves),
             "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutationPerformed": False,
@@ -475,6 +485,7 @@ def card(local: dict) -> dict:
         if save is not None and save["role"] != slot["role"]:
             raise LocalAIError("local-ai-slot-model-role-mismatch")
         slots[name] = {"role": slot["role"], "model": slot["model"], "blocks": save["blocks"] if save else 0,
+                       "held_gib": (save["file_bytes"] + save["kv_bytes"]) / GIB if save is not None else None,
                        "ctx": slot["ctx"], "kv_bytes_per_ctx": save["kv_bytes_per_ctx"] if save else 0}
     total = gpu["bytes"] // GIB
     used = sum(slot["blocks"] for slot in slots.values())
