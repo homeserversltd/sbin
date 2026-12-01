@@ -1,10 +1,12 @@
 """Set one field through the existing display policy."""
-import importlib
 import json
 import re
 import stat
 import time
 from agathodaimon._envelope import EnvelopeError, attach, read
+from agathodaimon._nidus.json_splice import (
+    insert_member as _insert_member, load as _load, object_members as _object_members,
+)
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
@@ -28,31 +30,29 @@ def _config_change(selected, changes):
     if field == "refresh_rate" and value > 500:
         raise ValueError("invalid:refresh_rate")
 
-    # The module-toggle stop already owns the byte-preserving JSON splicer.
-    splice = importlib.import_module("agathodaimon.update.module-toggle.index")
     path = appliance_runtime_path("config")
     try:
         with household_config_held():
             try:
                 original = path.read_bytes()
                 raw = original.decode("utf-8")
-                document = splice._load(raw)
-                root_start, root_end, root_members = splice._object_members(raw)
+                document = _load(raw)
+                root_start, root_end, root_members = _object_members(raw)
                 rendered = json.dumps(value, ensure_ascii=False, allow_nan=False)
                 if "display" not in root_members:
-                    updated = splice._insert_member(raw, root_start, root_end, "display", json.dumps({field: value}, ensure_ascii=False))
+                    updated = _insert_member(raw, root_start, root_end, "display", json.dumps({field: value}, ensure_ascii=False))
                 else:
                     if not isinstance(document["display"], dict):
                         raise ValueError("display-object-required")
                     start, end = root_members["display"]
-                    nested_start, nested_end, members = splice._object_members(raw, start)
+                    nested_start, nested_end, members = _object_members(raw, start)
                     if end != nested_end + 1:
                         raise ValueError("display-object-required")
                     if field in members:
                         first, last = members[field]
                         updated = raw[:first] + rendered + raw[last:]
                     else:
-                        updated = splice._insert_member(raw, nested_start, nested_end, field, rendered)
+                        updated = _insert_member(raw, nested_start, nested_end, field, rendered)
                 metadata = path.stat()
                 mode = stat.S_IMODE(metadata.st_mode)
                 owner = (metadata.st_uid, metadata.st_gid)
