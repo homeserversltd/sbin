@@ -1,19 +1,23 @@
-"""Backup drive and HomeServer pairing in the appliance settings shell."""
+"""Folder copies and backup-drive pairing in the appliance settings shell."""
 from __future__ import annotations
 
 import re
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, TypeGuard
 
 from . import _common, notifications
 from ._attendance import GATE, PIN_REFUSALS
 
-PLUG = {"id": "backups", "title": "Backups", "icon": "drive-harddisk-symbolic", "order": 45, "parent": None}
+PLUG = {"id": "backups", "title": "Backups", "icon": "drive-harddisk-symbolic", "order": 47, "parent": None}
 DRIVE_DOOR = "/api/v1/storage/backup/drive/card"
 PENDING_DOOR = notifications._PENDING_NOTIFICATIONS_DOOR
 PAIR_DOOR = notifications._PAIR_YES_DOOR
-EXPLAIN = ("Plug a USB drive into this box, then add it from your HomeServer's Backups tab. "
-           "Copies mirror here automatically so one lost room does not take every copy.")
+FOLDERS_DOOR = "/api/v1/storage/backup/box-sync/folders"
+LIST_DOOR = "/api/v1/storage/backup/local-folders/list"
+PUSH_DOOR = "/api/v1/storage/backup/box-sync/push"
+EXPLAIN = ("Keep a copy of folders from this box on your HomeServer. To keep an extra copy of "
+           "HomeServer backups here, plug in a USB drive and pair it from your HomeServer's Backups tab.")
+_HOME = "/home/owner"
 _MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}\Z")
 _DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]{1,128}\Z")
 
@@ -165,6 +169,297 @@ def run_pair(ask: dict[str, Any], choose: Callable[[list[dict[str, Any]]], str |
         return receipt
 
 
+def _folder_request(door: str, fields: dict[str, Any], prompt_pin: Callable[[], str | None] | None = None,
+                    *, timeout: int = 40) -> dict[str, Any]:
+    # The shared transport supplies GATE.headers() on every POST, including the retry.
+    receipt = _common._settings_request(door, fields, timeout=timeout)
+    if (prompt_pin is not None and not _common._receipt_ok(receipt)
+            and _common._refusal_signal(receipt) in PIN_REFUSALS):
+        GATE.ask(prompt_pin)
+        return _common._settings_request(door, fields, timeout=timeout)
+    return receipt
+
+
+def _backup_receipt_ok(receipt: dict[str, Any], door: str) -> bool:
+    noun, verb = door.removeprefix("/api/v1/").rsplit("/", 1)
+    stop = receipt.get("stop")
+    return (_common._receipt_ok(receipt) and receipt.get("schema") == "caduceus.staff.receipt.v1"
+            and isinstance(stop, dict) and stop.get("noun") == noun and stop.get("verb") == verb)
+
+
+def _relative_folder(path: Any) -> TypeGuard[str]:
+    return (isinstance(path, str) and "\x00" not in path
+            and all(part and not part.startswith(".") for part in path.split("/")))
+
+
+def _selected_folders(receipt: dict[str, Any]) -> list[str] | None:
+    folders = receipt.get("folders")
+    if (_backup_receipt_ok(receipt, FOLDERS_DOOR) and not _common._refusal_signal(receipt)
+            and receipt.get("root") == _HOME and isinstance(folders, list)
+            and all(_relative_folder(path) for path in folders)):
+        return list(dict.fromkeys(folders))
+    return None
+
+
+def _browse_folders(path: str) -> tuple[list[tuple[str, str, bool]], bool] | None:
+    receipt = _folder_request(LIST_DOOR, {"path": path})
+    folders = receipt.get("folders")
+    if (not _backup_receipt_ok(receipt, LIST_DOOR) or _common._refusal_signal(receipt)
+            or receipt.get("root") != _HOME or receipt.get("path") != path or not isinstance(folders, list)):
+        return None
+    rows = []
+    for folder in folders:
+        child = folder.get("path") if isinstance(folder, dict) else None
+        if not _relative_folder(child):
+            return None
+        parent, _, name = child.rpartition("/")
+        if parent != path or name != folder.get("name") or type(folder.get("hasChildren")) is not bool:
+            return None
+        rows.append((child, name, folder["hasChildren"]))
+    return rows, receipt.get("truncated") is True
+
+
+def _copy_status(receipt: dict[str, Any]) -> str:
+    signal = _common._refusal_signal(receipt)
+    if _backup_receipt_ok(receipt, PUSH_DOOR):
+        if receipt.get("outcome") == "ok" and not signal:
+            return "Folders copied to HomeServer."
+        if receipt.get("outcome") == "skipped" and signal == "box-sync-no-folders":
+            return "No folders were copied. Choose folders to copy."
+    if signal == "box-sync-home-unproven":
+        return "Could not reach HomeServer. Check that it is on, then try again."
+    return "Could not confirm the copy. Try again."
+
+
+def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: list[str],
+                            prompt_pin: Callable[[], str | None],
+                            on_saved: Callable[[list[str]], None], on_closed: Callable[[], None]) -> Any:
+    dialog = Adw.Dialog(title="Choose folders", content_width=520, content_height=480)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18,
+                   margin_bottom=12, margin_start=18, margin_end=18)
+    dialog.set_child(body)
+    location = Gtk.Label(label="Home folder", xalign=0, wrap=True)
+    body.append(location)
+    listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    listing.add_css_class("boxed-list")
+    scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroll.set_child(listing)
+    body.append(scroll)
+    note = Gtk.Label(xalign=0, wrap=True)
+    body.append(note)
+    buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+    body.append(buttons)
+    back, cancel, save = (Gtk.Button(label=label) for label in ("Back", "Cancel", "Save"))
+    for button in (back, cancel, save):
+        buttons.append(button)
+    save.add_css_class("suggested-action")
+    draft = dict.fromkeys(folders)
+    current, busy, closed = "", False, False
+
+    def update_controls() -> None:
+        listing.set_sensitive(not busy)
+        back.set_sensitive(not busy and bool(current))
+        save.set_sensitive(not busy and draft.keys() != set(folders))
+
+    def add_row(path: str, name: str, descend: bool, subtitle: str = "") -> None:
+        row = Adw.ActionRow(title=name, subtitle=subtitle)
+        row.set_use_markup(False)
+        check = Gtk.CheckButton(active=path in draft, valign=Gtk.Align.CENTER)
+        check.update_property([Gtk.AccessibleProperty.LABEL], [name])
+        row.add_prefix(check)
+        row.set_activatable_widget(check)
+
+        def toggled(button: Any) -> None:
+            if button.get_active():
+                draft[path] = None
+            else:
+                draft.pop(path, None)
+            update_controls()
+
+        check.connect("toggled", toggled)
+        if descend:
+            forward = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
+            forward.update_property([Gtk.AccessibleProperty.LABEL], [f"Open {name}"])
+            forward.connect("clicked", lambda *_: browse(path))
+            row.add_suffix(forward)
+        listing.append(row)
+
+    def browse(path: str) -> None:
+        nonlocal busy
+        if busy or closed:
+            return
+        busy = True
+        update_controls()
+        note.set_text("Loading folders…")
+
+        def listed(result: Any, _error: Any) -> bool:
+            nonlocal busy, current
+            busy = False
+            if closed:
+                return False
+            if result is None:
+                note.set_text("Could not list folders. Try again." if listing.get_first_child() is not None
+                              else "Could not list folders. Close and reopen to try again.")
+            else:
+                current = path
+                prefix = f"{path}/" if path else ""
+                location.set_text(f"Home folder / {path}" if path else "Home folder")
+                while (child := listing.get_first_child()) is not None:
+                    listing.remove(child)
+                rows, truncated = result
+                shown = {child for child, _, _ in rows}
+                descendants = [item for item in draft if item != path and item.startswith(prefix)]
+                parents = {prefix + item[len(prefix):].split("/", 1)[0] for item in descendants
+                           if "/" in item[len(prefix):]}
+                for child, name, has_children in rows:
+                    add_row(child, name, has_children or child in parents)
+                # Leave previously chosen folders removable even if they no longer appear here.
+                for item in descendants:
+                    relative = item[len(prefix):]
+                    if prefix + relative.split("/", 1)[0] not in shown:
+                        add_row(item, relative, False, "Previously chosen")
+                note.set_text("Only some folders are shown here." if truncated else
+                              "No folders here." if listing.get_first_child() is None else "")
+                scroll.get_vadjustment().set_value(0)
+            update_controls()
+            return False
+
+        _common._background(GLib, lambda: _browse_folders(path), listed)
+
+    def save_selection(_button: Any) -> None:
+        nonlocal busy
+        if busy or closed or draft.keys() == set(folders):
+            return
+        fields = {"action": "set", "folders": list(draft)}
+        busy = True
+        update_controls()
+        dialog.set_can_close(False)
+        cancel.set_sensitive(False)
+        note.set_text("Saving your folder choices…")
+
+        def saved(result: Any, _error: Any) -> bool:
+            nonlocal busy
+            busy = False
+            if closed:
+                return False
+            dialog.set_can_close(True)
+            cancel.set_sensitive(True)
+            if result is None:
+                note.set_text("Could not confirm your folder choices. Try saving again.")
+                update_controls()
+            else:
+                on_saved(result)
+                dialog.close()
+            return False
+
+        _common._background(GLib, lambda: _selected_folders(_folder_request(FOLDERS_DOOR, fields, prompt_pin)), saved)
+
+    def dismissed(_dialog: Any) -> None:
+        nonlocal closed
+        closed = True
+        on_closed()
+
+    back.connect("clicked", lambda *_: browse(current.rpartition("/")[0]))
+    cancel.connect("clicked", lambda *_: dialog.close())
+    save.connect("clicked", save_selection)
+    dialog.connect("closed", dismissed)
+    dialog.present(page)
+    browse("")
+    return dialog
+
+
+def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button: Any,
+                        prompt_pin: Callable[[], str | None]) -> None:
+    group = Adw.PreferencesGroup(title="Folders saved to HomeServer")
+    page.add(group)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    group.add(box)
+    summary = Gtk.Label(xalign=0, wrap=True)
+    box.append(summary)
+    quiet = Gtk.Label(label="Copied automatically when HomeServer backs up.", xalign=0, wrap=True)
+    quiet.add_css_class("dim-label")
+    box.append(quiet)
+    actions = Gtk.Box(spacing=8)
+    box.append(actions)
+    choose = Gtk.Button(label="Choose folders", sensitive=False)
+    copy = Gtk.Button(label="Copy to HomeServer now", sensitive=False)
+    actions.append(choose)
+    actions.append(copy)
+    copy_status = Gtk.Label(xalign=0, wrap=True, visible=False)
+    box.append(copy_status)
+    selected: list[str] | None = None
+    chooser = None
+    busy = False
+
+    def update_controls() -> None:
+        ready = not busy and chooser is None
+        choose.set_sensitive(ready and selected is not None)
+        copy.set_sensitive(ready and bool(selected))
+
+    def show_selection(folders: list[str] | None) -> None:
+        nonlocal selected
+        selected = folders
+        if folders is None:
+            summary.set_text("Could not load your folder choices. Use Refresh to try again.")
+        else:
+            summary.set_text("\n".join(folders) if folders else "No folders chosen yet.")
+        update_controls()
+
+    def request(work: Callable[[], Any], show: Callable[[Any], None]) -> None:
+        nonlocal busy
+        busy = True
+        update_controls()
+
+        def finish(result: Any, _error: Any) -> bool:
+            nonlocal busy
+            busy = False
+            show(result)
+            return False
+
+        _common._background(GLib, work, finish)
+
+    def refresh(*_args: Any) -> None:
+        if not page.get_mapped() or busy or chooser is not None:
+            return
+        summary.set_text("Loading your folder choices…")
+        request(lambda: _selected_folders(_folder_request(FOLDERS_DOOR, {"action": "get"}, prompt_pin)), show_selection)
+
+    def open_chooser(_button: Any) -> None:
+        nonlocal chooser
+        if not page.get_mapped() or busy or chooser is not None or selected is None:
+            return
+
+        def closed() -> None:
+            nonlocal chooser
+            chooser = None
+            update_controls()
+
+        chooser = _present_folder_chooser(Adw, GLib, Gtk, page, selected, prompt_pin, show_selection, closed)
+        update_controls()
+
+    def start_copy(_button: Any) -> None:
+        if not page.get_mapped() or busy or chooser is not None or not selected:
+            return
+        copy_status.set_text("Copying folders to HomeServer…")
+        copy_status.set_visible(True)
+
+        def finished(result: str | None) -> None:
+            copy_status.set_text(result or "Could not confirm the copy. Try again.")
+            update_controls()
+
+        request(lambda: _copy_status(_folder_request(PUSH_DOOR, {}, prompt_pin)), finished)
+
+    def unmapped(_page: Any) -> None:
+        if chooser is not None:
+            chooser.force_close()
+
+    choose.connect("clicked", open_chooser)
+    copy.connect("clicked", start_copy)
+    refresh_button.connect("clicked", refresh)
+    page.connect("map", refresh)
+    page.connect("unmap", unmapped)
+
+
 def build_widget() -> Any:
     import gi
     gi.require_version("Gtk", "4.0")
@@ -173,7 +468,6 @@ def build_widget() -> Any:
 
     page = _common._page(Adw, PLUG)
     group = Adw.PreferencesGroup()
-    page.add(group)
     listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     group.add(listing)
     notice = Gtk.Label(label="", xalign=0, wrap=True)
@@ -327,4 +621,6 @@ def build_widget() -> Any:
     page.connect("map", mapped)
     page.connect("unmap", unmapped)
     refresh_button.connect("clicked", refresh)
+    _add_folder_section(Adw, GLib, Gtk, page, refresh_button, prompt_pin)
+    page.add(group)
     return page
