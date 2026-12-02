@@ -74,6 +74,7 @@ def build_indicator() -> Any:
                             GATE.open(pin)
                         finally:
                             pin = ""
+                    return "write", _settings_request(SET_DOOR, {"pin_required": desired})
             return "write", _settings_request(SET_DOOR, {"pin_required": desired})
 
         def finished(result: tuple[str, dict[str, Any] | None] | None, error: str | None) -> bool:
