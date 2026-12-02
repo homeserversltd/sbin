@@ -8,7 +8,6 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 import threading
 import urllib.error
-import urllib.parse
 import urllib.request
 from typing import Any, Callable
 from agathodaimon.carapace import normalize_profile
@@ -18,7 +17,6 @@ from . import _common
 from ._common import CADUCEUS_URL, _receipt_ok, _refusal_signal, build_settings_widget
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
-NOTIFICATIONS_DOOR = "/api/v1/notifications"
 _PENDING_NOTIFICATIONS_DOOR = (
     "/api/v1/appliance/household-notification-ledger/"
     "list-the-pending-household-notifications-by-reading-the-ledger-or-asking-the-gateway"
@@ -26,8 +24,6 @@ _PENDING_NOTIFICATIONS_DOOR = (
 _HOUSE_CA_STATUS_DOOR = "/api/v1/network/house-ca/status-the-house-ca-root-and-leaf-certificates-and-their-validity"
 _PAIR_YES_DOOR = ("/api/v1/storage/backup-box-pairing/"
                   "admit-the-homeserver-ask-to-hold-a-backup-drive-on-this-box-checking-the-drive-first")
-SCHEMA_ID = "caduceus.notifications.v1"
-SCHEMA_DOOR = f"/api/v1/schema/{SCHEMA_ID}"
 
 GUEST_INSTRUCTION = "Accept this from your HomeServer in Admin Mode"
 GATEWAY_INSTRUCTION = "Act on this from your HomeServer in Admin Mode"
