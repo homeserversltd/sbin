@@ -3,7 +3,18 @@
   "children": [],
   "mutation_allowed": "seat",
   "sclerite": {
-    "name": "all",
-    "features": {}
+    "name": "desktop",
+    "features": {
+      "desktop": {
+        "band": true,
+        "verbs": [],
+        "routes": [],
+        "administrative": {
+          "band": true,
+          "verbs": [],
+          "routes": []
+        }
+      }
+    }
   }
 }
