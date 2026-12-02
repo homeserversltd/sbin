@@ -8,7 +8,9 @@
     "drive",
     "forgejo",
     "pin-inlet",
-    "ledger"
+    "ledger",
+    "local-folders",
+    "box-sync"
   ],
   "sclerite": {
     "name": "all",

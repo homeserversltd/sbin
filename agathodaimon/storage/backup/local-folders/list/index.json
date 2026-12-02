@@ -1,0 +1,9 @@
+{
+  "hand": "envelope",
+  "children": [],
+  "mutation_allowed": "seat",
+  "sclerite": {
+    "name": "all",
+    "features": {"all": {"band": true, "verbs": [], "routes": [], "administrative": {"band": false, "verbs": [], "routes": []}}}
+  }
+}
