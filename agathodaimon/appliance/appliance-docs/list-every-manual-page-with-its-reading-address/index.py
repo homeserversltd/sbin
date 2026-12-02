@@ -64,7 +64,12 @@ def collect():
                 child = os.open(part, flags, dir_fd=directory)
                 os.close(directory)
                 directory = child
-            keys = heapq.nsmallest(512, _keys(directory))
+            keys = heapq.nsmallest(
+                512,
+                (key for key in _keys(directory)
+                 if key.split("/", 1)[0] not in ("homeserver", "homesi", "hometv")
+                 or key.split("/", 1)[0] == name),
+            )
         finally:
             os.close(directory)
     except OSError:
