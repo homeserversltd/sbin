@@ -130,9 +130,13 @@ def _set(folders):
 
     from agathodaimon._deed import send
     # Hyalos projects the bounded target label; keep only the selection count.
-    send("box-sync", "folders-set", True, target=f"count-{len(selected)}",
-         outcome="changed" if changed else "kept",
-         duration_ms=int((time.monotonic() - started) * 1000))
+    offered = send("box-sync", "folders-set", True, target=f"count-{len(selected)}",
+                   outcome="changed" if changed else "kept",
+                   duration_ms=int((time.monotonic() - started) * 1000))
+    if not offered:
+        # The config is already committed; report the failed offer, not a rollback.
+        return _result("box-sync-folders-unavailable", folders=selected, changed=changed,
+                       error="hyalos-deed-unavailable")
     return _result(folders=selected, changed=changed)
 
 
