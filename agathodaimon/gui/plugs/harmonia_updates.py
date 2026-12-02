@@ -4,11 +4,16 @@ from __future__ import annotations
 import re
 import threading
 from datetime import datetime, timezone
-
+from http.client import HTTPException
+from time import monotonic
 from typing import Any, Callable
 
+from agathodaimon.cli import _shelf_version
+
 from ._attendance import GATE, PIN_REFUSALS
-from ._common import _direct_request, _read_gate_status, _receipt_ok, _refusal_signal, _request, _settings_request
+from ._common import (
+    _HTTPRefusal, _direct_request, _read_gate_status, _receipt_ok, _refusal_signal, _request, _settings_request,
+)
 
 
 PLUG = {
@@ -33,6 +38,8 @@ INTERACTABLE_SILENCE_DOOR = "/api/v1/appliance/harmonia-pending-interactables/se
 INTERACTABLE_UNSILENCE_DOOR = "/api/v1/appliance/harmonia-pending-interactables/set-one-harmonia-interactable-silenced-off-by-its-id"
 STATUS_SCHEMA = "caduceus.update.status.v1"
 HISTORY_SCHEMA = "caduceus.update.history.v1"
+UPDATE_POLL_MS = 3_000
+UPDATE_WATCH_SECONDS = 30 * 60
 
 _MODULE_CARD_CLASS: Any = None
 
@@ -264,6 +271,7 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
             failures.append({"module": module, "signal": signal})
         normalized.append(
             {
+                "run_id": item["run_id"],
                 "finished_at": finished_at,
                 "outcome": outcome,
                 "duration_ms": duration,
@@ -273,7 +281,15 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
             }
         )
     normalized.sort(key=_run_sort_key)
-    return normalized[:10]
+    return normalized
+
+
+def _has_history(receipt: Any) -> bool:
+    return (
+        _matches_read_schema(receipt, HISTORY_SCHEMA, HISTORY_DOOR)
+        and receipt.get("ok") is True
+        and isinstance(receipt.get("runs"), list)
+    )
 
 
 def build_widget() -> Any:
@@ -314,8 +330,8 @@ def build_widget() -> Any:
         "headline": None,
         "update_busy": False,
         "update_sequence": 0,
-        "update_message": "",
-        "update_message_is_error": None,
+        "update_clock_source": None,
+        "update_poll_source": None,
         "refresh_source": None,
         "max_id": None,
         "max_rendered": None,
@@ -392,12 +408,25 @@ def build_widget() -> Any:
     status_error_label = Gtk.Label(xalign=0, wrap=True)
     status_error_label.add_css_class("error")
     status_text.append(status_error_label)
+    update_message_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    update_message_row.set_visible(False)
+    status_text.append(update_message_row)
     update_message_label = Gtk.Label(xalign=0, wrap=True)
-    status_text.append(update_message_label)
+    update_message_row.append(update_message_label)
+    update_clock_label = Gtk.Label(xalign=0, valign=Gtk.Align.START)
+    update_clock_label.add_css_class("monospace")
+    update_clock_label.update_state([Gtk.AccessibleState.HIDDEN], [True])
+    update_message_row.append(update_clock_label)
+    update_keep_on_label = Gtk.Label(label="Leave this TV powered on.", xalign=0, wrap=True)
+    update_keep_on_label.add_css_class("dim-label")
+    update_keep_on_label.set_visible(False)
+    status_text.append(update_keep_on_label)
     update_button = Gtk.Button(label="Update Now (?)", valign=Gtk.Align.CENTER)
     update_button.add_css_class("suggested-action")
     update_button.add_css_class("pill")
     status_top.append(update_button)
+    update_spinner = Gtk.Spinner()
+    update_spinner.update_state([Gtk.AccessibleState.HIDDEN], [True])
 
     status_card.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
     timer_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -610,9 +639,7 @@ def build_widget() -> Any:
         *args: Any,
     ) -> None:
         try:
-            if path == UPDATE_DOOR:
-                receipt = _update_now(prompt_pin)
-            elif path == TIMER_TOGGLE_DOOR:
+            if path == TIMER_TOGGLE_DOOR:
                 receipt = _toggle_timer(payload, prompt_pin)
             else:
                 receipt = _attended_request(path, payload, prompt_pin)
@@ -620,12 +647,12 @@ def build_widget() -> Any:
         except Exception as error:  # transport failures remain visible in the pane
             post_to_ui(callback, None, str(error), *args)
 
-    def prompt_pin() -> str | None:
+    def prompt_pin(current: Callable[[], bool] | None = None) -> str | None:
         done = threading.Event()
         answer: list[str | None] = [None]
 
         def show() -> bool:
-            if not data["alive"]:
+            if not data["alive"] or (current is not None and not current()):
                 done.set()
                 return False
             dialog = Adw.AlertDialog(heading="Appliance PIN", body="Enter your PIN to continue.")
@@ -657,7 +684,8 @@ def build_widget() -> Any:
 
         GLib.idle_add(show)
         done.wait()
-        return answer.pop()
+        pin = answer.pop()
+        return pin if current is None or current() else None
 
     def mutate_interactable(action: str, identifier: str, callback: Callable[..., bool]) -> None:
         try:
@@ -667,10 +695,11 @@ def build_widget() -> Any:
             post_to_ui(callback, None, str(error))
 
     def render_status() -> None:
-        pending = [item for item in data["interactables"] if not item["silenced"]]
-        count_text = str(len(pending)) if data["interactables_ready"] else "?"
-        update_button.set_label(f"Update Now ({count_text})")
-        update_button.set_sensitive(data["status_ready"] and not data["update_busy"])
+        if not data["update_busy"]:
+            pending = [item for item in data["interactables"] if not item["silenced"]]
+            count_text = str(len(pending)) if data["interactables_ready"] else "?"
+            update_button.set_label(f"Update Now ({count_text})")
+            update_button.set_sensitive(data["status_ready"])
 
         latest_failed = _latest_run_failed(data["history"]) if data["history_ready"] else None
         answer = data["headline"]
@@ -745,17 +774,19 @@ def build_widget() -> Any:
         if not data["status_ready"] and not status_error:
             status_error = "Update status unavailable."
         status_error_label.set_text(status_error)
-        status_error_label.set_visible(bool(status_error))
-        update_message_label.set_text(data["update_message"])
-        update_message_label.set_visible(bool(data["update_message"]))
-        update_message_label.remove_css_class("success")
-        update_message_label.remove_css_class("error")
-        update_message_label.remove_css_class("dim-label")
-        if data["update_message"]:
-            is_error = data["update_message_is_error"]
-            update_message_label.add_css_class(
-                "error" if is_error is True else "success" if is_error is False else "dim-label"
-            )
+        status_error_label.set_visible(bool(status_error) and not data["update_busy"])
+
+    def show_update_message(text: str, style: str = "dim-label", *, running: bool = False) -> None:
+        update_message_label.set_text(text)
+        for css_class in ("success", "error", "dim-label"):
+            update_message_label.remove_css_class(css_class)
+        update_message_label.add_css_class(style)
+        update_message_row.set_visible(bool(text))
+        update_clock_label.set_visible(running)
+        update_keep_on_label.set_visible(running)
+        if text and hasattr(update_message_label, "announce"):
+            announcement = f"{text} {update_keep_on_label.get_text()}" if running else text
+            update_message_label.announce(announcement, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
     def _latest_run_failed(runs: list[dict[str, Any]]) -> bool | None:
         if not runs:
@@ -1000,6 +1031,9 @@ def build_widget() -> Any:
     def finish_status(receipt: Any, error: str | None, generation: int) -> bool:
         if generation != reads["status"] or not data["alive"]:
             return False
+        if error and data["update_busy"]:
+            # A missed read during a restart does not revoke the last known control readiness.
+            return False
         data["status_ready"] = False
         data["status_error"] = ""
         if error:
@@ -1136,18 +1170,14 @@ def build_widget() -> Any:
         data["history_error"] = ""
         if error:
             data["history_error"] = error
-        elif (
-            not _matches_read_schema(receipt, HISTORY_SCHEMA, HISTORY_DOOR)
-            or receipt.get("ok") is not True
-            or not isinstance(receipt.get("runs"), list)
-        ):
+        elif not _has_history(receipt):
             data["history_error"] = _receipt_error(receipt, "Update history unavailable.")
         else:
             runs = _normalise_history(receipt["runs"])
             if runs is None:
                 data["history_error"] = "Update history response was invalid."
             else:
-                data["history"] = runs
+                data["history"] = runs[:10]
                 data["history_ready"] = True
         render_history()
         _refresh_headline()
@@ -1320,37 +1350,141 @@ def build_widget() -> Any:
 
         threading.Thread(target=mutate_interactable, args=(action, identifier, finish), daemon=True).start()
 
+    def release_update_button() -> None:
+        for name in ("update_clock_source", "update_poll_source"):
+            if data[name] is not None:
+                GLib.source_remove(data[name])
+                data[name] = None
+        update_spinner.stop()
+        update_button.reset_state(Gtk.AccessibleState.BUSY)
+        update_button.reset_property(Gtk.AccessibleProperty.LABEL)
+        data["update_busy"] = False
+        render_status()
+
     def update_now(_button: Any) -> None:
-        if data["update_busy"] or not data["status_ready"]:
+        if not data["alive"] or data["update_busy"] or not data["status_ready"]:
             return
+        pressed_at = monotonic()
         data["update_sequence"] += 1
         sequence = data["update_sequence"]
         data["update_busy"] = True
-        data["update_message"] = "Update request sent; waiting for Caduceus…"
-        data["update_message_is_error"] = None
-        render_status()
+        # Hold activation in the handler, not by taking sensitivity or focus away.
+        update_button.set_child(update_spinner)
+        update_button.update_property([Gtk.AccessibleProperty.LABEL], ["An update is running."])
+        update_button.update_state([Gtk.AccessibleState.BUSY], [True])
+        update_spinner.start()
+        status_error_label.set_visible(False)
+        show_update_message("Asking this TV to update…")
+        shelf_at_press = _shelf_version()
+        before_ids: set[str] | None = None
 
-        def finish(receipt: Any, error: str | None) -> bool:
-            if sequence != data["update_sequence"]:
+        def current() -> bool:
+            return data["alive"] and data["update_busy"] and sequence == data["update_sequence"]
+
+        def settle(text: str, style: str = "dim-label") -> None:
+            release_update_button()
+            show_update_message(text, style)
+
+        def draw_clock(elapsed: int) -> None:
+            minutes, seconds = divmod(elapsed, 60)
+            update_clock_label.set_text(f"{minutes:02d}:{seconds:02d}")
+
+        def tick() -> bool:
+            if not current():
                 return False
-            data["update_busy"] = False
-            state = (receipt or {}).get("state") if isinstance(receipt, dict) else None
-            failed = bool(error or not _receipt_ok(receipt or {}))
-            data["update_message_is_error"] = failed and state != "busy"
-            if state == "busy":
-                data["update_message"] = "An update is already running. Its result will appear in History."
-            elif failed:
-                data["update_message"] = error or _receipt_error(receipt, "Update request refused.")
-            elif state in ("started", "unknown"):
-                data["update_message"] = "Update started. Its result will appear in History when it finishes."
-            else:
-                data["update_message"] = "Update completed."
-            if data["alive"]:
-                render_status()
-                refresh_all()
+            elapsed = int(monotonic() - pressed_at)
+            if elapsed >= UPDATE_WATCH_SECONDS:
+                data["update_clock_source"] = None
+                settle("No result has come yet. History will show it.")
+                return False
+            draw_clock(elapsed)
+            return True
+
+        def poll_history() -> bool:
+            if not current():
+                return False
+            data["update_poll_source"] = None
+            threading.Thread(target=read_door, args=(HISTORY_DOOR, finish_poll), daemon=True).start()
             return False
 
-        threading.Thread(target=mutate_door, args=(UPDATE_DOOR, None, finish), daemon=True).start()
+        def finish_poll(receipt: Any, error: str | None) -> bool:
+            nonlocal before_ids
+            if not current():
+                return False
+            runs = _normalise_history(receipt["runs"]) if not error and _has_history(receipt) else None
+            if runs is not None:
+                if before_ids is None:
+                    # A run already in the first good look may have ended before the request.
+                    before_ids = {run["run_id"] for run in runs}
+                else:
+                    result = next((run for run in runs if run["run_id"] not in before_ids
+                                   and run["outcome"] is not None), None)
+                    if result is not None:
+                        finish_run(result)
+                        return False
+            data["update_poll_source"] = GLib.timeout_add(UPDATE_POLL_MS, poll_history)
+            return False
+
+        def finish_run(run: dict[str, Any]) -> None:
+            if run["outcome"] == "ok":
+                message, style = "The update finished.", "success"
+                updated = run["updated_count"]
+                if updated is not None:
+                    unit = "module" if updated == 1 else "modules"
+                    message += f" {updated} {unit} updated."
+            else:
+                message, style = "The update failed.", "error"
+            shelf_at_finish = _shelf_version()
+            if (shelf_at_press != shelf_at_finish
+                    and all(re.fullmatch(r"sha-[0-9a-fA-F]{40}", version)
+                            for version in (shelf_at_press, shelf_at_finish))):
+                message += "\nClose and reopen Settings to use the new version."
+            settle(message, style)
+            refresh_all()
+
+        def finish_request(receipt: Any, error: str | None, no_answer: bool) -> bool:
+            if not current():
+                return False
+            state = receipt.get("state") if isinstance(receipt, dict) else None
+            if no_answer:
+                settle("This TV did not answer. The update may not have started.")
+            elif state == "busy" or (state != "failed" and _receipt_ok(receipt or {})):
+                message = "An update is already running." if state == "busy" else "An update is running."
+                draw_clock(int(monotonic() - pressed_at))
+                show_update_message(message, running=True)
+                data["update_clock_source"] = GLib.timeout_add(1_000, tick)
+                data["update_poll_source"] = GLib.timeout_add(UPDATE_POLL_MS, poll_history)
+            else:
+                fallback = "Update request refused."
+                refusal = error or _receipt_error(receipt, fallback)
+                if re.search(r"caduceus|harmonia|agathodaimon|sbin|!", refusal, re.IGNORECASE):
+                    refusal = fallback
+                settle(refusal, "error")
+            return False
+
+        def send_update() -> None:
+            if not current():
+                return
+            try:
+                receipt = _update_now(lambda: prompt_pin(current))
+            except Exception as error:
+                no_answer = (not isinstance(error, _HTTPRefusal)
+                             and isinstance(error.__cause__, (OSError, HTTPException)))
+                post_to_ui(finish_request, None, str(error), no_answer)
+            else:
+                post_to_ui(finish_request, receipt, None, False)
+
+        def finish_baseline(receipt: Any, error: str | None) -> bool:
+            nonlocal before_ids
+            if not current():
+                return False
+            runs = _normalise_history(receipt["runs"]) if not error and _has_history(receipt) else None
+            if runs is not None:
+                before_ids = {run["run_id"] for run in runs}
+            threading.Thread(target=send_update, daemon=True).start()
+            return False
+
+        threading.Thread(target=read_door, args=(HISTORY_DOOR, finish_baseline), daemon=True).start()
 
     def open_dialog(_button: Any, dialog: Any) -> None:
         if dialog.get_parent() is None:
@@ -1400,6 +1534,10 @@ def build_widget() -> Any:
         if not data["alive"]:
             return
         data["alive"] = False
+        data["update_sequence"] += 1
+        if data["update_busy"]:
+            release_update_button()
+            show_update_message("")
         dialog = active_dialog.get("dialog")
         if dialog is not None:
             dialog.close()
