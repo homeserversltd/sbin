@@ -105,6 +105,8 @@ def read_model() -> dict[str, Any]:
 
 
 def _refusal(receipt: dict[str, Any]) -> str:
+    if _common._refusal_signal(receipt) in PIN_REFUSALS:
+        return "Admin Mode needs to be renewed. Press Yes to try pairing again."
     return {
         "backup-pair-drive-absent": "Plug a backup drive into this box, then try again.",
         "backup-pair-drive-choice-required": "Choose one of the available USB drives and try again.",
@@ -130,13 +132,19 @@ def run_pair(ask: dict[str, Any], choose: Callable[[list[dict[str, Any]]], str |
         if _common._receipt_ok(receipt):
             return receipt
         signal = _common._refusal_signal(receipt)
-        if signal in PIN_REFUSALS and not attendance_recovered and not flash_sent:
+        if signal in PIN_REFUSALS and not attendance_recovered:
             attendance_recovered = True
             GATE.ask(prompt_pin)
+            # A refused flash is not repeated automatically: the owner can
+            # press Yes again and confirm the drive before a new attempt.
+            if flash_sent:
+                return receipt
             continue
         if signal == "backup-pair-drive-choice-required" and not choice_offered and not flash_sent:
             choice_offered = True
             values = receipt.get("candidates")
+            if not isinstance(values, list):
+                return receipt
             candidates = [row for row in values if isinstance(row, dict) and isinstance(row.get("device"), str)
                           and _DEVICE.fullmatch(row["device"]) and row["device"] not in ("/dev/.", "/dev/..")]
             if not candidates:
