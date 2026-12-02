@@ -45,10 +45,11 @@ def build_indicator() -> Any:
         button.set_sensitive(False)
         _background(GLib, read, read_finished)
 
-    def show_refusal(signal: str) -> None:
+    def show_refusal(signal: str, *, unconfirmed: bool = False) -> None:
         if not button.get_mapped():
             return
-        body = ("Close Settings and open it again to enter your PIN."
+        body = ("The PIN was not confirmed. Nothing was changed." if unconfirmed else
+                "Close Settings and open it again to enter your PIN."
                 if signal in PIN_REFUSALS else "The PIN setting could not be changed.")
         dialog = Adw.AlertDialog(heading="Couldn't change the PIN setting", body=body)
         dialog.add_response("close", "Close")
@@ -81,6 +82,7 @@ def build_indicator() -> Any:
             if result is not None and result[0] == "cancel":
                 state["busy"] = False
                 button.set_sensitive(True)
+                show_refusal("", unconfirmed=True)
                 return False
             receipt = result[1] if result is not None else None
             if error is not None or receipt is None or not _receipt_ok(receipt):
