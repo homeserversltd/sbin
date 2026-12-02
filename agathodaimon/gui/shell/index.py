@@ -647,6 +647,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
                 )
                 sidebar_bar.pack_end(indicator)
             sidebar_bar.pack_end(_load_module(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator())
+            sidebar_bar.pack_end(_load_module(PLUGS_DIR / "pin_lock.py").build_indicator())
             sidebar_bar.pack_end(_load_module(PLUGS_DIR / "power.py").build_indicator())
 
             listing.connect("row-activated", activate_row)
