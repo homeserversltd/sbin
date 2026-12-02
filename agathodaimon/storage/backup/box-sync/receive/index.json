@@ -1,0 +1,9 @@
+{
+  "children": [],
+  "envelope": {"stdin": "stream"},
+  "mutation_allowed": "seat",
+  "sclerite": {
+    "name": "gateway",
+    "features": {"gateway": {"band": true}}
+  }
+}
