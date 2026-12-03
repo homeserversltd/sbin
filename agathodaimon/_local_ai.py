@@ -28,7 +28,12 @@ FORMULA = "blocks(model) = ceil((file_bytes + kv_bytes(ctx)) / GiB); GiB = 10737
 KV_ESTIMATE = "f16 K+V: 2 * layers * kv_heads * (key_length + value_length) bytes per ctx token; missing dimensions estimated as 32 layers, 8 KV heads, 128 key/value dimensions"
 MAX_HEADER = 128 * 1024 * 1024
 _SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
-_METADATA = re.compile(r"^(general\.(architecture|type|kind|name|basename)|[^.]+\.(pooling_type|block_count|embedding_length|attention\.(head_count|head_count_kv|key_length|value_length))|clip\.has_audio_encoder)$")
+_METADATA = re.compile(
+    r"^(general\.(architecture|type|kind|name|basename|license|size_label|file_type)"
+    r"|[^.]+\.(pooling_type|block_count|embedding_length|attention\.(head_count|head_count_kv|key_length|value_length))"
+    r"|.+\.context_length|clip\.has_audio_encoder)$"
+)
+_SHEET_TYPES = {"name": str, "size_label": str, "file_type": int, "context_length": int, "licence": str}
 
 
 class LocalAIError(ValueError):
@@ -119,13 +124,19 @@ def gguf_metadata(path: Path) -> dict:
                 raise LocalAIError("local-ai-gguf-header-bounds")
             source.seek(count, os.SEEK_CUR)
 
-        def string(keep: bool):
+        def string(keep: bool, *, optional: bool = False):
             length = number("Q")
             if keep:
-                if length > 4096:
+                if length > 4096 and not optional:
                     raise LocalAIError("local-ai-gguf-string-limit")
-                return take(length).decode("utf-8")
-            skip(length)
+                data = take(length)
+                try:
+                    return data.decode("utf-8")
+                except UnicodeDecodeError:
+                    if not optional:
+                        raise
+            else:
+                skip(length)
             return None
 
         def value(kind: int, keep: bool = False):
@@ -165,7 +176,13 @@ def gguf_metadata(path: Path) -> dict:
                 raise LocalAIError("local-ai-gguf-key-invalid")
             kind = number("I")
             selected = bool(_METADATA.fullmatch(key))
-            item = value(kind, selected)
+            if key in ("general.license", "general.size_label"):
+                # Optional sheet text is header-bounded and must not make a readable save fail.
+                item = string(True, optional=True) if kind == 8 else value(kind)
+            elif key == "general.file_type" or key.endswith(".context_length"):
+                item = value(kind, selected and kind in (0, 1, 2, 3, 4, 5, 10, 11))
+            else:
+                item = value(kind, selected)
             if selected and item is not None:
                 metadata[key] = item
             audio = audio or key.startswith(("audio.", "whisper.", "granite_speech."))
@@ -211,6 +228,23 @@ def _kv(header: dict) -> int:
             * (positive("attention.key_length", dimension) + positive("attention.value_length", dimension)))
 
 
+def _valid_sheet_field(key: str, value) -> bool:
+    expected = _SHEET_TYPES.get(key)
+    return type(value) is expected and (expected is not str or bool(value))
+
+
+def _sheet(values: dict) -> dict:
+    architecture = values.get("general.architecture")
+    fields = {
+        "name": values.get("general.name"),
+        "size_label": values.get("general.size_label"),
+        "file_type": values.get("general.file_type"),
+        "context_length": values.get(architecture + ".context_length") if isinstance(architecture, str) and architecture else None,
+        "licence": values.get("general.license"),
+    }
+    return {key: value for key, value in fields.items() if _valid_sheet_field(key, value)}
+
+
 def _file_facts(path: Path, known=None) -> dict:
     stat = path.stat()
     if (isinstance(known, dict) and type(known.get("bytes")) is int
@@ -218,12 +252,14 @@ def _file_facts(path: Path, known=None) -> dict:
             and known["mtime"] == int(stat.st_mtime)
             and "role" in known and (known["role"] is None or isinstance(known["role"], str))
             and type(known.get("kv_bytes_per_ctx")) is int and known["kv_bytes_per_ctx"] > 0
-            and type(known.get("header_bytes")) is int and "architecture" in known):
-        return {key: known[key] for key in ("bytes", "mtime", "role", "kv_bytes_per_ctx", "architecture", "header_bytes")}
+            and type(known.get("header_bytes")) is int and "architecture" in known
+            and isinstance(known.get("sheet"), dict)
+            and all(_valid_sheet_field(key, value) for key, value in known["sheet"].items())):
+        return {key: known[key] for key in ("bytes", "mtime", "role", "kv_bytes_per_ctx", "architecture", "header_bytes", "sheet")}
     header = gguf_metadata(path)
     return {"bytes": stat.st_size, "mtime": int(stat.st_mtime), "role": _role(header),
             "kv_bytes_per_ctx": _kv(header), "architecture": header["values"].get("general.architecture"),
-            "header_bytes": header["header_bytes"]}
+            "header_bytes": header["header_bytes"], "sheet": _sheet(header["values"])}
 
 
 def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: list[str] | None = None, allow_unpaired: bool = False, facts=None, get_facts=None) -> dict:
@@ -309,8 +345,10 @@ def library(local: dict, known=None) -> dict:
             if name in failures:
                 error = failures[name]
                 raise LocalAIError(str(error) if isinstance(error, LocalAIError) else "local-ai-gguf-unreadable")
-            saves.append(_save(local, name, projectors=projectors, allow_unpaired=True,
-                               facts=facts[name], get_facts=get_facts))
+            save = _save(local, name, projectors=projectors, allow_unpaired=True,
+                         facts=facts[name], get_facts=get_facts)
+            save["sheet"] = facts[name]["sheet"]
+            saves.append(save)
         except (LocalAIError, OSError, ValueError, UnicodeError) as error:
             # A broken save remains visible; never hide the rest of the shelf.
             item = facts.get(name)
