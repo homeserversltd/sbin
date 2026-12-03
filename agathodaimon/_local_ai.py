@@ -564,6 +564,9 @@ def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str
         argv.append("--embedding")  # pooling comes from this model's metadata.
     if slot["role"] == "reranking":
         argv.append("--reranking")
+    if slot["role"] in {"embedding", "reranking"}:
+        # One input is one physical batch; the engine's 512 default refuses longer ones.
+        argv.extend(["-b", str(slot["ctx"]), "-ub", str(slot["ctx"])])
     return argv
 
 
