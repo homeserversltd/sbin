@@ -127,7 +127,10 @@ def gguf_metadata(path: Path) -> dict:
         def string(keep: bool, *, optional: bool = False):
             length = number("Q")
             if keep:
-                if length > 4096 and not optional:
+                if length > 4096:
+                    if optional:
+                        skip(length)
+                        return None
                     raise LocalAIError("local-ai-gguf-string-limit")
                 data = take(length)
                 try:
