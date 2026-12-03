@@ -185,7 +185,7 @@ def _make_root(directory: Path, ca: Path, key: Path) -> None:
     temporary_key = directory / ".ca.key.pem.new"
     temporary_ca = directory / ".ca.pem.new"
     try:
-        _run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(temporary_key), "-out", str(temporary_ca), "-days", "3650", "-sha256", "-config", str(config)])
+        _run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", str(temporary_key), "-out", str(temporary_ca), "-days", "3650", "-sha256", "-config", str(config)])
         temporary_key.chmod(0o600)
         temporary_ca.chmod(0o644)
         os.replace(temporary_key, key)
@@ -317,7 +317,7 @@ def issue_leaf(identity: str = "home.arpa", dns_names: Sequence[str] = (), ip_ad
     config = directory / f".{safe}.cnf"
     config.write_text("[req]\nprompt=no\ndistinguished_name=dn\nreq_extensions=ext\n[dn]\nO=HomeServer\nCN=" + identity + "\n[ext]\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=@alt\n[alt]\n" + "\n".join(alt) + "\n")
     try:
-        _run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(csr), "-config", str(config)])
+        _run(["openssl", "req", "-new", "-newkey", "rsa:3072", "-nodes", "-keyout", str(key), "-out", str(csr), "-config", str(config)])
         _run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(directory / "ca.pem"), "-CAkey", str(directory / "ca.key.pem"), "-CAcreateserial", "-out", str(leaf), "-days", "824", "-sha256", "-extfile", str(config), "-extensions", "ext"])
         _run(["openssl", "verify", "-CAfile", str(directory / "ca.pem"), str(leaf)])
     finally:
@@ -1037,6 +1037,7 @@ def _tailnet_name() -> str:
 HESTIA_HTTP = """map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 """
 HESTIA_TLS = """ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:X25519:secp384r1;
 ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
 ssl_prefer_server_ciphers off;
 ssl_session_cache shared:HestiaSSL:10m;
