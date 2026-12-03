@@ -251,8 +251,12 @@ def reseed() -> dict[str, Any]:
         sources = validate_source_map(json.loads(raw_map))
         raw_certificate = certificate.read_text(encoding="utf-8")
         updated, changed, sources_were_present = splice_sources(raw_certificate, sources)
-    except (OSError, json.JSONDecodeError, SourceMapError) as exc:
-        return _receipt(ok=False, changed=False, signal=f"agathodaimon-source-map-reseed-{exc}")
+    except FileNotFoundError as exc:
+        return _receipt(ok=False, changed=False, signal="agathodaimon-source-map-missing", detail=str(exc))
+    except (json.JSONDecodeError, SourceMapError) as exc:
+        return _receipt(ok=False, changed=False, signal="agathodaimon-source-map-invalid", detail=str(exc))
+    except OSError as exc:
+        return _receipt(ok=False, changed=False, signal="agathodaimon-source-map-reseed-failed", detail=str(exc))
 
     before_sha256 = hashlib.sha256(raw_certificate.encode("utf-8")).hexdigest()
     after_sha256 = hashlib.sha256(updated.encode("utf-8")).hexdigest()
@@ -285,7 +289,7 @@ def reseed() -> dict[str, Any]:
         finally:
             os.close(directory_fd)
     except OSError as exc:
-        return _receipt(ok=False, changed=False, signal=f"agathodaimon-source-map-reseed-write-failed: {exc}", **common)
+        return _receipt(ok=False, changed=False, signal="agathodaimon-source-map-reseed-failed", detail=str(exc), **common)
     finally:
         if temporary is not None:
             try:

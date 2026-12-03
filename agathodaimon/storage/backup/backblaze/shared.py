@@ -190,11 +190,11 @@ def main_for(verb, request_override=None, return_result=False, deed_verb=None):
         else:
             result = dispatch(verb, request.get('metadata'))
     except Refusal as error:
-        result = {'ok':False, 'step':error.step, 'reason':error.reason}
+        result = {'ok':False, 'step':error.step, 'reason':error.reason, 'firstMissingSignal':error.reason}
         if getattr(error, 'mutation_performed', False):
             result.update(mutationPerformed=True, mutationStep='keyman-seed')
     except Exception:
-        result = {'ok':False, 'step':'request', 'reason':'request-unavailable'}
+        result = {'ok':False, 'step':'request', 'reason':'request-unavailable', 'firstMissingSignal':'request-unavailable'}
     finally:
         if run_lease is not None:
             run_lease.close()
@@ -203,7 +203,7 @@ def main_for(verb, request_override=None, return_result=False, deed_verb=None):
                 signal.alarm(0)
                 signal.signal(signal.SIGALRM, previous)
             except Exception:
-                result = {'ok':False, 'step':'request', 'reason':'request-unavailable'}
+                result = {'ok':False, 'step':'request', 'reason':'request-unavailable', 'firstMissingSignal':'request-unavailable'}
     if not result.get('ok') and not worker_reported and verb in ('bucket-add', 'bucket-credentials', 'bucket-remove', 'bucket-items', 'bucket-save', 'bucket-run'):
         metadata = request.get('metadata') if isinstance(request, dict) else None
         value = metadata.get('bucket') if isinstance(metadata, dict) else None
