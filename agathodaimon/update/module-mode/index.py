@@ -40,6 +40,17 @@ def _load(raw):
     return document, modules
 
 
+def _syzygy_bundle(document):
+    syzygy = document.get("syzygy")
+    if not isinstance(syzygy, dict) or syzygy.get("schema") != "appliance.syzygy.v1":
+        return ["harmonia"]
+    members = syzygy.get("members")
+    if not isinstance(members, list):
+        return ["harmonia"]
+    declared = [member for member in members if isinstance(member, str) and member]
+    return list(dict.fromkeys(["harmonia", *declared]))
+
+
 def _splice(raw, document, modules):
     start, end, members = _writer._object_members(raw)
     rendered = json.dumps(modules, indent=2, ensure_ascii=False)
@@ -102,15 +113,15 @@ def _operate(module, mode):
             except FileNotFoundError as error:
                 raise Refusal(_PREFIX + "config-missing") from error
             document, previous = _load(raw)
-            if (mode == "safe" and module in previous) or (mode == "developer" and module not in previous):
-                return _receipt(module, mode, previous)
-            modules = list(dict.fromkeys(previous))
-            if mode == "safe" and module not in modules:
-                modules.append(module)
-            if mode == "developer":
-                modules = [item for item in modules if item != module]
+            targets = _syzygy_bundle(document) if module == "harmonia" else [module]
+            if mode == "safe":
+                existing = set(previous)
+                modules = previous + [target for target in targets if target not in existing]
+            else:
+                target_set = set(targets)
+                modules = [item for item in previous if item not in target_set]
             if modules == previous:
-                return _receipt(module, mode, modules)
+                return _receipt(module, mode, previous)
             updated = _splice(raw, document, modules).encode("utf-8")
             metadata = path.stat()
             _atomic_write(path, updated, metadata)
