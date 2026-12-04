@@ -19,8 +19,10 @@ _LOCK = "/run/lock/box-sync-config.lock"
 
 
 def _result(signal="none", *, folders=None, changed=False, error=None):
+    folders = [] if folders is None else folders
     result = {"ok": signal == "none", "root": _home.HOME,
-              "folders": [] if folders is None else folders, "firstMissingSignal": signal,
+              "folders": folders, "fullPaths": [_home.full_path(path) for path in folders],
+              "firstMissingSignal": signal,
               "mutationPerformed": changed}
     if error is not None:
         result["error"] = error
@@ -61,10 +63,10 @@ def _get():
 def _validated_folders(folders):
     entries = {}
     for path in folders:
-        parts = _home.relative_parts(path)
+        parts = _home.requested_parts(path)
         if not parts:
             raise _home.FolderError("path-invalid")
-        entries[path] = parts
+        entries.setdefault("/".join(parts), parts)
     if entries:
         with _home.open_directory(_home.checked_runtime_root() / _home.HOME.lstrip("/")) as root_fd:
             device = os.fstat(root_fd).st_dev
