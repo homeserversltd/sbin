@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sqlite3
+import stat
 import sys
 import unicodedata
 from datetime import date, datetime, timezone
@@ -217,7 +218,11 @@ def run(path, counts, floor, override, dry_run, marks, gists, gist_every):
         raise ValueError("arguments-invalid")
     oss = config["oss"]
     history = Path(oss.get("history_db_path") or Path.home() / ".mem0/history.db")
-    if not history.is_file():
+    try:
+        history_mode = history.stat().st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(history_mode):
         raise ValueError("history-unavailable")
     db = sqlite3.connect(history.as_uri() + "?mode=ro", uri=True)
     columns = {row[1] for row in db.execute("PRAGMA table_info(history)")}
@@ -370,12 +375,21 @@ def main():
             raise ValueError("arguments-invalid")
         config = read_config(sys.argv[1])
         history = Path(config["oss"].get("history_db_path") or Path.home() / ".mem0/history.db")
-        with history.open("rb") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise ValueError("pass-already-running") from error
-            run(sys.argv[1], counts, floor, sys.argv[3], sys.argv[4] == "dry", marks, gists, gist_every)
+        try:
+            # Do not block opening a FIFO before we can reject it.
+            lock = open(history, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NONBLOCK))
+        except FileNotFoundError:
+            # No history has been recorded yet; return the normal zero counts.
+            pass
+        else:
+            with lock:
+                if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+                    raise ValueError("history-unavailable")
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as error:
+                    raise ValueError("pass-already-running") from error
+                run(sys.argv[1], counts, floor, sys.argv[3], sys.argv[4] == "dry", marks, gists, gist_every)
         ok = counts["unresolved"] == 0
         result = {"ok": ok, "dry_run": sys.argv[4] == "dry", "marks": marks, **counts}
         if sys.argv[4] == "dry":
