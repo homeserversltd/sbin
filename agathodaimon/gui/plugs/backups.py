@@ -220,22 +220,56 @@ def _selected_folders(receipt: dict[str, Any]) -> dict[str, str] | None:
     return None
 
 
-def _browse_folders(path: str) -> tuple[list[tuple[str, str, bool]], bool] | None:
-    receipt = _folder_request(LIST_DOOR, {"path": path})
-    folders = receipt.get("folders")
-    if (not _backup_receipt_ok(receipt, LIST_DOOR) or _common._refusal_signal(receipt)
-            or receipt.get("root") != _HOME or receipt.get("path") != path or not isinstance(folders, list)):
+def _list_receipt(receipt: Any) -> TypeGuard[dict[str, Any]]:
+    if not isinstance(receipt, dict) or receipt.get("schema") != "caduceus.staff.receipt.v1":
+        return False
+    noun, verb = LIST_DOOR.removeprefix("/api/v1/").rsplit("/", 1)
+    stop = receipt.get("stop")
+    return isinstance(stop, dict) and stop.get("noun") == noun and stop.get("verb") == verb
+
+
+def _absolute_folder(path: Any) -> TypeGuard[str]:
+    return isinstance(path, str) and path.startswith("/") and "\x00" not in path
+
+
+def _house_folders(receipt: Any) -> list[tuple[str, str]] | None:
+    if (not _list_receipt(receipt) or not _common._receipt_ok(receipt)
+            or _common._refusal_signal(receipt) or receipt.get("path") != ""):
+        return None
+    full_path, folders = receipt.get("fullPath"), receipt.get("folders")
+    if not _absolute_folder(full_path) or full_path != receipt.get("root") or not isinstance(folders, list):
         return None
     rows = []
     for folder in folders:
-        child = folder.get("path") if isinstance(folder, dict) else None
-        if not _relative_folder(child):
+        if not isinstance(folder, dict):
             return None
-        parent, _, name = child.rpartition("/")
-        if parent != path or name != folder.get("name") or type(folder.get("hasChildren")) is not bool:
+        key, full_path = folder.get("path"), folder.get("fullPath")
+        if not _relative_folder(key) or not _absolute_folder(full_path):
             return None
-        rows.append((child, name, folder["hasChildren"]))
-    return rows, receipt.get("truncated") is True
+        rows.append((key, full_path))
+    return rows
+
+
+def _typed_folder(receipt: Any) -> tuple[str | None, str | None, str]:
+    fallback = "That folder could not be checked right now. Try again."
+    if not _list_receipt(receipt):
+        return None, None, fallback
+    signal = _common._refusal_signal(receipt)
+    if _common._receipt_ok(receipt) and not signal:
+        key, full_path = receipt.get("path"), receipt.get("fullPath")
+        if key == "":
+            return None, full_path if _absolute_folder(full_path) else None, "Type the full path of a folder to add."
+        if _relative_folder(key) and _absolute_folder(full_path):
+            return key, full_path, ""
+    root = receipt.get("root")
+    if signal == "agathodaimon-backup-local-folders-path-invalid" and _absolute_folder(root):
+        return None, None, f"That path cannot be copied. Type a full path inside {root}, with no hidden folders in it."
+    return None, None, {
+        "agathodaimon-backup-local-folders-path-unavailable": "No folder was found at that path.",
+        "agathodaimon-backup-local-folders-symlink": "That folder is a link, so it cannot be copied.",
+        "agathodaimon-backup-local-folders-cross-device": "That folder is on another disk, so it cannot be copied.",
+        "agathodaimon-backup-local-folders-root-absent": "This box has no owner folder to copy from.",
+    }.get(signal, fallback)
 
 
 def _copy_status(receipt: dict[str, Any], *, fallback: str = _COPY_UNCONFIRMED) -> str:
@@ -315,111 +349,169 @@ def _info_button(Gtk: Any, label: str, text: str) -> Any:
     return button
 
 
-def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: list[str],
+def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: dict[str, str],
                             prompt_pin: Callable[[], str | None],
-                            on_saved: Callable[[list[str]], None], on_closed: Callable[[], None]) -> Any:
-    dialog = Adw.Dialog(title="Choose folders", content_width=520, content_height=480)
+                            on_saved: Callable[[dict[str, str]], None], on_closed: Callable[[], None]) -> Any:
+    dialog = Adw.Dialog(title="Choose folders", content_width=560, content_height=560)
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18,
                    margin_bottom=12, margin_start=18, margin_end=18)
     dialog.set_child(body)
-    location = Gtk.Label(label="Home folder", xalign=0, wrap=True)
-    body.append(location)
-    listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-    listing.add_css_class("boxed-list")
     scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
-    scroll.set_child(listing)
+    groups = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+    scroll.set_child(groups)
     body.append(scroll)
-    note = Gtk.Label(xalign=0, wrap=True)
-    body.append(note)
+
+    usual = Adw.PreferencesGroup(title="Usual folders")
+    groups.append(usual)
+    list_note = Gtk.Label(label="Loading folders…", xalign=0, wrap=True)
+    list_note.add_css_class("dim-label")
+    usual.add(list_note)
+
+    another = Adw.PreferencesGroup(title="Another folder")
+    groups.append(another)
+    entry = Adw.EntryRow(title="Full path of another folder", use_markup=False)
+    add = Gtk.Button(label="Add", valign=Gtk.Align.CENTER)
+    entry.add_suffix(add)
+    another.add(entry)
+    answer = Adw.ActionRow(use_markup=False, visible=False)
+    answer_icon = Gtk.Image()
+    answer.add_prefix(answer_icon)
+    another.add(answer)
+
+    save_note = Gtk.Label(xalign=0, wrap=True, visible=False)
+    body.append(save_note)
     buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
     body.append(buttons)
-    back, cancel, save = (Gtk.Button(label=label) for label in ("Back", "Cancel", "Save"))
-    for button in (back, cancel, save):
-        buttons.append(button)
+    cancel, save = Gtk.Button(label="Cancel"), Gtk.Button(label="Save")
+    buttons.append(cancel)
+    buttons.append(save)
     save.add_css_class("suggested-action")
-    draft = dict.fromkeys(folders)
-    current, busy, closed = "", False, False
+    draft = dict(folders)
+    usual_checks: dict[str, Any] = {}
+    typed_rows: dict[str, tuple[Any, Any]] = {}
+    path_start = ""
+    busy, closed = True, False
 
     def update_controls() -> None:
-        listing.set_sensitive(not busy)
-        back.set_sensitive(not busy and bool(current))
-        save.set_sensitive(not busy and draft.keys() != set(folders))
+        if busy and (focus := dialog.get_focus()) is not None and focus.is_ancestor(entry):
+            # Let GtkText receive focus-out before its row becomes insensitive.
+            dialog.set_focus(None)
+        for widget in (usual, entry, add):
+            widget.set_sensitive(not busy)
+        for _row, remove in typed_rows.values():
+            remove.set_sensitive(not busy)
+        save.set_sensitive(not busy and draft.keys() != folders.keys())
 
-    def add_row(path: str, name: str, descend: bool, subtitle: str = "") -> None:
-        row = Adw.ActionRow(title=name, subtitle=subtitle)
-        row.set_use_markup(False)
-        check = Gtk.CheckButton(active=path in draft, valign=Gtk.Align.CENTER)
-        check.update_property([Gtk.AccessibleProperty.LABEL], [name])
+    def add_usual_row(key: str, full_path: str) -> None:
+        row = Adw.ActionRow(title=full_path, use_markup=False)
+        check = Gtk.CheckButton(active=key in draft, valign=Gtk.Align.CENTER)
+        check.update_property([Gtk.AccessibleProperty.LABEL], [full_path])
         row.add_prefix(check)
         row.set_activatable_widget(check)
 
         def toggled(button: Any) -> None:
             if button.get_active():
-                draft[path] = None
+                draft.setdefault(key, full_path)
             else:
-                draft.pop(path, None)
+                draft.pop(key, None)
             update_controls()
 
         check.connect("toggled", toggled)
-        if descend:
-            forward = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
-            forward.update_property([Gtk.AccessibleProperty.LABEL], [f"Open {name}"])
-            forward.connect("clicked", lambda *_: browse(path))
-            row.add_suffix(forward)
-        listing.append(row)
+        usual_checks[key] = check
+        usual.add(row)
 
-    def browse(path: str) -> None:
+    def show_typed_row(key: str, full_path: str) -> None:
+        if key not in typed_rows:
+            row = Adw.ActionRow(use_markup=False)
+            remove = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
+
+            def remove_folder(_button: Any) -> None:
+                if not busy and not closed:
+                    draft.pop(key, None)
+                    typed_rows.pop(key, None)
+                    another.remove(row)
+                    update_controls()
+
+            remove.connect("clicked", remove_folder)
+            row.add_suffix(remove)
+            another.add(row)
+            typed_rows[key] = (row, remove)
+        row, remove = typed_rows[key]
+        row.set_title(full_path)
+        remove.update_property([Gtk.AccessibleProperty.LABEL], [f"Remove {full_path}"])
+
+    def listed(receipt: Any, _error: Any) -> bool:
+        nonlocal busy, path_start
+        if closed:
+            return False
+        root = receipt.get("root") if _list_receipt(receipt) else None
+        if _absolute_folder(root):
+            path_start = root + "/"
+            entry.set_text(path_start)
+        rows = _house_folders(receipt)
+        if rows is None:
+            list_note.set_text("Could not list folders. Close and reopen to try again.")
+        elif not rows:
+            list_note.set_text("None of the usual folders were found on this box. Type a full path below.")
+        else:
+            list_note.set_visible(False)
+            for key, full_path in rows:
+                add_usual_row(key, full_path)
+        for key, full_path in draft.items():
+            if key not in usual_checks:
+                show_typed_row(key, full_path)
+        busy = False
+        update_controls()
+        return False
+
+    def add_folder(_widget: Any) -> None:
         nonlocal busy
         if busy or closed:
             return
+        typed = entry.get_text()
         busy = True
         update_controls()
-        note.set_text("Loading folders…")
 
-        def listed(result: Any, _error: Any) -> bool:
-            nonlocal busy, current
-            busy = False
+        def checked(result: Any, _error: Any) -> bool:
+            nonlocal busy
             if closed:
                 return False
-            if result is None:
-                note.set_text("Could not list folders. Try again." if listing.get_first_child() is not None
-                              else "Could not list folders. Close and reopen to try again.")
-            else:
-                current = path
-                prefix = f"{path}/" if path else ""
-                location.set_text(f"Home folder / {path}" if path else "Home folder")
-                while (child := listing.get_first_child()) is not None:
-                    listing.remove(child)
-                rows, truncated = result
-                shown = {child for child, _, _ in rows}
-                descendants = [item for item in draft if item != path and item.startswith(prefix)]
-                parents = {prefix + item[len(prefix):].split("/", 1)[0] for item in descendants
-                           if "/" in item[len(prefix):]}
-                for child, name, has_children in rows:
-                    add_row(child, name, has_children or child in parents)
-                # Leave previously chosen folders removable even if they no longer appear here.
-                for item in descendants:
-                    relative = item[len(prefix):]
-                    if prefix + relative.split("/", 1)[0] not in shown:
-                        add_row(item, relative, False, "Previously chosen")
-                note.set_text("Only some folders are shown here." if truncated else
-                              "No folders here." if listing.get_first_child() is None else "")
-                scroll.get_vadjustment().set_value(0)
+            key, full_path, message = _typed_folder(result)
+            if key is not None and full_path is not None:
+                check = usual_checks.get(key)
+                if key in draft:
+                    message = "That folder is already chosen."
+                elif check is not None:
+                    message = "That folder is on the list above and is now ticked."
+                else:
+                    message = "That folder is on this box and is now chosen."
+                draft[key] = full_path
+                if check is not None:
+                    check.set_active(True)
+                else:
+                    show_typed_row(key, full_path)
+                entry.set_text(path_start)
+            answer_icon.set_from_icon_name("object-select-symbolic" if full_path is not None else "dialog-warning-symbolic")
+            answer.set_title(typed if full_path is None else full_path)
+            answer.set_subtitle(message)
+            answer.set_visible(True)
+            busy = False
             update_controls()
             return False
 
-        _common._background(GLib, lambda: _browse_folders(path), listed)
+        _common._background(GLib, lambda: _folder_request(LIST_DOOR, {"path": typed}), checked)
 
     def save_selection(_button: Any) -> None:
         nonlocal busy
-        if busy or closed or draft.keys() == set(folders):
+        if busy or closed or draft.keys() == folders.keys():
             return
         fields = {"action": "set", "folders": list(draft)}
         busy = True
         update_controls()
         dialog.set_can_close(False)
         cancel.set_sensitive(False)
-        note.set_text("Saving your folder choices…")
+        save_note.set_text("Saving your folder choices…")
+        save_note.set_visible(True)
 
         def saved(result: Any, _error: Any) -> bool:
             nonlocal busy
@@ -429,7 +521,7 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: l
             dialog.set_can_close(True)
             cancel.set_sensitive(True)
             if result is None:
-                note.set_text("Could not confirm your folder choices. Try saving again.")
+                save_note.set_text("Could not confirm your folder choices. Try saving again.")
                 update_controls()
             else:
                 on_saved(result)
@@ -443,12 +535,14 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: l
         closed = True
         on_closed()
 
-    back.connect("clicked", lambda *_: browse(current.rpartition("/")[0]))
+    entry.connect("entry-activated", add_folder)
+    add.connect("clicked", add_folder)
     cancel.connect("clicked", lambda *_: dialog.close())
     save.connect("clicked", save_selection)
     dialog.connect("closed", dismissed)
+    update_controls()
     dialog.present(page)
-    browse("")
+    _common._background(GLib, lambda: _folder_request(LIST_DOOR, {"house": True}), listed)
     return dialog
 
 
@@ -498,7 +592,7 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
     copy_numbers = Gtk.Label(xalign=0, wrap=True, visible=False)
     copy_numbers.add_css_class("dim-label")
     box.append(copy_numbers)
-    selected: tuple[str, ...] | None = None
+    selected: dict[str, str] | None = None
     chooser = None
     busy = False
     record_generation = 0
@@ -511,7 +605,7 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
     def show_selection(folders: dict[str, str] | None, *,
                        message: str = "Could not load your folder choices. Use Refresh to try again.") -> None:
         nonlocal selected
-        selected = tuple(folders) if folders is not None else None
+        selected = dict(folders) if folders is not None else None
         clear_rows(folders_list)
         if folders:
             for path in folders.values():
@@ -575,16 +669,12 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
         if not page.get_mapped() or busy or chooser is not None or selected is None:
             return
 
-        def saved(folders: object) -> None:
-            # Save forwards _selected_folders; the chooser still declares the old list shape.
-            show_selection(folders if isinstance(folders, dict) else None)
-
         def closed() -> None:
             nonlocal chooser
             chooser = None
             update_controls()
 
-        chooser = _present_folder_chooser(Adw, GLib, Gtk, page, list(selected), prompt_pin, saved, closed)
+        chooser = _present_folder_chooser(Adw, GLib, Gtk, page, dict(selected), prompt_pin, show_selection, closed)
         update_controls()
 
     def start_copy(_button: Any) -> None:
