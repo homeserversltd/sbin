@@ -41,11 +41,22 @@ def project_drive(card: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(card, dict) or card.get("ok") is not True or type(card.get("present")) is not bool:
         return {"state": "unavailable", "message": "Backup drive information is unavailable. Try Refresh."}
     if card["present"]:
+        try:
+            entry = card["lastCopy"]
+            copied_at = _record_time(entry, ("ok", "failed", "refused"))
+        except (KeyError, ValueError):
+            last_copy = None
+        else:
+            if copied_at is None:
+                last_copy = "No copy from your HomeServer on this box's record."
+            else:
+                word = {"ok": "done", "failed": "did not finish", "refused": "refused"}[entry["outcome"]]
+                last_copy = f"{copied_at} · {word}"
         return {"state": "mounted", "model": card.get("model") or "Backup drive",
                 "size": _size(card.get("sizeBytes")), "used": _size(card.get("usedBytes")),
                 "free": _size(card.get("freeBytes")),
                 "health": {"passed": "Healthy", "failed": "Needs attention"}.get(card.get("health"), "Not available"),
-                "last_copy": card.get("lastCopy") or "Not available"}
+                "last_copy": last_copy}
     candidates = card.get("candidates")
     if not isinstance(candidates, list):
         return {"state": "unavailable", "message": "Backup drive information is unavailable. Try Refresh."}
@@ -621,8 +632,14 @@ def build_widget() -> Any:
     from gi.repository import Adw, GLib, Gtk
 
     page = _common._page(Adw, PLUG)
-    group = Adw.PreferencesGroup()
-    listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    group = Adw.PreferencesGroup(title="USB drive in this box")
+    group.set_header_suffix(_info_button(
+        Gtk, "About the USB drive in this box",
+        "The backup drive that your HomeServer fills with a full copy. Your HomeServer copies to it, "
+        "and this box only shows what is on it. Plug a drive into this box, then add this box "
+        "from your HomeServer's Backups tab."))
+    listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    listing.add_css_class("boxed-list")
     group.add(listing)
     notice = Gtk.Label(label="", xalign=0, wrap=True)
     group.add(notice)
@@ -714,10 +731,30 @@ def build_widget() -> Any:
         if drive["state"] == "mounted":
             row(drive["model"], f"Size: {drive['size']} · Used: {drive['used']} · Free: {drive['free']}")
             row("Health", drive["health"])
-            row("Last copy", str(drive["last_copy"]))
-        elif drive["state"] == "candidates":
-            for candidate in drive["drives"]:
-                row(candidate["model"], f"{candidate['size']} · {candidate['description']}")
+            if drive["last_copy"] is not None:
+                row("Copied from your HomeServer", drive["last_copy"])
+        elif drive["state"] in ("candidates", "empty"):
+            def add_tick(item: Any, word: str) -> None:
+                tick = Gtk.Image(icon_name="object-select-symbolic", valign=Gtk.Align.CENTER, tooltip_text=word)
+                tick.update_property([Gtk.AccessibleProperty.LABEL], [word])
+                item.add_suffix(tick)
+
+            seen = drive["state"] == "candidates"
+            if seen:
+                candidates = "\n".join(f"{candidate['model']} · {candidate['size']} · {candidate['description']}"
+                                       for candidate in drive["drives"])
+                plug_subtitle = f"Seen\n{candidates}"
+            else:
+                plug_subtitle = drive["message"]
+            plug_step = row("Plug a USB drive into this box.", plug_subtitle)
+            if seen:
+                add_tick(plug_step, "Seen")
+
+            asked = bool(model["asks"])
+            add_step = row("On your HomeServer, open Backups and add this box.", "Asked" if asked else "")
+            if asked:
+                add_tick(add_step, "Asked")
+            row("Press Yes here when it asks.")
         else:
             row(drive["message"])
         if model["ask_message"]:
