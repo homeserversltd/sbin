@@ -12,7 +12,7 @@ import sqlite3
 import stat
 import sys
 import unicodedata
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -348,7 +348,11 @@ def run(path, counts, floor, override, dry_run, marks, gists, gist_every):
                     state = "folded" if action == "fold" else "stale"
                     marks.append({"older_id": other["id"], "newer_id": ident, "older_text": other["memory"][:160], "newer_text": item["memory"][:160], "state": state, "score": scores[other["id"]]})
                     if not dry_run:
-                        memory.update(other["id"], metadata={"nap_state": state, "nap_newer_id": ident})
+                        memory.update(
+                            other["id"],
+                            metadata={"nap_state": state, "nap_newer_id": ident},
+                            expiration_date=(datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat(),
+                        )
                     other["metadata"] = {**metadata(other), "nap_state": state, "nap_newer_id": ident}
                     counts[state] += 1
         if not dry_run:
