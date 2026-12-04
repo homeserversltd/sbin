@@ -42,16 +42,21 @@ def input_selector(identifier):
     # Sway identifiers have a numeric vendor:product prefix, never a wildcard.
     if not re.fullmatch(r"[0-9]+:[0-9]+:[^\x00\r\n]*", identifier):
         return None
-    # Runtime IPC keeps backslashes and expands dollars even inside quotes.
-    if "\\" in identifier:
-        quote = "'" if '"' in identifier else '"'
-        trailing = len(identifier) - len(identifier.rstrip("\\"))
-        if quote in identifier or trailing % 2:
-            return None  # No safe single quoted selector; don't retarget it.
-        literal = re.sub(r"(?<!\\)\$|(?<=\\\\)\$", "$$", identifier)
-        return f"{quote}{literal}{quote}"
-    literal = identifier.replace("$", "$$").replace('"', '"\'"\'"')
-    return f'"{literal}"'
+    # Sway's runtime parser keeps literal backslashes, so an odd trailing
+    # run would escape the closing quote (or the space before the next word).
+    if (len(identifier) - len(identifier.rstrip("\\"))) % 2:
+        return None
+    parts = ['"']
+    backslashes = 0
+    for char in identifier:
+        if char == '"' and backslashes % 2 == 0:
+            parts.append('"\'"\'"')  # Put an unescaped double quote in single quotes.
+        elif char == "$" and backslashes != 1:
+            parts.append("$$")  # Sway expands dollars unless preceded by one backslash.
+        else:
+            parts.append(char)
+        backslashes = backslashes + 1 if char == "\\" else 0
+    return "".join(parts) + '"'
 
 
 def restore_keyboards(sock, stream):
