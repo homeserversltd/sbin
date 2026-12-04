@@ -27,6 +27,10 @@ _DIRS = re.compile(rb"(?:^|, )dir: " + _NUMBER + rb"(?:, |$)")
 _SIZE = re.compile(rb"Total file size: " + _NUMBER + rb" bytes?")
 
 
+class _PeerUnknown(Exception):
+    pass
+
+
 def _result(outcome, signal="none", *, folders=(), count=None, size=None):
     return {"ok": outcome in {"ok", "skipped", "planned"}, "outcome": outcome,
             "foldersSynced": list(folders), "fileCount": count, "totalBytes": size,
@@ -136,13 +140,29 @@ def _copy(root, home_fd, folders, host, port, mac, token, dry_run):
             argv.append("-n")
         # ./ forces local operands even when a selected filename contains a colon.
         argv.extend(["--", *("./" + path for path in folders), "homeserver:/"])
-        with subprocess.Popen(argv, cwd=f"/proc/self/fd/{home_fd}", stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              pass_fds=(read_fd,), env=env, **identity) as child:
-            count, size = _stats(child.stdout)
-            if child.wait() or count is None or count < 0 or size is None:
-                raise ValueError("rsync did not return valid stats")
-            return count, size
+        status_read, status_write = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
+        try:
+            try:
+                env[_tunnel.STATUS_FD] = str(status_write)
+                child = subprocess.Popen(argv, cwd=f"/proc/self/fd/{home_fd}", stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         pass_fds=(read_fd, status_write), env=env, **identity)
+            finally:
+                os.close(status_write)
+            with child:
+                count, size = _stats(child.stdout)
+                returncode = child.wait()
+                try:
+                    status = os.read(status_read, len(_tunnel.PEER_UNKNOWN) + 1)
+                except OSError:
+                    status = b""
+                if status == _tunnel.PEER_UNKNOWN:
+                    raise _PeerUnknown
+                if returncode or count is None or count < 0 or size is None:
+                    raise ValueError("rsync did not return valid stats")
+                return count, size
+        finally:
+            os.close(status_read)
     finally:
         os.close(read_fd)
 
@@ -173,6 +193,8 @@ def _push(root, config, folders, dry_run):
                     return _result("refused", "box-sync-credential-unavailable")
                 try:
                     count, size = _copy(root, home_fd, folders, host, port, mac, token, dry_run)
+                except _PeerUnknown:
+                    return _result("refused", _tunnel.PEER_UNKNOWN.decode("ascii"))
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
                     return _result("failed", "box-sync-rsync-failed")
             finally:

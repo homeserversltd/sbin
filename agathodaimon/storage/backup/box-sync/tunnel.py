@@ -13,8 +13,10 @@ from agathodaimon.storage.backup.mirror.tunnel import relay
 
 PAIR_MAC = re.compile(rb"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}")
 CREDENTIAL_FD = "CADUCEUS_BOX_SYNC_CREDENTIAL_FD"
+STATUS_FD = "CADUCEUS_BOX_SYNC_STATUS_FD"
 IPV4 = "CADUCEUS_BOX_SYNC_IPV4"
 PORT = "CADUCEUS_BOX_SYNC_PORT"
+PEER_UNKNOWN = b"box-sync-peer-unknown"
 BOUND = 600
 CREDENTIAL_LIMIT = 4000  # Keep one MAC/LF/token frame within PIPE_BUF.
 
@@ -49,7 +51,19 @@ def _pair_frame(buf):
     return mac, token
 
 
-def _upgraded(sock):
+def _status_fd():
+    try:
+        fd = int(os.environ[STATUS_FD])
+        if fd >= 3:
+            # Check the inherited descriptor before the socket could reuse it.
+            os.fstat(fd)
+            return fd
+    except (KeyError, ValueError, OSError, OverflowError):
+        pass
+    return None
+
+
+def _upgraded(sock, status_fd):
     # Do not prefetch rsync bytes beyond the end of the HTTP response head.
     header = bytearray()
     deadline = time.monotonic() + 15
@@ -65,7 +79,13 @@ def _upgraded(sock):
     if not header.endswith(b"\r\n\r\n"):
         return False
     status, *lines = header.split(b"\r\n")
-    if status.split()[:2] != [b"HTTP/1.1", b"101"]:
+    words = status.split()[:2]
+    if words == [b"HTTP/1.1", b"401"] and status_fd is not None:
+        try:
+            os.write(status_fd, PEER_UNKNOWN)
+        except OSError:
+            pass
+    if words != [b"HTTP/1.1", b"101"]:
         return False
     fields = {}
     for line in lines:
@@ -88,6 +108,7 @@ def main():
         if not 0 < port < 65536:
             return 1
         mac, token = _pair_frame(pair)
+        status_fd = _status_fd()
         request.extend(b"POST /api/v1/storage/backup/box-sync/receive HTTP/1.1\r\nHost: ")
         request.extend(f"{host}:{port}".encode("ascii"))
         request.extend(b"\r\nConnection: upgrade\r\nUpgrade: caduceus-rsync\r\nx-caduceus-pair-mac: ")
@@ -101,7 +122,7 @@ def main():
             finally:
                 wipe_bytes(request)
                 wipe_bytes(pair)
-            if not _upgraded(sock):
+            if not _upgraded(sock, status_fd):
                 return 1  # Never surface a remote response body or header value.
             sock.settimeout(15)
             sock.sendall(command + b"\n")
