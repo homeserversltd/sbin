@@ -15,11 +15,15 @@ PAIR_DOOR = notifications._PAIR_YES_DOOR
 FOLDERS_DOOR = "/api/v1/storage/backup/box-sync/folders"
 LIST_DOOR = "/api/v1/storage/backup/local-folders/list"
 PUSH_DOOR = "/api/v1/storage/backup/box-sync/push"
+LAST_COPY_DOOR = "/api/v1/storage/backup/box-sync/last-copy"
 EXPLAIN = ("Keep a copy of folders from this box on your HomeServer. To keep an extra copy of "
            "HomeServer backups here, plug in a USB drive and pair it from your HomeServer's Backups tab.")
+_COPY_UNCONFIRMED = "Could not confirm the copy. Try again."
 _HOME = "/home/owner"
 _MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}\Z")
 _DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]{1,128}\Z")
+_RECORD_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}"
+                        r"(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|\+00:00)")
 
 
 def _size(value: Any) -> str:
@@ -192,12 +196,16 @@ def _relative_folder(path: Any) -> TypeGuard[str]:
             and all(part and not part.startswith(".") for part in path.split("/")))
 
 
-def _selected_folders(receipt: dict[str, Any]) -> list[str] | None:
-    folders = receipt.get("folders")
+def _selected_folders(receipt: dict[str, Any]) -> dict[str, str] | None:
+    if not isinstance(receipt, dict):
+        return None
+    folders, full_paths = receipt.get("folders"), receipt.get("fullPaths")
     if (_backup_receipt_ok(receipt, FOLDERS_DOOR) and not _common._refusal_signal(receipt)
             and receipt.get("root") == _HOME and isinstance(folders, list)
-            and all(_relative_folder(path) for path in folders)):
-        return list(dict.fromkeys(folders))
+            and isinstance(full_paths, list) and len(full_paths) == len(folders)
+            and all(_relative_folder(path) for path in folders)
+            and all(isinstance(path, str) and path.startswith("/") for path in full_paths)):
+        return dict(zip(folders, full_paths))
     return None
 
 
@@ -219,8 +227,11 @@ def _browse_folders(path: str) -> tuple[list[tuple[str, str, bool]], bool] | Non
     return rows, receipt.get("truncated") is True
 
 
-def _copy_status(receipt: dict[str, Any]) -> str:
+def _copy_status(receipt: dict[str, Any], *, fallback: str = _COPY_UNCONFIRMED) -> str:
     signal = _common._refusal_signal(receipt)
+    if signal == "box-sync-peer-unknown":
+        return ("Your HomeServer does not know this box yet. On your HomeServer, "
+                "open Backups and add this box.")
     if _backup_receipt_ok(receipt, PUSH_DOOR):
         if receipt.get("outcome") == "ok" and not signal:
             return "Folders copied to HomeServer."
@@ -228,7 +239,69 @@ def _copy_status(receipt: dict[str, Any]) -> str:
             return "No folders were copied. Choose folders to copy."
     if signal == "box-sync-home-unproven":
         return "Could not reach HomeServer. Check that it is on, then try again."
-    return "Could not confirm the copy. Try again."
+    return fallback
+
+
+def _copy_numbers(receipt: dict[str, Any]) -> str:
+    count, size = receipt.get("fileCount"), receipt.get("totalBytes")
+    parts = []
+    if type(count) is int and count >= 0:
+        parts.append(f"{count:,} {'file' if count == 1 else 'files'}")
+    if type(size) is int and size >= 0:
+        parts.append(_size(size))
+    return " · ".join(parts)
+
+
+def _record_time(entry: Any, allowed: tuple[str, ...]) -> str | None:
+    from datetime import datetime
+
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        raise ValueError("invalid copy record entry")
+    at, outcome, signal, duration = (entry.get(key) for key in ("at", "outcome", "signal", "durationMs"))
+    if (not isinstance(at, str) or not _RECORD_AT.fullmatch(at)
+            or not isinstance(outcome, str) or outcome not in allowed
+            or not isinstance(signal, str) or not re.fullmatch(r"[a-z0-9-]{1,40}", signal)
+            or type(duration) is not int or duration < 0):
+        raise ValueError("invalid copy record entry")
+    try:
+        local = datetime.fromisoformat(at).astimezone()
+    except (OverflowError, OSError) as error:
+        raise ValueError("invalid copy record time") from error
+    month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[local.month - 1]
+    day = f"{month} {local.day}"
+    if local.year != datetime.now().year:
+        day += f", {local.year}"
+    return f"{day}, {local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
+
+
+def _record_rows(receipt: dict[str, Any]) -> list[tuple[str, str]] | None:
+    if (not isinstance(receipt, dict) or not _backup_receipt_ok(receipt, LAST_COPY_DOOR)
+            or receipt.get("firstMissingSignal") != "none"):
+        return None
+    try:
+        copied_at = _record_time(receipt["lastCopy"], ("ok",))
+        last_try = receipt["lastTry"]
+        tried_at = _record_time(last_try, ("ok", "failed", "refused"))
+    except (KeyError, ValueError):
+        return None
+    rows = [("Last copied", copied_at or "No copy on this box's record.")]
+    if tried_at is not None and last_try["outcome"] != "ok":
+        reason = _copy_status({"firstMissingSignal": last_try["signal"]}, fallback="The copy did not go through.")
+        rows.append(("Not copied since", f"{tried_at}\n{reason}"))
+    return rows
+
+
+def _info_button(Gtk: Any, label: str, text: str) -> Any:
+    button = Gtk.MenuButton(icon_name="help-about-symbolic", valign=Gtk.Align.CENTER, tooltip_text=text)
+    button.add_css_class("flat")
+    button.set_focusable(True)
+    button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    popover = Gtk.Popover()
+    popover.set_child(Gtk.Label(label=text, wrap=True, max_width_chars=40))
+    button.set_popover(popover)
+    return button
 
 
 def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: list[str],
@@ -370,12 +443,36 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: l
 
 def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button: Any,
                         prompt_pin: Callable[[], str | None]) -> None:
-    group = Adw.PreferencesGroup(title="Folders saved to HomeServer")
+    group = Adw.PreferencesGroup(title="Folders copied to your HomeServer")
+    group.set_header_suffix(_info_button(
+        Gtk, "About folders copied to your HomeServer",
+        "The folders of this box that are kept on your HomeServer. A copy only adds files, "
+        "so nothing already on your HomeServer is removed. Choose folders sets which ones are copied, "
+        "and Copy to HomeServer now sends them at once."))
     page.add(group)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     group.add(box)
+
+    def boxed_list() -> Any:
+        listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, visible=False)
+        listing.add_css_class("boxed-list")
+        box.append(listing)
+        return listing
+
+    def clear_rows(listing: Any) -> None:
+        while (child := listing.get_first_child()) is not None:
+            listing.remove(child)
+        listing.set_visible(False)
+
+    folders_list = boxed_list()
     summary = Gtk.Label(xalign=0, wrap=True)
+    summary.add_css_class("dim-label")
     box.append(summary)
+    record_list = boxed_list()
+    record_error = Gtk.Label(label="This box's record of copies could not be read right now. Refresh and try again.",
+                             xalign=0, wrap=True, visible=False)
+    record_error.add_css_class("dim-label")
+    box.append(record_error)
     quiet = Gtk.Label(label="Copied automatically when HomeServer backs up.", xalign=0, wrap=True)
     quiet.add_css_class("dim-label")
     box.append(quiet)
@@ -387,23 +484,58 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
     actions.append(copy)
     copy_status = Gtk.Label(xalign=0, wrap=True, visible=False)
     box.append(copy_status)
-    selected: list[str] | None = None
+    copy_numbers = Gtk.Label(xalign=0, wrap=True, visible=False)
+    copy_numbers.add_css_class("dim-label")
+    box.append(copy_numbers)
+    selected: tuple[str, ...] | None = None
     chooser = None
     busy = False
+    record_generation = 0
 
     def update_controls() -> None:
         ready = not busy and chooser is None
         choose.set_sensitive(ready and selected is not None)
         copy.set_sensitive(ready and bool(selected))
 
-    def show_selection(folders: list[str] | None) -> None:
+    def show_selection(folders: dict[str, str] | None, *,
+                       message: str = "Could not load your folder choices. Use Refresh to try again.") -> None:
         nonlocal selected
-        selected = folders
-        if folders is None:
-            summary.set_text("Could not load your folder choices. Use Refresh to try again.")
+        selected = tuple(folders) if folders is not None else None
+        clear_rows(folders_list)
+        if folders:
+            for path in folders.values():
+                row = Adw.ActionRow(use_markup=False, title_selectable=True)
+                row.set_title(path)
+                folders_list.append(row)
+            folders_list.set_visible(True)
+            summary.set_text("")
         else:
-            summary.set_text("\n".join(folders) if folders else "No folders chosen yet.")
+            summary.set_text(message if folders is None else "No folders chosen yet.")
+        summary.set_visible(not folders)
         update_controls()
+
+    def clear_record() -> None:
+        clear_rows(record_list)
+        record_error.set_visible(False)
+
+    def refresh_record() -> None:
+        nonlocal record_generation
+        record_generation += 1
+        generation = record_generation
+        clear_record()
+
+        def finish(rows: list[tuple[str, str]] | None, _error: Any) -> bool:
+            if generation != record_generation or not page.get_mapped():
+                return False
+            if rows is None:
+                record_error.set_visible(True)
+            else:
+                for title, subtitle in rows:
+                    record_list.append(Adw.ActionRow(use_markup=False, title=title, subtitle=subtitle))
+                record_list.set_visible(True)
+            return False
+
+        _common._background(GLib, lambda: _record_rows(_common._direct_request(LAST_COPY_DOOR)), finish)
 
     def request(work: Callable[[], Any], show: Callable[[Any], None]) -> None:
         nonlocal busy
@@ -419,9 +551,12 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
         _common._background(GLib, work, finish)
 
     def refresh(*_args: Any) -> None:
-        if not page.get_mapped() or busy or chooser is not None:
+        if not page.get_mapped():
             return
-        summary.set_text("Loading your folder choices…")
+        refresh_record()
+        if busy or chooser is not None:
+            return
+        show_selection(None, message="Loading your folder choices…")
         request(lambda: _selected_folders(_folder_request(FOLDERS_DOOR, {"action": "get"}, prompt_pin)), show_selection)
 
     def open_chooser(_button: Any) -> None:
@@ -429,12 +564,16 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
         if not page.get_mapped() or busy or chooser is not None or selected is None:
             return
 
+        def saved(folders: object) -> None:
+            # Save forwards _selected_folders; the chooser still declares the old list shape.
+            show_selection(folders if isinstance(folders, dict) else None)
+
         def closed() -> None:
             nonlocal chooser
             chooser = None
             update_controls()
 
-        chooser = _present_folder_chooser(Adw, GLib, Gtk, page, selected, prompt_pin, show_selection, closed)
+        chooser = _present_folder_chooser(Adw, GLib, Gtk, page, list(selected), prompt_pin, saved, closed)
         update_controls()
 
     def start_copy(_button: Any) -> None:
@@ -442,14 +581,29 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
             return
         copy_status.set_text("Copying folders to HomeServer…")
         copy_status.set_visible(True)
+        copy_numbers.set_text("")
+        copy_numbers.set_visible(False)
 
-        def finished(result: str | None) -> None:
-            copy_status.set_text(result or "Could not confirm the copy. Try again.")
+        def push() -> tuple[str, str]:
+            receipt = _folder_request(PUSH_DOOR, {}, prompt_pin)
+            success = (_backup_receipt_ok(receipt, PUSH_DOOR) and receipt.get("outcome") == "ok"
+                       and not _common._refusal_signal(receipt))
+            return _copy_status(receipt), _copy_numbers(receipt) if success else ""
+
+        def finished(result: tuple[str, str] | None) -> None:
+            sentence, numbers = result if result is not None else (_COPY_UNCONFIRMED, "")
+            copy_status.set_text(sentence)
+            copy_numbers.set_text(numbers)
+            copy_numbers.set_visible(bool(numbers))
             update_controls()
+            refresh_record()
 
-        request(lambda: _copy_status(_folder_request(PUSH_DOOR, {}, prompt_pin)), finished)
+        request(push, finished)
 
     def unmapped(_page: Any) -> None:
+        nonlocal record_generation
+        record_generation += 1
+        clear_record()
         if chooser is not None:
             chooser.force_close()
 
