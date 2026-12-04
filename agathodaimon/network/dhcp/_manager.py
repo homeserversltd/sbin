@@ -575,10 +575,10 @@ class DhcpManager:
         start, _ = self._get_pool_range()
         if start is None:
             subnets = self._subnets()
-            return 249 if subnets and not subnets[0].get("pools") else 48
+            return 253 if subnets and not subnets[0].get("pools") else 48
         subnets = self._subnets()
         network = ipaddress.IPv4Network(str(subnets[0].get("subnet", "192.168.123.0/24")), strict=False)
-        return max(0, min(249, int(ipaddress.IPv4Address(start)) - int(network.network_address) - 2))
+        return max(0, min(253, int(ipaddress.IPv4Address(start)) - int(network.network_address) - 2))
 
     def health(self) -> dict[str, Any]:
         self.get_config()
@@ -604,13 +604,13 @@ class DhcpManager:
 
     @identity_locked
     def update_pool_boundary(self, max_reservations: int) -> bool:
-        if not 0 <= max_reservations <= 249:
-            raise DhcpError("max reservations must be between 0 and 249")
+        if not 0 <= max_reservations <= 253:
+            raise DhcpError("max reservations must be between 0 and 253")
         config = self.get_config()
         reservations, leases = self.get_reservations(), self.get_leases()
         if max_reservations < len(reservations):
             raise DhcpError(f"cannot set max reservations below current count ({len(reservations)})")
-        if max_reservations > 249 - len([x for x in leases if x["hw-address"].lower() not in {r["hw-address"].lower() for r in reservations}]):
+        if max_reservations > 253 - len([x for x in leases if x["hw-address"].lower() not in {r["hw-address"].lower() for r in reservations}]):
             raise DhcpError("new boundary cannot accommodate active leases")
         subnets = self._subnets(config)
         if not subnets:
@@ -620,11 +620,11 @@ class DhcpManager:
         for item in reservations:
             if int(ipaddress.IPv4Address(item["ip-address"])) > end_reserved:
                 raise DhcpError(f"existing reservation {item['ip-address']} is outside new reserved range")
-        if max_reservations == 249:
+        if max_reservations == 253:
             subnets[0]["pools"] = []
         else:
             start = network.network_address + max_reservations + 2
-            end = network.broadcast_address - 5
+            end = network.broadcast_address - 1
             subnets[0]["pools"] = [{"pool": f"{start} - {end}"}]
         self.update_config(config)
         return True
