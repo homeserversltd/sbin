@@ -1,0 +1,21 @@
+{
+  "children": [],
+  "mutation_allowed": "seat",
+  "envelope": {"stdin": "json"},
+  "hand": "envelope",
+  "sclerite": {
+    "name": "hermes",
+    "features": {
+      "hermes": {
+        "band": true,
+        "verbs": [],
+        "routes": ["/api/v1/hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner"],
+        "administrative": {
+          "band": true,
+          "verbs": [],
+          "routes": ["/api/v1/hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner"]
+        }
+      }
+    }
+  }
+}
