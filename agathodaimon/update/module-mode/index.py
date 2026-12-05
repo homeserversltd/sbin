@@ -47,7 +47,13 @@ def _syzygy_bundle(document):
     members = syzygy.get("members")
     if not isinstance(members, list):
         return ["harmonia"]
-    declared = [member for member in members if isinstance(member, str) and member]
+    declared = []
+    for member in members:
+        if not isinstance(member, str):
+            continue
+        member = member.strip().lower()
+        if _MODULE.fullmatch(member):
+            declared.append(member)
     return list(dict.fromkeys(["harmonia", *declared]))
 
 
@@ -114,11 +120,17 @@ def _operate(module, mode):
                 raise Refusal(_PREFIX + "config-missing") from error
             document, previous = _load(raw)
             targets = _syzygy_bundle(document) if module == "harmonia" else [module]
+            target_set = set(targets)
             if mode == "safe":
-                existing = set(previous)
-                modules = previous + [target for target in targets if target not in existing]
+                modules = previous
+                if module == "harmonia":
+                    # Drop legacy spellings before adding canonical bundle ids.
+                    modules = [item for item in previous if item in target_set or item.lower() not in target_set]
+                existing = set(modules)
+                modules = modules + [target for target in targets if target not in existing]
+            elif module == "harmonia":
+                modules = [item for item in previous if item.lower() not in target_set]
             else:
-                target_set = set(targets)
                 modules = [item for item in previous if item not in target_set]
             if modules == previous:
                 return _receipt(module, mode, previous)
