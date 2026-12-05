@@ -124,8 +124,8 @@ def _operate(module, mode):
             if mode == "safe":
                 modules = previous
                 if module == "harmonia":
-                    # Drop legacy spellings before adding canonical bundle ids.
-                    modules = [item for item in previous if item in target_set or item.lower() not in target_set]
+                    # Do not turn unrelated malformed entries into safe modules.
+                    modules = [item for item in previous if _MODULE.fullmatch(item)]
                 existing = set(modules)
                 modules = modules + [target for target in targets if target not in existing]
             elif module == "harmonia":
