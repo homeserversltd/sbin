@@ -298,11 +298,16 @@ def receipt(ok, outcome, sources, count=0, signal='none', host=None, changed=Fal
 def verify():
     try:
         sources = read_sources()
+    except OSError:
+        return receipt(False, 'failed', [], signal='blocklist-config-unreadable')
+    except (ValueError, RecursionError, Refusal):
+        return receipt(False, 'failed', [], signal='blocklist-config-invalid')
+    try:
         header, count, mtime = live_info()
-        current = bool(header and header.group(1) == digest(sources) and mtime is not None and 0 <= time.time() - mtime < 86400)
-        return receipt(current, 'current' if current else 'stale', sources, count, 'none' if current else 'blocklist-stale')
-    except (OSError, ValueError, Refusal):
-        return receipt(False, 'stale', [], signal='blocklist-stale')
+    except OSError:
+        return receipt(False, 'failed', sources, signal='blocklist-read-failed')
+    current = bool(header and header.group(1) == digest(sources) and mtime is not None and 0 <= time.time() - mtime < 86400)
+    return receipt(True, 'current' if current else 'stale', sources, count, 'none' if current else 'blocklist-stale')
 
 
 def _run(argv):

@@ -52,7 +52,8 @@ def main(argv=None):
             usage = None
     except (OSError, subprocess.SubprocessError):
         usage = None
-    current = usage is not None and usage <= _LIMIT
-    signal = 'journal-vacuum-usage-unread' if usage is None else 'none'
-    print(json.dumps({'ok': current, 'outcome': 'current' if current else 'over', 'usageBytes': usage, 'firstMissingSignal': signal}))
-    return 0 if current else 1
+    observed = usage is not None
+    current = observed and usage <= _LIMIT
+    signal = 'none' if observed else 'journal-vacuum-usage-unread'
+    print(json.dumps({'ok': observed, 'outcome': 'current' if current else 'over', 'usageBytes': usage, 'firstMissingSignal': signal}))
+    return 0 if observed else 1
