@@ -10,6 +10,7 @@
     "cert",
     "wifi",
     "tailscale",
+    "rebis",
     "time-upstream",
     "transmission-vpn-tunnel",
     "transmission-service-keys",

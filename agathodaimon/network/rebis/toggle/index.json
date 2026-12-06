@@ -1,0 +1,9 @@
+{
+  "children": [],
+  "hand": "envelope",
+  "sclerite": {
+    "name": "all",
+    "features": {}
+  },
+  "mutation_allowed": "seat"
+}
