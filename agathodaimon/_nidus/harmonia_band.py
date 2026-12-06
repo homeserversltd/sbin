@@ -23,7 +23,7 @@ def _refuse(signal: str) -> int:
     return 1
 
 
-def _request_object() -> tuple[dict[str, Any], Any]:
+def _request_object() -> tuple[dict[str, Any], Any, Any]:
     try:
         value = _envelope.read(max_input_bytes=_MAX_INPUT_BYTES).value
     except (_envelope.EnvelopeError, UnicodeError, RecursionError) as error:
@@ -34,10 +34,9 @@ def _request_object() -> tuple[dict[str, Any], Any]:
     payload = value.get("payload", value)
     if not isinstance(payload, dict):
         raise Refusal("harmonia-press-request-invalid")
-    intent_id = payload.get("intent_id")
-    if intent_id is None:
-        intent_id = value.get("intent_id")
-    return payload, intent_id
+    payload_intent_id = payload.get("intent_id")
+    outer_intent_id = value.get("intent_id")
+    return payload, payload_intent_id, outer_intent_id
 
 
 def _allowed_update_options(args: list[str]) -> bool:
@@ -78,7 +77,7 @@ def _null_stdin() -> None:
 
 def main(allowed_argv: Callable[[list[str]], bool]) -> int:
     try:
-        payload, intent_id = _request_object()
+        payload, payload_intent_id, outer_intent_id = _request_object()
         if "argv" not in payload or "invocation_id" not in payload:
             raise Refusal("harmonia-press-request-invalid")
         command = payload["argv"]
@@ -90,10 +89,15 @@ def main(allowed_argv: Callable[[list[str]], bool]) -> int:
         if not isinstance(invocation_id, str) or _INVOCATION_ID.fullmatch(invocation_id) is None:
             raise Refusal("harmonia-press-invocation-id-invalid")
         # Interactables share this runner, but do not consume intent IDs.
-        if intent_id is not None and len(command) >= 2 and command[1] in ("update", "update-module"):
-            if not isinstance(intent_id, str) or _INTENT_ID.fullmatch(intent_id) is None:
-                raise Refusal("harmonia-press-intent-id-invalid")
-            if "--intent-id" not in command:
+        if len(command) >= 2 and command[1] in ("update", "update-module"):
+            # Only an explicit payload ID must satisfy the Harmonia option grammar.
+            intent_id = payload_intent_id
+            if intent_id is not None:
+                if not isinstance(intent_id, str) or _INTENT_ID.fullmatch(intent_id) is None:
+                    raise Refusal("harmonia-press-intent-id-invalid")
+            elif isinstance(outer_intent_id, str) and _INTENT_ID.fullmatch(outer_intent_id) is not None:
+                intent_id = outer_intent_id
+            if intent_id is not None and "--intent-id" not in command:
                 command = [*command, "--intent-id", intent_id]
         if os.geteuid() != 0:
             raise Refusal("harmonia-press-root-required")
