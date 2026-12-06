@@ -8,7 +8,14 @@ from agathodaimon._nidus.harmonia_band import _HARMONIA, _IDENTIFIER, _PROFILE_I
 
 
 def _allowed_argv(command: list[str]) -> bool:
-    return (len(command) == 5 and command[:2] == [_HARMONIA, "update-module"] and _PROFILE_INDEX.fullmatch(command[2]) is not None and command[3] == "--module" and _IDENTIFIER.fullmatch(command[4]) is not None)
+    return (
+        len(command) >= 5
+        and command[:2] == [_HARMONIA, "update-module"]
+        and _PROFILE_INDEX.fullmatch(command[2]) is not None
+        and command[3] == "--module"
+        and _IDENTIFIER.fullmatch(command[4]) is not None
+        and harmonia_band._allowed_update_options(command[5:])
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

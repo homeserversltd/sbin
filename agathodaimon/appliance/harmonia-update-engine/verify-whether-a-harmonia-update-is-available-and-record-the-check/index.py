@@ -4,11 +4,11 @@ from __future__ import annotations
 from typing import Sequence
 
 from agathodaimon._nidus import harmonia_band
-from agathodaimon._nidus.harmonia_band import _HARMONIA, _IDENTIFIER, _PROFILE_INDEX
+from agathodaimon._nidus.harmonia_band import _HARMONIA
 
 
 def _allowed_argv(command: list[str]) -> bool:
-    return (command == [_HARMONIA, "update", "--check"])
+    return command[:3] == [_HARMONIA, "update", "--check"] and harmonia_band._allowed_update_options(command[3:])
 
 
 def main(argv: Sequence[str] | None = None) -> int:

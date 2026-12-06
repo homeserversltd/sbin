@@ -14,6 +14,7 @@ _HARMONIA = "/usr/local/bin/harmonia"
 _SYSTEMD_RUN = "/usr/bin/systemd-run"
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9._-]+$")
 _INVOCATION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+_INTENT_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _PROFILE_INDEX = re.compile(r"^/etc/harmonia/profiles/[a-z0-9-]+/index\.json$")
 
 
@@ -22,7 +23,7 @@ def _refuse(signal: str) -> int:
     return 1
 
 
-def _request_object() -> dict[str, Any]:
+def _request_object() -> tuple[dict[str, Any], Any]:
     try:
         value = _envelope.read(max_input_bytes=_MAX_INPUT_BYTES).value
     except (_envelope.EnvelopeError, UnicodeError, RecursionError) as error:
@@ -33,7 +34,29 @@ def _request_object() -> dict[str, Any]:
     payload = value.get("payload", value)
     if not isinstance(payload, dict):
         raise Refusal("harmonia-press-request-invalid")
-    return payload
+    intent_id = payload.get("intent_id")
+    if intent_id is None:
+        intent_id = value.get("intent_id")
+    return payload, intent_id
+
+
+def _allowed_update_options(args: list[str]) -> bool:
+    """Admit at most one of each optional flag after the fixed update argv."""
+    seen: set[str] = set()
+    index = 0
+    while index < len(args):
+        flag = args[index]
+        if flag in seen:
+            return False
+        seen.add(flag)
+        index += 1
+        if flag == "--intent-id":
+            if index == len(args) or _INTENT_ID.fullmatch(args[index]) is None:
+                return False
+            index += 1
+        elif flag != "--json":
+            return False
+    return True
 
 
 def _property(invocation_id: str) -> str:
@@ -55,7 +78,7 @@ def _null_stdin() -> None:
 
 def main(allowed_argv: Callable[[list[str]], bool]) -> int:
     try:
-        payload = _request_object()
+        payload, intent_id = _request_object()
         if "argv" not in payload or "invocation_id" not in payload:
             raise Refusal("harmonia-press-request-invalid")
         command = payload["argv"]
@@ -66,6 +89,12 @@ def main(allowed_argv: Callable[[list[str]], bool]) -> int:
             raise Refusal("harmonia-press-argv-invalid")
         if not isinstance(invocation_id, str) or _INVOCATION_ID.fullmatch(invocation_id) is None:
             raise Refusal("harmonia-press-invocation-id-invalid")
+        # Interactables share this runner, but do not consume intent IDs.
+        if intent_id is not None and len(command) >= 2 and command[1] in ("update", "update-module"):
+            if not isinstance(intent_id, str) or _INTENT_ID.fullmatch(intent_id) is None:
+                raise Refusal("harmonia-press-intent-id-invalid")
+            if "--intent-id" not in command:
+                command = [*command, "--intent-id", intent_id]
         if os.geteuid() != 0:
             raise Refusal("harmonia-press-root-required")
 
