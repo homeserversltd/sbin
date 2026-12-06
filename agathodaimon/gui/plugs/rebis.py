@@ -55,19 +55,27 @@ def build_widget():
     busy = False
     available = False
 
-    def show(final):
+    def show(final, *, transition=False):
         if not isinstance(final, dict):
             return False
-        name, running = final.get("posture"), final.get("tailscaleRunning")
-        if not isinstance(name, str) or name not in _POSTURES or not isinstance(running, bool):
+        name = final.get("posture")
+        if not isinstance(name, str) or name not in _POSTURES:
+            return False
+        running = final.get("tailscaleRunning")
+        if isinstance(running, bool):
+            connection = "Connected" if running else "Not connected"
+        elif transition and "tailscaleRunning" not in final:
+            connection = "Unknown — refresh to read"
+        else:
             return False
         posture.set_subtitle(_POSTURES[name])
-        tailscale.set_subtitle("Connected" if running else "Not connected")
+        tailscale.set_subtitle(connection)
         return True
 
-    def show_refusal(message):
+    def show_refusal(message, change):
         if page.get_mapped():
-            dialog = Adw.AlertDialog(heading="Couldn't change Rebis posture", body=message)
+            heading = "Couldn't change Rebis posture" if change else "Couldn't read Rebis status"
+            dialog = Adw.AlertDialog(heading=heading, body=message)
             dialog.add_response("close", "Close")
             dialog.set_default_response("close")
             dialog.set_close_response("close")
@@ -86,7 +94,7 @@ def build_widget():
             reply = reply or {}
             signal = _common._refusal_signal(reply)
             ok = error is None and _common._receipt_ok(reply)
-            if ok and show(reply.get("final")):
+            if ok and show(reply.get("final"), transition=change):
                 available = True
             else:
                 if ok:
@@ -105,11 +113,11 @@ def build_widget():
                         available = False
                         posture.set_subtitle("Unknown — refresh to read")
                         tailscale.set_subtitle("Unknown")
-                    show_refusal(message)
                 else:
                     available = False
                     posture.set_subtitle(message)
                     tailscale.set_subtitle("Unavailable")
+                show_refusal(message, change)
             busy = False
             refresh.set_sensitive(True)
             toggle.set_sensitive(available)

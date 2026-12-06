@@ -11,13 +11,16 @@ from agathodaimon._nidus.run import run
 
 _POSTURES = ("open-home", "armored-wild")
 _FAILURE = {"status": "rebis-status-failed", "toggle": "rebis-transition-failed"}
+_TAILSCALE_PROOFS = (
+    "secure-membrane:tailscale-running-on-tailscale0",
+    "firewall:rebis-armored-table-present-and-tailscale-running",
+)
 
 
-def _receipt(action, attempt, signal="none", *, observed=None, final=None, mutation=False):
+def _receipt(attempt, signal="none", *, observed=None, final=None, mutation=False):
+    # The staff front door supplies the shared receipt schema and stop identity.
     targets = list(_POSTURES) if attempt == "toggle" else [attempt] if attempt in _POSTURES else []
     return {
-        "schema": "caduceus.staff.receipt.v1",
-        "stop": {"noun": "network/rebis", "verb": action},
         "ok": signal == "none",
         "observed": observed,
         "could-change": targets,
@@ -36,10 +39,10 @@ def _status(value):
     if (posture not in _POSTURES or (last is not None and last not in _POSTURES)
             or not isinstance(replay, bool) or not isinstance(running, bool)):
         # Older Rebus builds don't report Tailscale. Don't display that as disconnected.
-        return _receipt("status", "status", "rebis-output-invalid")
+        return _receipt("status", "rebis-output-invalid")
     observed = {"posture": posture, "lastPosture": last, "replayNeeded": replay,
                 "tailscaleRunning": running}
-    return _receipt("status", "status", observed=observed, final={**observed, "installed": True})
+    return _receipt("status", observed=observed, final={**observed, "installed": True})
 
 
 def _toggle(command, code, value):
@@ -50,24 +53,33 @@ def _toggle(command, code, value):
     observed = {"posture": previous} if previous in _POSTURES else None
     final = None
     if (posture in _POSTURES and (previous is None or previous in _POSTURES)
-            and isinstance(running, bool) and (dimension is None or isinstance(dimension, str))):
-        final = {"posture": posture, "previousPosture": previous,
-                 "tailscaleRunning": running, "failedDimension": dimension}
+            and (running is None or isinstance(running, bool))
+            and (dimension is None or isinstance(dimension, str))):
+        final = {"posture": posture, "previousPosture": previous, "failedDimension": dimension}
+        # An armored transition verifies Tailscale; Open Home does not.
+        # Project this receipt's observation only, without a second command.
+        facts = value.get("verified_facts")
+        if dimension == "secure-membrane":
+            final["tailscaleRunning"] = False
+        elif isinstance(running, bool):
+            final["tailscaleRunning"] = running
+        elif (code == 0 and value.get("ok") is True and posture == "armored-wild"
+              and isinstance(facts, list) and any(fact in facts for fact in _TAILSCALE_PROOFS)):
+            final["tailscaleRunning"] = True
 
     if dimension == "secure-membrane":
         signal, changed = "rebis-tailscale-not-running", False
     elif code != 0 or value.get("ok") is False:
         signal, changed = "rebis-transition-failed", None
-    elif value.get("ok") is not True or dimension is not None or posture not in _POSTURES:
+    elif value.get("ok") is not True or dimension is not None or final is None:
         signal, changed = "rebis-output-invalid", None
     else:
-        # The transition report can confirm the act even if it lacks a required display field.
-        signal, changed = ("none" if final is not None else "rebis-output-invalid"), True
-    return _receipt("toggle", command, signal, observed=observed, final=final, mutation=changed)
+        signal, changed = "none", True
+    return _receipt(command, signal, observed=observed, final=final, mutation=changed)
 
 
 def _cross(action, command):
-    missing = _receipt(action, command, "rebis-binary-missing", final={"installed": False})
+    missing = _receipt(command, "rebis-binary-missing", final={"installed": False})
     binary = shutil.which(os.environ.get("REBIS_BIN", "/usr/local/bin/rebus"))
     if binary is None:
         return missing
@@ -81,18 +93,18 @@ def _cross(action, command):
     except FileNotFoundError:
         return missing
     except OSError:
-        return _receipt(action, command, _FAILURE[action])
+        return _receipt(command, _FAILURE[action])
     except subprocess.TimeoutExpired:
-        return _receipt(action, command, _FAILURE[action], mutation=unknown_change)
+        return _receipt(command, _FAILURE[action], mutation=unknown_change)
 
     if action == "status" and result.returncode != 0:
-        return _receipt(action, command, _FAILURE[action])
+        return _receipt(command, _FAILURE[action])
     try:
         value = json.loads(result.stdout)
     except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
-        return _receipt(action, command, "rebis-output-invalid", mutation=unknown_change)
+        return _receipt(command, "rebis-output-invalid", mutation=unknown_change)
     return _status(value) if action == "status" else _toggle(command, result.returncode, value)
 
 
@@ -101,7 +113,7 @@ def main(action):
     try:
         request = _envelope.read_fields(*fields)
     except (_envelope.EnvelopeError, RecursionError):
-        receipt = _receipt(action, "read-envelope", _FAILURE[action])
+        receipt = _receipt("read-envelope", _FAILURE[action])
     else:
         if action == "status":
             receipt = _cross(action, action)
@@ -110,7 +122,7 @@ def main(action):
             payload = request.value.get("payload") if request.envelope else None
             if (command not in (*_POSTURES, "toggle")
                     or (payload is not None and not isinstance(payload, dict))):
-                receipt = _receipt(action, "validate-posture", _FAILURE[action])
+                receipt = _receipt("validate-posture", _FAILURE[action])
             else:
                 receipt = _cross(action, command)
         receipt = _envelope.attach(receipt, request)
