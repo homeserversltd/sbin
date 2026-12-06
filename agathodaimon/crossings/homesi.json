@@ -55,6 +55,8 @@
     "hermes/kanban/beat",
     "hermes/kanban/manager",
     "keyman/newkey",
+    "keyman/secret/delete",
+    "keyman/secret/list",
     "keyman/secret/put",
     "local-ai/card",
     "local-ai/edition",
@@ -502,6 +504,9 @@
     "/api/v1/settings/ssh/off",
     "/api/v1/settings/ssh/on",
     "/api/v1/settings/ssh/status",
+    "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register",
+    "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-register",
+    "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
     "/api/v1/storage/vault/auto-decrypt",
     "/api/v1/storage/vault/unlock",
     "/api/v1/sync/now",
@@ -544,6 +549,7 @@
       "hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
       "hermes/kanban/manager",
       "keyman/newkey",
+      "keyman/secret/delete",
       "keyman/secret/put",
       "local-ai/slot",
       "network/default-gateway/read-the-ipv4-default-gateway-from-the-kernel-route-table",
@@ -760,6 +766,8 @@
       "POST /api/v1/network/device/wifi/forget",
       "POST /api/v1/network/device/wifi/ipv4",
       "POST /api/v1/network/device/wifi/radio",
+      "POST /api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register",
+      "POST /api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
       "PUT /api/v1/local-ai/slot/{slot}"
     ]
   }

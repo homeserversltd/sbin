@@ -46,6 +46,10 @@
     "face/screenshot",
     "face/volume",
     "face/workspace",
+    "keyman/newkey",
+    "keyman/secret/delete",
+    "keyman/secret/list",
+    "keyman/secret/put",
     "network/cert/house-ca/status",
     "network/cert/house-ca/trust-install",
     "network/cert/refresh",
@@ -121,6 +125,7 @@
     "storage/backup/local-folders/list",
     "storage/backup/mirror/pull",
     "storage/disk/test",
+    "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
     "storage/upload/force-permissions",
     "storage/upload/ingress",
     "storage/vault/open/unlock",
@@ -196,6 +201,10 @@
     [
       "face",
       "workspace"
+    ],
+    [
+      "keyman",
+      "newkey"
     ],
     [
       "notify",
@@ -332,6 +341,7 @@
     "/api/v1/interactables/:id/run",
     "/api/v1/interactables/:id/silence",
     "/api/v1/interactables/:id/unsilence",
+    "/api/v1/keyman/secret",
     "/api/v1/network/bandwidth/measure",
     "/api/v1/network/device/wake",
     "/api/v1/network/rebis/status",
@@ -352,6 +362,9 @@
     "/api/v1/settings/ssh/off",
     "/api/v1/settings/ssh/on",
     "/api/v1/settings/ssh/status",
+    "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register",
+    "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-register",
+    "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
     "/api/v1/storage/vault/auto-decrypt",
     "/api/v1/storage/vault/unlock",
     "/api/v1/sync/now",
@@ -380,6 +393,9 @@
       "appliance/sudo-passwordless",
       "exousia/change",
       "exousia/reset-default",
+      "keyman/newkey",
+      "keyman/secret/delete",
+      "keyman/secret/put",
       "network/default-gateway/read-the-ipv4-default-gateway-from-the-kernel-route-table",
       "network/rebis/toggle",
       "settings/datetime/household-time/ensure-ntp",
@@ -418,6 +434,7 @@
       "storage/backup/box-sync/push",
       "storage/backup/drive/ask",
       "storage/backup/mirror/pull",
+      "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
       "storage/vault/policy/read",
       "storage/vault/policy/write"
     ],
@@ -429,6 +446,10 @@
       [
         "exousia",
         "reset-default"
+      ],
+      [
+        "keyman",
+        "newkey"
       ],
       [
         "service",
@@ -526,7 +547,10 @@
       "POST /api/v1/config/set",
       "POST /api/v1/interactables/{id}/run",
       "POST /api/v1/interactables/{id}/silence",
-      "POST /api/v1/interactables/{id}/unsilence"
+      "POST /api/v1/interactables/{id}/unsilence",
+      "POST /api/v1/keyman/secret",
+      "POST /api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register",
+      "POST /api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note"
     ]
   }
 }

@@ -6,6 +6,7 @@
     "pactl",
     "desktop",
     "gtk4",
+    "keyman",
     "backup-drive",
     "clock-follower"
   ],
