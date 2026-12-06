@@ -1,0 +1,266 @@
+"""Manage user keys through the local Caduceus doors, without reading values."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+import unicodedata
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+from . import _common
+from ._attendance import GATE, PIN_REFUSALS
+
+PLUG_ID = "keys"
+TITLE = "Keys"
+ICON = "dialog-password-symbolic"
+ORDER = 48
+PARENT = None
+PLUG = {"id": PLUG_ID, "title": TITLE, "icon": ICON, "order": ORDER, "parent": PARENT}
+
+_LIST = "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-register"
+_PUT = "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note"
+_DELETE = "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register"
+_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
+_ABOUT_MAX = 200
+_SAVE_UNCONFIRMED = "Could not confirm the save."
+_DELETE_UNCONFIRMED = "Could not confirm the deletion."
+_ATTENDANCE_NEEDED = "Close and reopen Settings to enter your PIN."
+
+
+def _post(path: str, payload: dict[str, Any], timeout: int) -> tuple[bool, dict[str, Any]]:
+    # Use the shell's endpoint and attendance, but never follow a redirect
+    # or send either a value or an attendance header through a proxy.
+    try:
+        url = urlsplit(_common.CADUCEUS_URL)
+        host = "127.0.0.1" if url.hostname == "localhost" else url.hostname
+        if (url.scheme not in ("http", "https") or host is None
+                or not ipaddress.ip_address(host).is_loopback or url.username is not None
+                or url.path not in ("", "/") or url.query or url.fragment):
+            return False, {}
+        connect = HTTPSConnection if url.scheme == "https" else HTTPConnection
+        connection = connect(host, url.port, timeout=timeout)
+        try:
+            connection.request("POST", path, json.dumps(payload).encode("utf-8"),
+                               {"Content-Type": "application/json", **GATE.headers()})
+            with connection.getresponse() as response:
+                ok = 200 <= response.status < 300
+                receipt = json.loads(response.read(256 * 1024))
+        finally:
+            connection.close()
+    except (OSError, HTTPException, ValueError, RecursionError):
+        return False, {}
+    return ok, receipt if isinstance(receipt, dict) else {}
+
+
+def _about_valid(about: str) -> bool:
+    return (len(about) <= _ABOUT_MAX
+            and all(unicodedata.category(char) not in ("Cc", "Cs") for char in about))
+
+
+def list_keys() -> list[tuple[str, str]] | None:
+    ok, receipt = _post(_LIST, {}, 35)
+    entries = receipt.get("entries")
+    if not ok or not _common._receipt_ok(receipt) or _common._refusal_signal(receipt) or not isinstance(entries, list):
+        return None
+    keys = []
+    for entry in entries:
+        # The list's metadata projection omits builtin. If supplied, it
+        # must be literally false, not null, zero, or another falsey value.
+        if not isinstance(entry, dict) or entry.get("builtin", False) is not False:
+            continue
+        name, about = entry.get("name"), entry.get("about")
+        if isinstance(name, str) and _NAME.fullmatch(name):
+            keys.append((name, about if isinstance(about, str) and _about_valid(about) else ""))
+    return keys
+
+
+def _put_error(name: str, about: str, value: str) -> str:
+    if not value:
+        return "Enter a value."
+    if value in name or value in about:
+        return "Keep the value out of Name and About."
+    if not _NAME.fullmatch(name):
+        return "Use 1–64 letters (A–Z), digits, or underscores for Name."
+    if not _about_valid(about):
+        return "Use up to 200 characters of plain text for About."
+    return ""
+
+
+def _change(path: str, payload: dict[str, Any], timeout: int, success: str, failure: str) -> str:
+    ok, receipt = _post(path, payload, timeout)
+    signal = _common._refusal_signal(receipt)
+    if signal in PIN_REFUSALS:
+        return _ATTENDANCE_NEEDED
+    return success if ok and _common._receipt_ok(receipt) and not signal else failure
+
+
+def put_key(name: str, about: str, value: str) -> str:
+    error = _put_error(name, about, value)
+    if error:
+        return error
+    return _change(_PUT, {"name": name, "about": about or None, "value": value},
+                   75, "Key saved.", _SAVE_UNCONFIRMED)
+
+
+def delete_key(name: str) -> str:
+    if not _NAME.fullmatch(name):
+        return _DELETE_UNCONFIRMED
+    return _change(_DELETE, {"name": name}, 65, "Key deleted.", _DELETE_UNCONFIRMED)
+
+
+def build_widget() -> Any:
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib, Gtk
+
+    page = _common._page(Adw, PLUG)
+    listing = _common._group(Adw, page, "Your keys")
+    editor = _common._group(Adw, page, "Add or replace a key")
+    notice = Adw.ActionRow(use_markup=False, activatable=False, selectable=False)
+    retry = Gtk.Button(label="Retry", valign=Gtk.Align.CENTER, visible=False)
+    notice.add_suffix(retry)
+    listing.add(notice)
+    rows: list[Any] = []
+    busy = False
+
+    name_row = Adw.EntryRow(title="Name")
+    about_row = Adw.EntryRow(title="About")
+    # A submit can scrub these fields if the value was accidentally pasted
+    # into them. Do not let Undo restore what was scrubbed.
+    for entry in (name_row, about_row):
+        entry.get_delegate().set_enable_undo(False)
+    value_row = Adw.PasswordEntryRow(title="Value")
+    value_entry = value_row.get_delegate()
+    # Adwaita supplies a reveal button and a reveal menu item by default.
+    # Nothing in this row should let the value be shown or restored by Undo.
+    for button in _common._children_of_type(value_row, Gtk.Button):
+        button.set_visible(False)
+    value_entry.set_extra_menu(None)
+    value_entry.action_set_enabled("misc.toggle-visibility", False)
+    value_entry.set_enable_undo(False)
+    save = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
+    save.add_css_class("suggested-action")
+    value_row.add_suffix(save)
+    status = Adw.ActionRow(visible=False, use_markup=False, activatable=False, selectable=False)
+    for row in (name_row, about_row, value_row, status):
+        editor.add(row)
+
+    def show_status(message: str) -> None:
+        status.set_title(message)
+        status.set_visible(bool(message))
+
+    def set_busy(active: bool) -> None:
+        nonlocal busy
+        busy = active
+        save.set_sensitive(not active)
+        for row in rows:
+            row.set_sensitive(not active)
+        for entry in (name_row, about_row, value_row):
+            entry.set_editable(not active)
+
+    def refresh() -> None:
+        set_busy(True)
+        notice.set_title("Loading keys…")
+        notice.set_subtitle("")
+        notice.set_visible(True)
+        retry.set_visible(False)
+
+        def listed(keys: list[tuple[str, str]] | None, _error: str | None) -> bool:
+            for row in rows:
+                listing.remove(row)
+            rows.clear()
+            if keys is None:
+                notice.set_title("Could not load your keys.")
+                retry.set_visible(True)
+            elif not keys:
+                notice.set_title("No keys yet")
+                notice.set_subtitle("Add keys for your scripts. Read them locally with cli.py keyman secret get <name> --raw.")
+            else:
+                notice.set_visible(False)
+                for name, about in keys:
+                    row = Adw.ActionRow(use_markup=False, selectable=False)
+                    row.set_title(name)
+                    row.set_subtitle(about)
+                    replace = Gtk.Button(label="Replace", valign=Gtk.Align.CENTER)
+                    delete = Gtk.Button(label="Delete", valign=Gtk.Align.CENTER)
+                    replace.connect("clicked", replace_key, name, about)
+                    delete.connect("clicked", confirm_delete, name)
+                    row.add_suffix(replace)
+                    row.add_suffix(delete)
+                    listing.add(row)
+                    rows.append(row)
+            set_busy(False)
+            return False
+
+        _common._background(GLib, list_keys, listed)
+
+    def change(work: Callable[[], str], pending: str, fallback: str) -> None:
+        set_busy(True)
+        show_status(pending)
+
+        def finished(message: str | None, _error: str | None) -> bool:
+            show_status(message or fallback)
+            if page.get_mapped():
+                refresh()
+            else:
+                set_busy(False)
+            return False
+
+        _common._background(GLib, work, finished)
+
+    def submit(_widget: Any) -> None:
+        if busy:
+            return
+        value = value_row.get_text()
+        value_row.set_text("")
+        name, about = name_row.get_text(), about_row.get_text()
+        error = _put_error(name, about, value)
+        if error:
+            if value and value in name:
+                name_row.set_text("")
+            if value and value in about:
+                about_row.set_text("")
+            show_status(error)
+            return
+        change(lambda: put_key(name, about, value), "Saving…", _SAVE_UNCONFIRMED)
+
+    def replace_key(_button: Any, name: str, about: str) -> None:
+        if not busy:
+            value_row.set_text("")
+            name_row.set_text(name)
+            about_row.set_text(about)
+            show_status("")
+            value_entry.grab_focus()
+
+    def confirm_delete(_button: Any, name: str) -> None:
+        if busy or not page.get_mapped():
+            return
+        dialog = Adw.AlertDialog(heading=f"Delete {name}?",
+                                 body="Scripts will no longer be able to read this key.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("delete", "Delete")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def responded(_dialog: Any, response: str) -> None:
+            if response == "delete" and not busy and page.get_mapped():
+                change(lambda: delete_key(name), "Deleting…", _DELETE_UNCONFIRMED)
+
+        dialog.connect("response", responded)
+        dialog.present(page)
+
+    def reload_keys(_widget: Any) -> None:
+        if not busy:
+            refresh()
+
+    retry.connect("clicked", reload_keys)
+    page.connect("map", reload_keys)
+    page.connect("unmap", lambda _page: value_row.set_text(""))
+    save.connect("clicked", submit)
+    value_row.connect("entry-activated", submit)
+    return page
