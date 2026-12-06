@@ -275,6 +275,7 @@
     "unit/stop",
     "update/module-mode",
     "update/module-toggle",
+    "update/rollback-dismiss",
     "update/service",
     "update/sources-reseed"
   ],

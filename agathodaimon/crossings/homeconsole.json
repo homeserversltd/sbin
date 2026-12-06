@@ -117,6 +117,7 @@
     "storage/vault/policy/write",
     "update/module-mode",
     "update/module-toggle",
+    "update/rollback-dismiss",
     "update/service",
     "update/sources-reseed"
   ],
