@@ -12,7 +12,8 @@ from agathodaimon.cli import _shelf_version
 
 from ._attendance import GATE, PIN_REFUSALS
 from ._common import (
-    _HTTPRefusal, _direct_request, _read_gate_status, _receipt_ok, _refusal_signal, _request, _settings_request,
+    _HTTPRefusal, _background, _direct_request, _read_gate_status, _receipt_ok, _refusal_signal, _request,
+    _settings_request,
 )
 
 
@@ -30,6 +31,7 @@ TIMER_TOGGLE_DOOR = "/api/v1/update/service/toggle"
 UPDATE_DOOR = "/api/v1/appliance/harmonia-update-engine/converge-this-appliance-to-the-latest-harmonia-sources-now"
 MODULES_DOOR = "/api/v1/appliance/harmonia-module-profile/list-all-modules-with-enabled-state-and-metadata"
 MODULE_TOGGLE_DOOR = "/api/v1/appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id"
+MODULE_MODE_DOOR = "/api/v1/update/module-mode"
 HISTORY_DOOR = "/api/v1/appliance/harmonia-update-engine/list-every-harmonia-update-history-entry"
 HEADLINE_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-update-headline-from-the-pending-interactable-files-and-the-last-run"
 INTERACTABLES_DOOR = "/api/v1/appliance/harmonia-pending-interactables/list-every-pending-harmonia-interactable"
@@ -96,6 +98,21 @@ def _interactable_action(action: str, identifier: str, prompt: Callable[[], str 
 
 def _toggle_timer(payload: dict[str, Any] | None, prompt: Callable[[], str | None]) -> dict[str, Any]:
     return _attended_request(TIMER_TOGGLE_DOOR, payload, prompt)
+
+
+def _read_safe_mode() -> bool:
+    receipt = _settings_request(MODULE_MODE_DOOR, {})
+    if not _receipt_ok(receipt):
+        raise RuntimeError(_receipt_error(receipt, "Safe mode status read refused."))
+    safe_modules = receipt.get("safe_modules")
+    if not isinstance(safe_modules, list) or any(not isinstance(module, str) for module in safe_modules):
+        raise RuntimeError("Safe mode status unavailable: safe_modules is not a list of strings.")
+    return "harmonia" in safe_modules
+
+
+def _set_safe_mode(safe: bool, prompt: Callable[[], str | None]) -> dict[str, Any]:
+    payload = {"module": "harmonia", "mode": "safe" if safe else "developer"}
+    return _attended_request(MODULE_MODE_DOOR, payload, prompt, flat=True)
 
 
 def _toggle_module(identifier: str, payload: dict[str, Any], prompt: Callable[[], str | None]) -> dict[str, Any]:
@@ -302,7 +319,7 @@ def build_widget() -> Any:
     ModuleSquareCard = _module_card_class(Gtk)
     active_dialog: dict[str, Any] = {}
 
-    reads = {name: 0 for name in ("status", "timer", "modules", "interactables", "history", "headline")}
+    reads = {name: 0 for name in ("status", "timer", "safe_mode", "modules", "interactables", "history", "headline")}
     data: dict[str, Any] = {
         "alive": True,
         "status_ready": False,
@@ -312,6 +329,9 @@ def build_widget() -> Any:
         "timer_busy": False,
         "timer_pending": None,
         "timer_message": "Reading Caduceus…",
+        "safe_mode_enabled": None,
+        "safe_mode_busy": False,
+        "safe_mode_pending": None,
         "modules_ready": False,
         "modules_error": "",
         "modules": [],
@@ -445,6 +465,24 @@ def build_widget() -> Any:
     timer_switch.set_visible(False)
     timer_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Automatic updates"])
     timer_row.append(timer_switch)
+
+    safe_mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    for edge in ("bottom", "start", "end"):
+        getattr(safe_mode_row, f"set_margin_{edge}")(18)
+    status_card.append(safe_mode_row)
+    safe_mode_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+    safe_mode_row.append(safe_mode_text)
+    safe_mode_title = Gtk.Label(label="Safe mode", xalign=0)
+    safe_mode_title.add_css_class("heading")
+    safe_mode_text.append(safe_mode_title)
+    safe_mode_message_label = Gtk.Label(label="Reading Caduceus…", xalign=0, wrap=True)
+    safe_mode_message_label.add_css_class("dim-label")
+    safe_mode_text.append(safe_mode_message_label)
+    safe_mode_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+    safe_mode_switch.set_sensitive(False)
+    safe_mode_switch.set_visible(False)
+    safe_mode_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Safe mode"])
+    safe_mode_row.append(safe_mode_switch)
 
     pending_group = Adw.PreferencesGroup()
     updates_page.add(pending_group)
@@ -810,6 +848,22 @@ def build_widget() -> Any:
         timer_message_label.add_css_class(
             "error" if "unavailable" in message.lower() or "refus" in message.lower() else "dim-label"
         )
+
+    def render_safe_mode(message: str = "", *, error: bool = False) -> None:
+        enabled = data["safe_mode_enabled"]
+        if enabled is not None:
+            # state-set is intercepted; keep both GTK's position and state on the last observation.
+            safe_mode_switch.set_active(enabled)
+            safe_mode_switch.set_state(enabled)
+        safe_mode_switch.set_visible(enabled is not None)
+        safe_mode_switch.set_sensitive(
+            enabled is not None and not data["safe_mode_busy"] and data["safe_mode_pending"] is None
+        )
+        safe_mode_message_label.set_text(
+            message or "Hold core appliance updates to the signed Fire Seal with automatic rollback."
+        )
+        safe_mode_message_label.remove_css_class("dim-label" if error else "error")
+        safe_mode_message_label.add_css_class("error" if error else "dim-label")
 
     def render_modules() -> None:
         clear(module_flow)
@@ -1197,6 +1251,20 @@ def build_widget() -> Any:
             return
         request_read("timer", TIMER_DOOR, finish_timer)
 
+    def request_safe_mode() -> None:
+        if data["safe_mode_busy"] or data["safe_mode_pending"] is not None:
+            return
+        reads["safe_mode"] += 1
+        generation = reads["safe_mode"]
+
+        def finish(enabled: bool | None, error: str | None) -> bool:
+            if generation == reads["safe_mode"] and data["alive"]:
+                data["safe_mode_enabled"] = enabled
+                render_safe_mode(error or "", error=error is not None)
+            return False
+
+        _background(GLib, _read_safe_mode, finish)
+
     def request_headline() -> None:
         request_read("headline", HEADLINE_DOOR, finish_headline)
 
@@ -1209,6 +1277,7 @@ def build_widget() -> Any:
         request_read("history", HISTORY_DOOR, finish_history)
         request_headline()
         request_timer()
+        request_safe_mode()
 
     def toggle_timer(_switch: Any, requested: bool) -> bool:
         if (
@@ -1248,6 +1317,48 @@ def build_widget() -> Any:
             args=(TIMER_TOGGLE_DOOR, payload, finish),
             daemon=True,
         ).start()
+        return True
+
+    def toggle_safe_mode(_switch: Any, requested: bool) -> bool:
+        if (
+            type(requested) is not bool
+            or not data["alive"]
+            or data["safe_mode_enabled"] is None
+            or data["safe_mode_busy"]
+            or data["safe_mode_pending"] is not None
+            or requested == data["safe_mode_enabled"]
+        ):
+            return True
+        data["safe_mode_busy"] = True
+        data["safe_mode_pending"] = requested
+        reads["safe_mode"] += 1
+        render_safe_mode("Saving Safe mode setting…")
+
+        def finish(receipt: Any, error: str | None) -> bool:
+            data["safe_mode_busy"] = False
+            if not error and (not isinstance(receipt, dict) or not _receipt_ok(receipt)):
+                error = _receipt_error(receipt, "Safe mode change refused.")
+            if data["alive"]:
+                render_safe_mode(error or "Confirming Safe mode setting with Caduceus…", error=bool(error))
+
+            def confirm(enabled: bool | None, read_error: str | None) -> bool:
+                data["safe_mode_pending"] = None
+                if data["alive"]:
+                    data["safe_mode_enabled"] = enabled
+                    problem = error or read_error
+                    if problem:
+                        render_safe_mode(problem, error=True)
+                    elif enabled != requested:
+                        render_safe_mode("Safe mode change was not confirmed by Caduceus.", error=True)
+                    else:
+                        render_safe_mode("Safe mode confirmed." if enabled else "Developer mode confirmed.")
+                return False
+
+            # Even a failed write reply can leave the setting changed. Observe; never retry the change here.
+            _background(GLib, _read_safe_mode, confirm)
+            return False
+
+        _background(GLib, lambda: _set_safe_mode(requested, lambda: prompt_pin(lambda: data["alive"])), finish)
         return True
 
     def toggle_module(_switch: Any, requested: bool, identifier: str) -> bool:
@@ -1510,7 +1621,7 @@ def build_widget() -> Any:
                 return False
             root = stack.get_root()
             focus = root.get_focus() if root is not None else None
-            targets = [*header_buttons, update_button, timer_switch, *data["action_focus"]]
+            targets = [*header_buttons, update_button, timer_switch, safe_mode_switch, *data["action_focus"]]
             targets = [widget for widget in targets if widget.get_mapped()
                        and widget.get_focusable() and widget.is_sensitive()]
             current = focus
@@ -1564,6 +1675,7 @@ def build_widget() -> Any:
         refresh_all()
 
     timer_switch.connect("state-set", toggle_timer)
+    safe_mode_switch.connect("state-set", toggle_safe_mode)
     update_button.connect("clicked", update_now)
     modules_button.connect("clicked", open_dialog, modules_dialog)
     history_button.connect("clicked", open_dialog, history_dialog)
