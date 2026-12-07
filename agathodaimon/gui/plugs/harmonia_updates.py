@@ -28,11 +28,13 @@ PLUG = {
 STATUS_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-harmonia-update-profile-state-and-route-presence"
 TIMER_DOOR = "/api/v1/update/service/status"
 TIMER_TOGGLE_DOOR = "/api/v1/update/service/toggle"
+CHECK_DOOR = "/api/v1/appliance/harmonia-update-engine/verify-whether-a-harmonia-update-is-available-and-record-the-check"
 UPDATE_DOOR = "/api/v1/appliance/harmonia-update-engine/converge-this-appliance-to-the-latest-harmonia-sources-now"
 MODULES_DOOR = "/api/v1/appliance/harmonia-module-profile/list-all-modules-with-enabled-state-and-metadata"
 MODULE_TOGGLE_DOOR = "/api/v1/appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id"
 MODULE_MODE_DOOR = "/api/v1/update/module-mode"
 HISTORY_DOOR = "/api/v1/appliance/harmonia-update-engine/list-every-harmonia-update-history-entry"
+LEDGER_DOOR = "/api/v1/appliance/hyalos-appliance-log/list-one-page-of-the-harmonia-receipt-ledger-by-its-page-per-page-and-module"
 HEADLINE_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-update-headline-from-the-pending-interactable-files-and-the-last-run"
 INTERACTABLES_DOOR = "/api/v1/appliance/harmonia-pending-interactables/list-every-pending-harmonia-interactable"
 INTERACTABLE_RUN_DOOR = "/api/v1/appliance/harmonia-pending-interactables/run-one-pending-harmonia-interactable-by-its-id"
@@ -100,18 +102,18 @@ def _toggle_timer(payload: dict[str, Any] | None, prompt: Callable[[], str | Non
     return _attended_request(TIMER_TOGGLE_DOOR, payload, prompt)
 
 
-def _read_safe_mode() -> bool:
+def _read_safe_modules() -> set[str]:
     receipt = _settings_request(MODULE_MODE_DOOR, {})
     if not _receipt_ok(receipt):
         raise RuntimeError(_receipt_error(receipt, "Safe mode status read refused."))
     safe_modules = receipt.get("safe_modules")
     if not isinstance(safe_modules, list) or any(not isinstance(module, str) for module in safe_modules):
         raise RuntimeError("Safe mode status unavailable: safe_modules is not a list of strings.")
-    return "harmonia" in safe_modules
+    return set(safe_modules)
 
 
-def _set_safe_mode(safe: bool, prompt: Callable[[], str | None]) -> dict[str, Any]:
-    payload = {"module": "harmonia", "mode": "safe" if safe else "developer"}
+def _set_safe_mode(identifier: str, safe: bool, prompt: Callable[[], str | None]) -> dict[str, Any]:
+    payload = {"module": identifier, "mode": "safe" if safe else "developer"}
     return _attended_request(MODULE_MODE_DOOR, payload, prompt, flat=True)
 
 
@@ -319,7 +321,9 @@ def build_widget() -> Any:
     ModuleSquareCard = _module_card_class(Gtk)
     active_dialog: dict[str, Any] = {}
 
-    reads = {name: 0 for name in ("status", "timer", "safe_mode", "modules", "interactables", "history", "headline")}
+    reads = {name: 0 for name in (
+        "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "ledger",
+    )}
     data: dict[str, Any] = {
         "alive": True,
         "status_ready": False,
@@ -329,9 +333,11 @@ def build_widget() -> Any:
         "timer_busy": False,
         "timer_pending": None,
         "timer_message": "Reading Caduceus…",
+        "safe_modules": None,
         "safe_mode_enabled": None,
-        "safe_mode_busy": False,
         "safe_mode_pending": None,
+        "safe_mode_read_error": "",
+        "safe_mode_feedback": None,
         "modules_ready": False,
         "modules_error": "",
         "modules": [],
@@ -348,6 +354,8 @@ def build_widget() -> Any:
         "history_error": "",
         "history": [],
         "headline": None,
+        "check_busy": False,
+        "check_sequence": 0,
         "update_busy": False,
         "update_sequence": 0,
         "update_clock_source": None,
@@ -368,17 +376,20 @@ def build_widget() -> Any:
     stack.add_named(max_page, "diff")
     stack.set_visible_child_name("updates")
 
-    def make_dialog(title: str, width: int) -> tuple[Any, Any]:
+    def scroll_view(body: Any) -> Any:
+        scroller = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_child(body)
+        return scroller
+
+    def make_dialog(title: str, width: int, *, scroll: bool = True) -> tuple[Any, Any]:
         dialog = Adw.Dialog(title=title, content_width=width, content_height=560)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for edge in ("top", "bottom", "start", "end"):
             getattr(body, f"set_margin_{edge}")(18)
-        scroller = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_child(body)
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
-        view.set_content(scroller)
+        view.set_content(scroll_view(body) if scroll else body)
         dialog.set_child(view)
         return dialog, body
 
@@ -391,11 +402,11 @@ def build_widget() -> Any:
         return button
 
     modules_button = make_header_button("Modules", "preferences-system-symbolic", "Turn update modules on or off")
-    history_button = make_header_button("History", "document-open-recent-symbolic", "The last 10 update runs")
+    history_button = make_header_button("History", "document-open-recent-symbolic", "Recent runs and receipt ledger")
     silenced_button = make_header_button("Silenced", "notifications-disabled-symbolic", "Files you silenced")
     header_buttons = (modules_button, history_button, silenced_button)
     modules_dialog, modules_dialog_body = make_dialog("Update modules", 760)
-    history_dialog, history_dialog_body = make_dialog("Update history", 640)
+    history_dialog, history_dialog_body = make_dialog("Update history", 640, scroll=False)
     silenced_dialog, silenced_box = make_dialog("Silenced updates", 760)
     silenced_box.set_spacing(10)
 
@@ -421,8 +432,16 @@ def build_widget() -> Any:
     last_update_label = Gtk.Label(label="Last update time unavailable", xalign=0, wrap=True)
     last_update_label.add_css_class("dim-label")
     status_text.append(last_update_label)
-    outcomes_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    outcomes_box = Adw.WrapBox(child_spacing=2, line_spacing=2)
     status_text.append(outcomes_box)
+    outcomes_message = Gtk.Label(xalign=0, wrap=True)
+    outcomes_box.append(outcomes_message)
+    outcome_buttons = []
+    for _ in range(10):
+        button = Gtk.Button(child=Gtk.Image(), visible=False)
+        button.add_css_class("flat")
+        outcomes_box.append(button)
+        outcome_buttons.append(button)
     failure_signals_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     status_text.append(failure_signals_box)
     status_error_label = Gtk.Label(xalign=0, wrap=True)
@@ -441,10 +460,14 @@ def build_widget() -> Any:
     update_keep_on_label.add_css_class("dim-label")
     update_keep_on_label.set_visible(False)
     status_text.append(update_keep_on_label)
-    update_button = Gtk.Button(label="Update Now (?)", valign=Gtk.Align.CENTER)
+    update_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, valign=Gtk.Align.CENTER)
+    status_top.append(update_actions)
+    check_button = Gtk.Button(label="Check for updates")
+    update_actions.append(check_button)
+    update_button = Gtk.Button(label="Update Now (?)")
     update_button.add_css_class("suggested-action")
     update_button.add_css_class("pill")
-    status_top.append(update_button)
+    update_actions.append(update_button)
     update_spinner = Gtk.Spinner()
     update_spinner.update_state([Gtk.AccessibleState.HIDDEN], [True])
 
@@ -506,9 +529,36 @@ def build_widget() -> Any:
     module_error_label.add_css_class("error")
     module_box.append(module_error_label)
     modules_dialog_body.append(module_box)
+    module_mode_rows: dict[str, tuple[Any, Any, int]] = {}
 
     history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    history_dialog_body.append(history_box)
+    history_views = Adw.ViewStack(vexpand=True)
+    history_switcher = Adw.ViewSwitcher(stack=history_views, halign=Gtk.Align.CENTER)
+    history_dialog_body.append(history_switcher)
+    history_dialog_body.append(history_views)
+    history_views.add_titled_with_icon(scroll_view(history_box), "recent", "Recent runs",
+                                      "document-open-recent-symbolic")
+
+    ledger_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    history_views.add_titled_with_icon(ledger_view, "ledger", "Receipt ledger", "view-list-symbolic")
+    ledger_filter = Gtk.DropDown.new_from_strings(["All modules"])
+    ledger_filter.set_halign(Gtk.Align.START)
+    ledger_filter.update_property([Gtk.AccessibleProperty.LABEL], ["Filter by module"])
+    ledger_view.append(ledger_filter)
+    ledger_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    ledger_previous = Gtk.Button(label="Previous", sensitive=False)
+    ledger_next = Gtk.Button(label="Next", sensitive=False)
+    ledger_position = Gtk.Label(hexpand=True, wrap=True)
+    ledger_position.add_css_class("dim-label")
+    ledger_controls.append(ledger_previous)
+    ledger_controls.append(ledger_position)
+    ledger_controls.append(ledger_next)
+    ledger_view.append(ledger_controls)
+    ledger_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    ledger_scroller = scroll_view(ledger_box)
+    ledger_view.append(ledger_scroller)
+    ledger_module_ids: list[str] = []
+    ledger_page = 1
 
     def clear(box: Any) -> None:
         child = box.get_first_child()
@@ -732,13 +782,21 @@ def build_widget() -> Any:
         except Exception as error:
             post_to_ui(callback, None, str(error))
 
-    def render_status() -> None:
+    def render_update_buttons() -> None:
+        check_button.set_sensitive(not data["check_busy"] and not data["update_busy"])
         if not data["update_busy"]:
             pending = [item for item in data["interactables"] if not item["silenced"]]
             count_text = str(len(pending)) if data["interactables_ready"] else "?"
             update_button.set_label(f"Update Now ({count_text})")
-            update_button.set_sensitive(data["status_ready"])
+            update_button.set_sensitive(data["status_ready"] and not data["check_busy"])
 
+    def restore_action_focus(widget: Any, had_focus: bool) -> None:
+        root = widget.get_root()
+        if had_focus and root is not None and root.get_focus() is None and widget.get_mapped() and widget.is_sensitive():
+            widget.grab_focus()
+
+    def render_status() -> None:
+        render_update_buttons()
         latest_failed = _latest_run_failed(data["history"]) if data["history_ready"] else None
         answer = data["headline"]
         headline = answer["headline"] if answer is not None else "Update status unavailable"
@@ -766,26 +824,33 @@ def build_widget() -> Any:
         else:
             last_update_label.set_text("Last update time unavailable")
 
-        clear(outcomes_box)
-        if not data["history_ready"]:
-            label = Gtk.Label(label="History unavailable")
-            label.add_css_class("error")
-            outcomes_box.append(label)
-        elif not history:
-            label = Gtk.Label(label="No update runs recorded")
-            label.add_css_class("dim-label")
-            outcomes_box.append(label)
-        else:
-            for run in history[:10]:
-                outcome = run["outcome"]
-                icon_name = {"ok": "object-select-symbolic", "failed": "dialog-error-symbolic",
-                             None: "dialog-warning-symbolic"}[outcome]
-                mark = Gtk.Image.new_from_icon_name(icon_name)
-                mark.add_css_class(
-                    "success" if outcome == "ok" else "error" if outcome == "failed" else "dim-label"
-                )
-                mark.set_tooltip_text(f"{_local_time(run['finished_at'])} · {outcome or 'unknown'}")
-                outcomes_box.append(mark)
+        outcomes_message.set_visible(not history)
+        if not history:
+            ready = data["history_ready"]
+            outcomes_message.set_text("No update runs recorded" if ready else "History unavailable")
+            outcomes_message.remove_css_class("error" if ready else "dim-label")
+            outcomes_message.add_css_class("dim-label" if ready else "error")
+        # Keep the buttons in place so a status redraw doesn't remove the focused mark.
+        for index, button in enumerate(outcome_buttons):
+            if index >= len(history):
+                button.set_visible(False)
+                continue
+            run = history[index]
+            outcome = run["outcome"]
+            icon_name, style = {
+                "ok": ("object-select-symbolic", "success"),
+                "failed": ("dialog-error-symbolic", "error"),
+                None: ("dialog-warning-symbolic", "dim-label"),
+            }[outcome]
+            mark = button.get_child()
+            mark.set_from_icon_name(icon_name)
+            for css_class in ("success", "error", "dim-label"):
+                mark.remove_css_class(css_class)
+            mark.add_css_class(style)
+            tooltip = f"{_local_time(run['finished_at'])} · {outcome or 'unknown'}"
+            button.set_tooltip_text(tooltip)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [f"Open update history: {tooltip}"])
+            button.set_visible(True)
 
         clear(failure_signals_box)
         if latest_failed is True and history:
@@ -849,23 +914,42 @@ def build_widget() -> Any:
             "error" if "unavailable" in message.lower() or "refus" in message.lower() else "dim-label"
         )
 
-    def render_safe_mode(message: str = "", *, error: bool = False) -> None:
-        enabled = data["safe_mode_enabled"]
+    def render_mode_row(identifier: str, enabled: bool | None, switch: Any, label: Any,
+                        handler: int, description: str = "") -> None:
         if enabled is not None:
-            # state-set is intercepted; keep both GTK's position and state on the last observation.
-            safe_mode_switch.set_active(enabled)
-            safe_mode_switch.set_state(enabled)
+            # An observed position is not a second request, even when the bundle changed siblings.
+            with switch.handler_block(handler):
+                switch.set_active(enabled)
+                switch.set_state(enabled)
+        switch.set_sensitive(enabled is not None and data["safe_mode_pending"] is None)
+        feedback = data["safe_mode_feedback"]
+        error = False
+        if data["safe_mode_pending"] == identifier:
+            message = "Saving Safe mode setting…"
+        elif feedback is not None and feedback[0] == identifier:
+            _, message, error = feedback
+        elif enabled is None:
+            error = bool(data["safe_mode_read_error"])
+            message = "Could not read Safe mode settings." if error else "Reading Safe mode settings…"
+        else:
+            message = description
+        label.set_text(message)
+        label.set_visible(bool(message))
+        label.remove_css_class("dim-label" if error else "error")
+        label.add_css_class("error" if error else "dim-label")
+
+    def render_safe_modes() -> None:
+        enabled = data["safe_mode_enabled"]
         safe_mode_switch.set_visible(enabled is not None)
-        safe_mode_switch.set_sensitive(
-            enabled is not None and not data["safe_mode_busy"] and data["safe_mode_pending"] is None
-        )
-        safe_mode_message_label.set_text(
-            message or "Hold core appliance updates to the signed Fire Seal with automatic rollback."
-        )
-        safe_mode_message_label.remove_css_class("dim-label" if error else "error")
-        safe_mode_message_label.add_css_class("error" if error else "dim-label")
+        render_mode_row("harmonia", enabled, safe_mode_switch, safe_mode_message_label, safe_mode_handler,
+                        "Hold core appliance updates to the signed Fire Seal with automatic rollback.")
+        safe_modules = data["safe_modules"]
+        for identifier, (switch, message, handler) in module_mode_rows.items():
+            enabled = identifier in safe_modules if safe_modules is not None else None
+            render_mode_row(identifier, enabled, switch, message, handler)
 
     def render_modules() -> None:
+        module_mode_rows.clear()
         clear(module_flow)
         module_empty_label.set_visible(False)
         if not data["modules_ready"]:
@@ -912,6 +996,7 @@ def build_widget() -> Any:
             control_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             control_row.set_vexpand(True)
             control_row.set_valign(Gtk.Align.END)
+            control_row.append(Gtk.Label(label="Enabled", xalign=0, hexpand=True))
             module_switch = Gtk.Switch(active=enabled, valign=Gtk.Align.CENTER)
             module_switch.update_property(
                 [Gtk.AccessibleProperty.LABEL],
@@ -922,12 +1007,24 @@ def build_widget() -> Any:
             content.append(control_row)
             module_switch.connect("state-set", toggle_module, identifier)
 
+            mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            mode_row.append(Gtk.Label(label="Safe mode", xalign=0, hexpand=True))
+            mode_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+            mode_switch.update_property([Gtk.AccessibleProperty.LABEL], [f"Safe mode for {title}"])
+            mode_row.append(mode_switch)
+            content.append(mode_row)
+            mode_message = Gtk.Label(xalign=0, wrap=True)
+            content.append(mode_message)
+            handler = mode_switch.connect("state-set", toggle_safe_mode, identifier)
+            module_mode_rows[identifier] = (mode_switch, mode_message, handler)
+
             error_message = data["module_errors"].get(identifier, "")
             if error_message:
                 error_label = Gtk.Label(label=error_message, xalign=0, wrap=True)
                 error_label.add_css_class("error")
                 content.append(error_label)
             module_flow.append(card)
+        render_safe_modes()
 
     def render_pending() -> None:
         clear(pending_box)
@@ -1063,6 +1160,115 @@ def build_widget() -> Any:
                 card.append(failure_row)
             history_box.append(frame)
 
+    def append_ledger_entry(entry: dict[str, Any]) -> None:
+        frame, card = make_card()
+        module = _text(entry.get("module_id")) or "Unknown module"
+        time_text = _local_time(entry.get("recorded_at"))
+        ok, changed = entry.get("ok"), entry.get("changed")
+        outcome = "OK" if ok is True else "Failed" if ok is False else "Outcome unavailable"
+        change = "Changed" if changed is True else "Unchanged" if changed is False else "Change unknown"
+        title = Gtk.Label(label=module, xalign=0, wrap=True)
+        title.add_css_class("title-4")
+        card.append(title)
+        append_message(card, time_text)
+        status = Gtk.Label(label=f"{outcome} · {change}", xalign=0, wrap=True)
+        status.add_css_class("success" if ok is True else "error" if ok is False else "dim-label")
+        card.append(status)
+        details = []
+        for key, name in (("first_missing_signal", "Signal"), ("error", "Error"), ("step", "Step")):
+            value = _text(entry.get(key))
+            if value and (key != "first_missing_signal" or value != "none"):
+                detail = f"{name}: {value}"
+                details.append(detail)
+                append_message(card, detail, error=ok is False).set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        if ok is False:
+            button = Gtk.Button(label="Copy", halign=Gtk.Align.START)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [f"Copy failure for {module}"])
+            button.connect("clicked", copy_failure, "\n".join([module, time_text, f"{outcome} · {change}", *details]))
+            card.append(button)
+        ledger_box.append(frame)
+
+    def ledger_is_open() -> bool:
+        return data["alive"] and history_dialog.get_mapped() and history_views.get_visible_child_name() == "ledger"
+
+    def selected_ledger_module() -> str | None:
+        selected = ledger_filter.get_selected()
+        return ledger_module_ids[selected - 1] if 0 < selected <= len(ledger_module_ids) else None
+
+    def sync_ledger_filter() -> None:
+        nonlocal ledger_module_ids
+        modules = [item["id"] for item in data["modules"]]
+        if modules == ledger_module_ids:
+            return
+        selected = selected_ledger_module()
+        ledger_module_ids = modules
+        with ledger_filter.handler_block(ledger_filter_handler):
+            ledger_filter.set_model(Gtk.StringList.new(["All modules", *modules]))
+            ledger_filter.set_selected(modules.index(selected) + 1 if selected in modules else 0)
+        if selected is not None and selected not in modules:
+            request_ledger(1)
+
+    def reset_ledger() -> None:
+        nonlocal ledger_page
+        reads["ledger"] += 1
+        ledger_page = 1
+        ledger_previous.set_sensitive(False)
+        ledger_next.set_sensitive(False)
+        ledger_position.set_text("")
+        clear(ledger_box)
+
+    def request_ledger(page: int, focus: Any = None) -> None:
+        if not ledger_is_open():
+            return
+        reset_ledger()
+        generation = reads["ledger"]
+        payload: dict[str, Any] = {"page": page, "per_page": 10}
+        if module := selected_ledger_module():
+            payload["module"] = module
+        append_message(ledger_box, "Reading receipts…")
+
+        def finish(receipt: Any, error: str | None) -> bool:
+            nonlocal ledger_page
+            if generation != reads["ledger"] or not ledger_is_open():
+                return False
+            clear(ledger_box)
+            if error or not isinstance(receipt, dict) or not _receipt_ok(receipt):
+                append_message(ledger_box, "Receipt ledger is unavailable.", error=True)
+            else:
+                entries = receipt.get("entries")
+                current, pages, total = (receipt.get(key) for key in ("page", "totalPages", "totalEntries"))
+                if (not isinstance(entries, list) or type(current) is not int or current < 1
+                        or type(pages) is not int or pages < 0 or type(total) is not int or total < 0
+                        or any(not isinstance(row, dict) or not isinstance(row.get("entry"), dict)
+                               for row in entries)):
+                    append_message(ledger_box, "Receipt ledger is unavailable.", error=True)
+                else:
+                    ledger_page = current
+                    count = "entry" if total == 1 else "entries"
+                    ledger_position.set_text(f"Page {current} of {max(1, pages)} ({total} {count})")
+                    ledger_previous.set_sensitive(current > 1)
+                    ledger_next.set_sensitive(current < pages)
+                    if not entries:
+                        append_message(ledger_box, "No receipts recorded for this selection.")
+                    for row in entries:
+                        append_ledger_entry(row["entry"])
+                    ledger_scroller.get_vadjustment().set_value(0)
+            if focus is not None:
+                restore_action_focus(focus if focus.is_sensitive() else ledger_filter, True)
+            return False
+
+        _background(GLib, lambda: _settings_request(LEDGER_DOOR, payload), finish)
+
+    def turn_ledger_page(button: Any, offset: int) -> None:
+        if button.is_sensitive():
+            request_ledger(ledger_page + offset, button if button.has_focus() else None)
+
+    def switch_history_view(*_args: Any) -> None:
+        if ledger_is_open():
+            request_ledger(1)
+        else:
+            reset_ledger()
+
     def copy_failure(_button: Any, text: str) -> None:
         display = _button.get_display()
         if display is not None:
@@ -1173,6 +1379,7 @@ def build_widget() -> Any:
                    data["module_pending"], data["module_errors"])
         if previous != current:
             render_modules()
+        sync_ledger_filter()
         return False
 
     def _normalise_interactables(receipt: Any) -> list[dict[str, Any]] | None:
@@ -1220,6 +1427,7 @@ def build_widget() -> Any:
     def finish_history(receipt: Any, error: str | None, generation: int) -> bool:
         if generation != reads["history"] or not data["alive"]:
             return False
+        previous = (data["history_ready"], data["history_error"], data["history"])
         data["history_ready"] = False
         data["history_error"] = ""
         if error:
@@ -1233,7 +1441,8 @@ def build_widget() -> Any:
             else:
                 data["history"] = runs[:10]
                 data["history_ready"] = True
-        render_history()
+        if previous != (data["history_ready"], data["history_error"], data["history"]):
+            render_history()
         _refresh_headline()
         return False
 
@@ -1251,32 +1460,43 @@ def build_widget() -> Any:
             return
         request_read("timer", TIMER_DOOR, finish_timer)
 
+    def observe_safe_modes(safe_modules: set[str] | None, error: str | None) -> None:
+        data["safe_modules"] = safe_modules
+        data["safe_mode_enabled"] = "harmonia" in safe_modules if safe_modules is not None else None
+        data["safe_mode_read_error"] = error or ""
+        render_safe_modes()
+
     def request_safe_mode() -> None:
-        if data["safe_mode_busy"] or data["safe_mode_pending"] is not None:
+        if data["safe_mode_pending"] is not None:
             return
         reads["safe_mode"] += 1
         generation = reads["safe_mode"]
 
-        def finish(enabled: bool | None, error: str | None) -> bool:
+        def finish(safe_modules: set[str] | None, error: str | None) -> bool:
             if generation == reads["safe_mode"] and data["alive"]:
-                data["safe_mode_enabled"] = enabled
-                render_safe_mode(error or "", error=error is not None)
+                data["safe_mode_feedback"] = None
+                observe_safe_modes(safe_modules, error)
             return False
 
-        _background(GLib, _read_safe_mode, finish)
+        _background(GLib, _read_safe_modules, finish)
 
     def request_headline() -> None:
         request_read("headline", HEADLINE_DOOR, finish_headline)
 
-    def refresh_all() -> None:
+    def refresh_status() -> None:
         if not data["alive"]:
             return
         request_read("status", STATUS_DOOR, finish_status)
-        request_read("modules", MODULES_DOOR, finish_modules)
         request_read("interactables", INTERACTABLES_DOOR, finish_interactables)
-        request_read("history", HISTORY_DOOR, finish_history)
         request_headline()
         request_timer()
+
+    def refresh_all() -> None:
+        if not data["alive"]:
+            return
+        refresh_status()
+        request_read("modules", MODULES_DOOR, finish_modules)
+        request_read("history", HISTORY_DOOR, finish_history)
         request_safe_mode()
 
     def toggle_timer(_switch: Any, requested: bool) -> bool:
@@ -1319,46 +1539,47 @@ def build_widget() -> Any:
         ).start()
         return True
 
-    def toggle_safe_mode(_switch: Any, requested: bool) -> bool:
-        if (
-            type(requested) is not bool
-            or not data["alive"]
-            or data["safe_mode_enabled"] is None
-            or data["safe_mode_busy"]
-            or data["safe_mode_pending"] is not None
-            or requested == data["safe_mode_enabled"]
-        ):
+    def toggle_safe_mode(switch: Any, requested: bool, identifier: str) -> bool:
+        safe_modules = data["safe_modules"]
+        if (not data["alive"] or safe_modules is None or data["safe_mode_pending"] is not None
+                or requested == (identifier in safe_modules)):
             return True
-        data["safe_mode_busy"] = True
-        data["safe_mode_pending"] = requested
+        # The device switch changes a bundle. Serialize its write and readback with all module writes.
+        had_focus = switch.has_focus()
+        data["safe_mode_pending"] = identifier
+        data["safe_mode_feedback"] = None
         reads["safe_mode"] += 1
-        render_safe_mode("Saving Safe mode setting…")
+        generation = reads["safe_mode"]
+        render_safe_modes()
+
+        def current() -> bool:
+            return generation == reads["safe_mode"] and data["alive"]
 
         def finish(receipt: Any, error: str | None) -> bool:
-            data["safe_mode_busy"] = False
-            if not error and (not isinstance(receipt, dict) or not _receipt_ok(receipt)):
-                error = _receipt_error(receipt, "Safe mode change refused.")
-            if data["alive"]:
-                render_safe_mode(error or "Confirming Safe mode setting with Caduceus…", error=bool(error))
+            saved = not error and isinstance(receipt, dict) and _receipt_ok(receipt)
 
-            def confirm(enabled: bool | None, read_error: str | None) -> bool:
+            def confirm(observed: set[str] | None, read_error: str | None) -> bool:
                 data["safe_mode_pending"] = None
-                if data["alive"]:
-                    data["safe_mode_enabled"] = enabled
-                    problem = error or read_error
-                    if problem:
-                        render_safe_mode(problem, error=True)
-                    elif enabled != requested:
-                        render_safe_mode("Safe mode change was not confirmed by Caduceus.", error=True)
-                    else:
-                        render_safe_mode("Safe mode confirmed." if enabled else "Developer mode confirmed.")
+                if not current():
+                    if data["alive"]:
+                        request_safe_mode()
+                    return False
+                if not saved:
+                    message, failed = "Could not save the Safe mode setting.", True
+                elif observed is None or (identifier in observed) != requested:
+                    message, failed = "Could not confirm the Safe mode setting.", True
+                else:
+                    message, failed = "Safe mode confirmed." if requested else "Developer mode confirmed.", False
+                data["safe_mode_feedback"] = (identifier, message, failed)
+                observe_safe_modes(observed, read_error)
+                restore_action_focus(switch, had_focus)
                 return False
 
             # Even a failed write reply can leave the setting changed. Observe; never retry the change here.
-            _background(GLib, _read_safe_mode, confirm)
+            _background(GLib, _read_safe_modules, confirm)
             return False
 
-        _background(GLib, lambda: _set_safe_mode(requested, lambda: prompt_pin(lambda: data["alive"])), finish)
+        _background(GLib, lambda: _set_safe_mode(identifier, requested, lambda: prompt_pin(current)), finish)
         return True
 
     def toggle_module(_switch: Any, requested: bool, identifier: str) -> bool:
@@ -1472,13 +1693,42 @@ def build_widget() -> Any:
         data["update_busy"] = False
         render_status()
 
+    def check_updates(button: Any) -> None:
+        if not data["alive"] or data["check_busy"] or data["update_busy"]:
+            return
+        had_focus = button.has_focus()
+        data["check_sequence"] += 1
+        sequence = data["check_sequence"]
+        data["check_busy"] = True
+        render_update_buttons()
+        show_update_message("Checking for updates…")
+
+        def current() -> bool:
+            return data["alive"] and sequence == data["check_sequence"]
+
+        def finish(receipt: Any, error: str | None) -> bool:
+            if not current():
+                return False
+            data["check_busy"] = False
+            render_update_buttons()
+            if not error and isinstance(receipt, dict) and _receipt_ok(receipt):
+                show_update_message("Update check finished.", "success")
+            else:
+                show_update_message("Could not check for updates.", "error")
+            restore_action_focus(button, had_focus)
+            refresh_all()
+            return False
+
+        _background(GLib, lambda: _attended_request(CHECK_DOOR, {}, lambda: prompt_pin(current), flat=True), finish)
+
     def update_now(_button: Any) -> None:
-        if not data["alive"] or data["update_busy"] or not data["status_ready"]:
+        if not data["alive"] or data["update_busy"] or data["check_busy"] or not data["status_ready"]:
             return
         pressed_at = monotonic()
         data["update_sequence"] += 1
         sequence = data["update_sequence"]
         data["update_busy"] = True
+        render_update_buttons()
         # Hold activation in the handler, not by taking sensitivity or focus away.
         update_button.set_child(update_spinner)
         update_button.update_property([Gtk.AccessibleProperty.LABEL], ["An update is running."])
@@ -1601,6 +1851,18 @@ def build_widget() -> Any:
         if dialog.get_parent() is None:
             dialog.present(stack)
 
+    def open_modules(_button: Any) -> None:
+        if data["alive"] and modules_dialog.get_parent() is None:
+            modules_dialog.present(stack)
+            request_read("modules", MODULES_DOOR, finish_modules)
+            request_safe_mode()
+
+    def open_history(_button: Any) -> None:
+        if data["alive"] and history_dialog.get_parent() is None:
+            history_views.set_visible_child_name("recent")
+            history_dialog.present(stack)
+            request_read("history", HISTORY_DOOR, finish_history)
+
     def show_updates(_row: Any) -> None:
         button = data["max_buttons"].get(data["max_id"])
         data["max_id"] = None
@@ -1621,7 +1883,8 @@ def build_widget() -> Any:
                 return False
             root = stack.get_root()
             focus = root.get_focus() if root is not None else None
-            targets = [*header_buttons, update_button, timer_switch, safe_mode_switch, *data["action_focus"]]
+            targets = [*header_buttons, *outcome_buttons, check_button, update_button, timer_switch,
+                       safe_mode_switch, *data["action_focus"]]
             targets = [widget for widget in targets if widget.get_mapped()
                        and widget.get_focusable() and widget.is_sensitive()]
             current = focus
@@ -1645,7 +1908,12 @@ def build_widget() -> Any:
         if not data["alive"]:
             return
         data["alive"] = False
+        data["check_sequence"] += 1
         data["update_sequence"] += 1
+        if data["check_busy"]:
+            data["check_busy"] = False
+            render_update_buttons()
+            show_update_message("")
         if data["update_busy"]:
             release_update_button()
             show_update_message("")
@@ -1665,7 +1933,8 @@ def build_widget() -> Any:
         if not data["alive"]:
             data["refresh_source"] = None
             return False
-        refresh_all()
+        # Dialog data is read at entry and on explicit actions, not on the status timer.
+        refresh_status()
         return True
 
     def on_map(_widget: Any) -> None:
@@ -1675,10 +1944,18 @@ def build_widget() -> Any:
         refresh_all()
 
     timer_switch.connect("state-set", toggle_timer)
-    safe_mode_switch.connect("state-set", toggle_safe_mode)
+    safe_mode_handler = safe_mode_switch.connect("state-set", toggle_safe_mode, "harmonia")
+    check_button.connect("clicked", check_updates)
     update_button.connect("clicked", update_now)
-    modules_button.connect("clicked", open_dialog, modules_dialog)
-    history_button.connect("clicked", open_dialog, history_dialog)
+    modules_button.connect("clicked", open_modules)
+    history_button.connect("clicked", open_history)
+    for button in outcome_buttons:
+        button.connect("clicked", open_history)
+    history_views.connect("notify::visible-child-name", switch_history_view)
+    history_dialog.connect("closed", lambda _dialog: reset_ledger())
+    ledger_filter_handler = ledger_filter.connect("notify::selected", lambda *_args: request_ledger(1))
+    ledger_previous.connect("clicked", turn_ledger_page, -1)
+    ledger_next.connect("clicked", turn_ledger_page, 1)
     silenced_button.connect("clicked", open_dialog, silenced_dialog)
     stack.connect("map", on_map)
     stack.connect("unmap", on_unmap)
