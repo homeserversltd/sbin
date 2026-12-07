@@ -31,13 +31,16 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
         user_id = request.payload.get("user_id", user_id)
     filter_spec = request.payload.get("filter") if request is not None else None
     filter_arg = ""
-    if filter_spec is not None:
+    if request is not None and filter_spec is not None:
         normalize_filter = import_module("agathodaimon.local-ai.nap.pass").normalize_filter
         try:
             filter_arg = json.dumps(normalize_filter(filter_spec), separators=(",", ":"))
         except ValueError:
-            return {"ok": False, "firstMissingSignal": "nap-arguments-invalid",
-                    "judged": 0, "folded": 0, "stale": 0, "filtered": 0, "gist": 0}
+            return _envelope.attach(
+                {"ok": False, "firstMissingSignal": "nap-arguments-invalid",
+                 "judged": 0, "folded": 0, "stale": 0, "filtered": 0, "gist": 0},
+                request,
+            )
     started = time.monotonic()
 
     value = {"ok": False, "firstMissingSignal": "nap-account-pass-unavailable",
