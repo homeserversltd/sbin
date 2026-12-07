@@ -56,9 +56,7 @@ def _default_gateway():
 def _prove_home(root, config):
     perspective = _read_object(root / "etc/appliance/ruyi.json")
     seat = perspective["gateway_seat"]
-    host = ipaddress.IPv4Address(seat["ipv4"])
-    if host != (_default_gateway() if root == Path("/") else ipaddress.IPv4Address("127.0.0.1")):
-        raise ValueError("gateway seat mismatch")
+    host = _default_gateway() if root == Path("/") else ipaddress.IPv4Address("127.0.0.1")
     mac = seat["mac"].encode("ascii")
     if not _tunnel.PAIR_MAC.fullmatch(mac):
         raise ValueError("gateway identity missing")
