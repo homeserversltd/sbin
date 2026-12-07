@@ -179,6 +179,7 @@
     "update/module-mode",
     "update/module-toggle",
     "update/rollback-dismiss",
+    "update/schedule",
     "update/service",
     "update/sources-reseed",
     "woodpecker/agent",
