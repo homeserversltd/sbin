@@ -16,6 +16,7 @@ import time
 
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY, exchange_session, export_credential
 from agathodaimon._deed import send
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.keyman.custody import call as custody_call
 from agathodaimon.storage.backup.mirror.pull.index import seat
 
@@ -49,7 +50,7 @@ def proof():
 
 def own_mac(context):
     # Proof only: ruyi.json is read below the scratch root in stand-in mode.
-    path = context[0] / "ruyi.json" if context else Path("/etc/appliance/ruyi.json")
+    path = context[0] / "ruyi.json" if context else appliance_runtime_path("ruyi")
     value = json.loads(path.read_text()).get("self", {}).get("mac")
     if not isinstance(value, str) or not MAC.fullmatch(value):
         raise ValueError("backup-drive-mac-unavailable")

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from _envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.lib.keyman_export.index import KEYMAN, KeymanExportError, exchange_session, export_credential
 from agathodaimon.keyman.custody import call as custody_call
 from agathodaimon.storage.nas.runtime import (
@@ -31,6 +32,7 @@ from agathodaimon.storage.nas.runtime import (
     _mapper_state,
     _mount_readback,
     _mountinfo,
+    _systemctl,
     _systemctl_state,
     _update_services_not_running,
     attach_role,
@@ -42,7 +44,6 @@ from agathodaimon.storage.nas.runtime import (
 
 MAX_INPUT = 65536
 LOCK_PATH = "/run/lock/agathodaimon-nas-setup.lock"
-CONFIG_PATHS = ("/etc/appliance/config.json", "/etc/appliance/config.factory")
 SYS_DEV_BLOCK = Path("/sys/dev/block")
 SGDISK = "/usr/sbin/sgdisk"
 UDEVADM = "/usr/bin/udevadm"
@@ -51,7 +52,6 @@ BLKID = "/usr/sbin/blkid"
 WIPEFS = "/usr/sbin/wipefs"
 CRYPTSETUP = "/usr/sbin/cryptsetup"
 MKFS_XFS = "/usr/sbin/mkfs.xfs"
-SYSTEMCTL = "/usr/bin/systemctl"
 GPT_LINUX_LUKS_TYPE = "8309"
 _SAFE_DEVICE = re.compile(r"^/dev/[A-Za-z0-9._-]{1,128}$")
 _SAFE_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
@@ -417,9 +417,16 @@ def _resolve_group(value: Any) -> tuple[int, str]:
     return entry.gr_gid, entry.gr_name
 
 
+def _config_source(coordinate: str) -> str:
+    # Preserve the logical source in receipts. The no-follow reader maps it
+    # onto scratch using NAS's existing traversal and refusal rules.
+    return "/" + appliance_runtime_path(coordinate).relative_to(runtime_root()).as_posix()
+
+
 def _load_config(receipt: dict[str, Any], mountpoint: str) -> dict[str, Any]:
     last_missing = False
-    for path in CONFIG_PATHS:
+    for coordinate in ("config", "factory"):
+        path = _config_source(coordinate)
         try:
             raw, _metadata = _read_regular_nofollow(path)
         except FileNotFoundError:
@@ -1344,7 +1351,8 @@ def _rollback_stop_owned_unit(rollback: list[dict[str, Any]], receipt: dict[str,
     stop_result = None
     stop_failure: str | None = None
     try:
-        stop_result = _run([SYSTEMCTL, "stop", unit], timeout=180, step=step)
+        stop_result = _systemctl("stop", unit, timeout=180, step=step,
+                                 runner=lambda argv: _run(argv, timeout=180, step=step))
     except Refusal as failure:
         stop_failure = failure.signal_name
         stop_rc = failure.return_code

@@ -26,8 +26,8 @@ def build(receipt: dict, device: str) -> dict:
         runtime._fail(receipt, "agathodaimon-nas-device-mounted", "import-source-mounted")
     runtime._record(receipt, "import-source-mounted", True)
 
-    result = runtime._run(["/usr/bin/systemctl", "show", "agathodaimon-disk-test.service",
-                           "--property=ActiveState,Description"], step="drive-test-unit", timeout=30)
+    result = runtime._systemctl("show", "agathodaimon-disk-test.service", "--property=ActiveState,Description",
+                                step="drive-test-unit", timeout=30)
     if result.returncode != 0:
         raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit", result.returncode)
     fields = {}

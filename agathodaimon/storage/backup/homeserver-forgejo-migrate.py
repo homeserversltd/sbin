@@ -36,7 +36,12 @@ import venv
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Optional
+from typing import Callable, Optional
+
+# The installed command is invoked by file path, not as a package module.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.write import atomic_replace
 
 # Bootstrap b2sdk/cryptography when restore-from-b2 or restore-from-encrypted is used (reuse disaster-recovery venv)
 if "restore-from-b2" in sys.argv or "restore-from-encrypted" in sys.argv:
@@ -69,7 +74,6 @@ FORGEJO_CONFIG = "/opt/forgejo/custom/conf/app.ini"
 FORGEJO_WORK_DIR = "/opt/forgejo"
 FORGEJO_USER = "git"
 FORGEJO_DB_NAME = "forgejo"
-SYSTEMCTL = "/usr/bin/systemctl"
 PG_DUMP = "/usr/bin/pg_dump"
 PSQL = "/usr/bin/psql"
 CHOWN = "/usr/bin/chown"
@@ -477,9 +481,13 @@ def _run_log(
     env: Optional[dict[str, str]] = None,
     cwd: Optional[str] = None,
 ) -> bool:
+    return _log_command(lambda: _run(cmd, env=env, cwd=cwd), description)
+
+
+def _log_command(invoke: Callable[[], subprocess.CompletedProcess], description: str) -> bool:
     logger.info("Running: %s", description)
     try:
-        result = _run(cmd, env=env, cwd=cwd)
+        result = invoke()
     except OSError as exc:
         logger.error("%s could not be run: %s", description, exc)
         return False
@@ -495,12 +503,19 @@ def _run_log(
     return True
 
 
+def _forgejo_service(action: str) -> bool:
+    # Keep the fixed executable, capture policy and unbounded legacy wait.
+    return _log_command(lambda: systemctl(
+        action, SERVICE_NAME, runner=lambda argv: _run(["/usr/bin/systemctl", *argv[1:]]), timeout=None,
+    ), f"{action} forgejo service")
+
+
 def _stop_forgejo() -> bool:
-    return _run_log([SYSTEMCTL, "stop", SERVICE_NAME], "stop forgejo service")
+    return _forgejo_service("stop")
 
 
 def _start_forgejo() -> bool:
-    return _run_log([SYSTEMCTL, "start", SERVICE_NAME], "start forgejo service")
+    return _forgejo_service("start")
 
 
 def _derive_fernet_from_skeleton(skeleton_key: str, salt: bytes) -> "Fernet":
@@ -958,16 +973,7 @@ def do_restore(dump_zip: str, db_dump: str, no_doctor: bool, yes: bool) -> int:
             )
         config_path = Path(FORGEJO_CONFIG)
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_fd, config_tmp = tempfile.mkstemp(
-            prefix=".app.ini.", dir=config_path.parent
-        )
-        try:
-            with os.fdopen(config_fd, "wb") as config_file:
-                os.fchmod(config_file.fileno(), 0o600)
-                config_file.write(plan.app_ini)
-            os.replace(config_tmp, config_path)
-        finally:
-            Path(config_tmp).unlink(missing_ok=True)
+        atomic_replace(config_path, plan.app_ini, 0o600, prefix=".app.ini.")
         _position_repositories(plan)
         logger.info("Dump files extracted; app.ini installed and repositories positioned at %s", plan.repository_root)
     except Exception as exc:

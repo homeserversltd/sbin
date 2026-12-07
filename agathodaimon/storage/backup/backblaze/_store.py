@@ -27,10 +27,11 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from agathodaimon.lib.keyman_export.index import KeymanExportError, exchange_session, export_credential
 from agathodaimon._nidus.lock import household_config_held, HouseholdConfigLockUnavailable
+from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.write import atomic_replace
 
 NAME = re.compile(r"[A-Za-z0-9-]{6,63}\Z")
 SKIP = re.compile(r"[A-Za-z0-9_.-]+\Z")
-CONFIG = Path('/etc/appliance/config.json')
 SKELETON = Path('/root/key/skeleton.key')
 
 KEYMAN = '/vault/keyman/keyman'
@@ -55,7 +56,7 @@ def scratch_root():
 
 def config_path():
     root = scratch_root()
-    return root / 'config.json' if root else CONFIG
+    return root / 'config.json' if root else appliance_runtime_path('config')
 
 
 def config_lock_path():
@@ -197,20 +198,11 @@ def store(data, original_backblaze, original_present=True):
 
 def _write_config(data):
     path = config_path()
-    fd = None
-    tmp = None
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
-        fd, tmp = tempfile.mkstemp(prefix='.config.', dir=path.parent, text=True)
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            fd = None
-            json.dump(data, f, indent=2, ensure_ascii=True)
-            f.write('\n')
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-        tmp = None
+        content = (json.dumps(data, indent=2, ensure_ascii=True) + '\n').encode('utf-8')
+        atomic_replace(path, content, mode, prefix='.config.')
+        # A failed directory sync reports unconfirmed durability, not a failed write.
         try:
             directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
             try:
@@ -222,14 +214,6 @@ def _write_config(data):
         return True
     except OSError:
         fail('config', 'config-write-failed')
-    finally:
-        if fd is not None:
-            os.close(fd)
-        if tmp is not None:
-            try:
-                os.unlink(tmp)
-            except FileNotFoundError:
-                pass
 
 def deed(verb, bucket, outcome, started, error='none', byte_counts=None):
     from agathodaimon._deed import send

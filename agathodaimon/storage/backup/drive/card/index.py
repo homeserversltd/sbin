@@ -9,6 +9,7 @@ import socket
 import time
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.storage.nas import runtime
 
 LSBLK = "/usr/bin/lsblk"
@@ -22,7 +23,7 @@ HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-
 
 def own_box():
     try:
-        info = json.loads(Path("/etc/appliance/ruyi.json").read_text(encoding="utf-8"))
+        info = json.loads(appliance_runtime_path("ruyi").read_text(encoding="utf-8"))
         mac = info.get("self", {}).get("mac")
         host = socket.gethostname()
         if (not isinstance(mac, str) or not re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", mac)

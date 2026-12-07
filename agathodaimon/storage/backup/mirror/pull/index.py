@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timezone
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.lib.keyman_export.index import export_credential
 from agathodaimon.storage.nas import deed
 
@@ -52,7 +53,7 @@ def seat():
         raise nas.Refusal("default-gateway-unavailable")
     port = None
     try:
-        info = json.loads(Path("/etc/appliance/ruyi.json").read_text())
+        info = json.loads(appliance_runtime_path("ruyi").read_text())
         gateway = info.get("gateway_seat", {})
         if gateway.get("ipv4") == host:
             port = gateway.get("caduceus_port")
@@ -60,7 +61,7 @@ def seat():
         pass
     if type(port) is not int or not 0 < port < 65536:
         try:
-            config = json.loads(Path("/etc/appliance/config.json").read_text())
+            config = json.loads(appliance_runtime_path("config").read_text())
             port = config.get("caduceus", {}).get("seat_port")
         except (OSError, ValueError, AttributeError):
             port = None
@@ -204,7 +205,7 @@ def proof():
 
 
 def own_box(context):
-    path = context[0] / "ruyi.json" if context else Path("/etc/appliance/ruyi.json")
+    path = context[0] / "ruyi.json" if context else appliance_runtime_path("ruyi")
     try:
         if context:
             # Never follow a scratch identity link into the live appliance.

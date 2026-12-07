@@ -89,7 +89,7 @@ def _mode(value: Any) -> str:
 
 def _holder() -> tuple[str, str]:
     try:
-        result = unit.systemctl("show", _UNIT, "--property=ActiveState", "--property=Description")
+        result = unit.systemctl("show", _UNIT, "--property=ActiveState", "--property=Description", timeout=30)
         fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
         if result.returncode or not fields.get("ActiveState") or "Description" not in fields:
             raise ValueError("unobservable unit")
@@ -139,8 +139,11 @@ def _mounted(device: str) -> None:
 
 def _check_imports(device: str) -> None:
     try:
-        result = run(["/usr/bin/systemctl", "list-units", "--type=service", "--state=active",
-                      "--no-legend", "--no-pager", "--plain", "homeserver-nas-import-*"], timeout=30)
+        # The import safety check uses the fixed system tool.
+        result = unit.systemctl("list-units", "--type=service", "--state=active",
+                                "--no-legend", "--no-pager", "--plain", "homeserver-nas-import-*",
+                                runner=lambda argv: run(["/usr/bin/systemctl", *argv[1:]], timeout=30),
+                                timeout=30)
         if result.returncode:
             raise ValueError("systemctl failed")
         for line in result.stdout.splitlines():

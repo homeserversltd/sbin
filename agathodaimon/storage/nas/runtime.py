@@ -23,6 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, NoReturn, Sequence, cast
 
+from agathodaimon._nidus.unit import systemctl as nidus_systemctl
 from agathodaimon.lib.keyman_export.index import (
     EXPORT_LOCK_TIMEOUT,
     MISSING_KEY,
@@ -357,6 +358,23 @@ def _run(argv: Sequence[str], *, input_data: bytes | bytearray | None = None, ti
         raise Refusal("agathodaimon-nas-command-unavailable", command_step) from None
 
 
+def _systemctl(*args: str, step: str, timeout: float = 60,
+               runner: Callable[[Sequence[str]], subprocess.CompletedProcess[bytes]] | None = None,
+               ) -> subprocess.CompletedProcess[bytes]:
+    # _run keeps the fixed live binary, scratch-only routing, byte streams,
+    # and the NAS-specific group teardown and refusal on timeout.
+    def invoke(argv: Sequence[str]) -> subprocess.CompletedProcess[Any]:
+        command = [SYSTEMCTL, *argv[1:]]
+        if runner is not None:
+            return runner(command)
+        return _run(command, step=step, timeout=timeout)
+
+    # Nidus passes the runner's result through unchanged, including byte streams.
+    return cast(subprocess.CompletedProcess[bytes], nidus_systemctl(
+        *args, text=False, timeout=timeout, runner=invoke,
+    ))
+
+
 def _decode_output(result: subprocess.CompletedProcess[bytes], step: str) -> str:
     try:
         return result.stdout.decode("utf-8").strip()
@@ -675,8 +693,7 @@ def _unit_file_readback(receipt: dict[str, Any], unit: str, template_path: str) 
 
 
 def _systemctl_load_state(receipt: dict[str, Any], unit: str) -> str:
-    result = _run([SYSTEMCTL, "show", unit, "--property=LoadState", "--value"],
-                  step="systemd-load-state")
+    result = _systemctl("show", unit, "--property=LoadState", "--value", step="systemd-load-state")
     if result.returncode != 0:
         _fail(receipt, "agathodaimon-nas-unit-state-unreadable", "systemd-load-state",
               result.returncode, unit=unit)
@@ -694,8 +711,8 @@ def _systemctl_state(receipt: dict[str, Any], action: str, unit: str,
     if not _SAFE_UNIT.fullmatch(unit) or action not in {"is-active", "start", "stop"}:
         _fail(receipt, "agathodaimon-nas-systemd-request-invalid", "systemd-request", unit=unit)
     try:
-        result = _run([SYSTEMCTL, action, unit], step="systemd-" + action,
-                      timeout=180 if action in {"start", "stop"} else 30)
+        result = _systemctl(action, unit, step="systemd-" + action,
+                            timeout=180 if action in {"start", "stop"} else 30)
     except Refusal as failure:
         raise Refusal(failure.signal_name, failure.step, failure.return_code, receipt) from None
     state = result.stdout.decode("utf-8", "ignore").strip()[:64]
@@ -960,8 +977,8 @@ def _read_regular_nofollow(path: str, maximum: int = 1024 * 1024) -> tuple[bytes
 
 def _list_enabled_nas_services(receipt: dict[str, Any], mountpoint: str) -> list[dict[str, Any]]:
     """Census readable concrete NAS dependents, skipping unrelated unreadable rows."""
-    result = _run([SYSTEMCTL, "list-unit-files", "--type=service", "--no-legend", "--no-pager"],
-                  step="service-census")
+    result = _systemctl("list-unit-files", "--type=service", "--no-legend", "--no-pager",
+                        step="service-census")
     if result.returncode != 0:
         _fail(receipt, "agathodaimon-nas-service-census-failed", "service-census",
               result.returncode)
@@ -990,14 +1007,14 @@ def _list_enabled_nas_services(receipt: dict[str, Any], mountpoint: str) -> list
         fragment: subprocess.CompletedProcess[bytes] | None = None
         fragment_failure: Refusal | None = None
         try:
-            fragment = _run([SYSTEMCTL, "show", unit, "--property=FragmentPath", "--value"],
-                            step="service-fragment-readback")
+            fragment = _systemctl("show", unit, "--property=FragmentPath", "--value",
+                                  step="service-fragment-readback")
         except Refusal as failure:
             fragment_failure = failure
         cat: subprocess.CompletedProcess[bytes] | None = None
         cat_failure: Refusal | None = None
         try:
-            cat = _run([SYSTEMCTL, "cat", unit, "--no-pager"], step="service-unit-readback")
+            cat = _systemctl("cat", unit, "--no-pager", step="service-unit-readback")
         except Refusal as failure:
             cat_failure = failure
         failed: subprocess.CompletedProcess[bytes] | Refusal | None = None
@@ -1107,7 +1124,7 @@ def _service_state_once(unit: str, *, timeout: float,
                         step: str = "service-state-readback") -> tuple[str, int]:
     if not _SAFE_UNIT.fullmatch(unit):
         raise Refusal("agathodaimon-nas-service-state-unreadable", step)
-    result = _run([SYSTEMCTL, "is-active", unit], step=step, timeout=timeout)
+    result = _systemctl("is-active", unit, step=step, timeout=timeout)
     try:
         state = result.stdout.strip().decode("utf-8").strip()[:64]
     except UnicodeDecodeError:
@@ -1240,7 +1257,7 @@ def _start_nas_services(receipt: dict[str, Any], info: dict[str, Any]) -> None:
             continue
         command_failure: Refusal | None = None
         try:
-            command = _run([SYSTEMCTL, "start", unit], step="service-start", timeout=180)
+            command = _systemctl("start", unit, step="service-start", timeout=180)
         except Refusal as failure:
             command = None
             command_failure = failure
@@ -1702,7 +1719,7 @@ def _stop_service(receipt: dict[str, Any], unit: str) -> None:
     if not active:
         return
     try:
-        result = _run([SYSTEMCTL, "stop", unit], step="service-stop", timeout=180)
+        result = _systemctl("stop", unit, step="service-stop", timeout=180)
     except Refusal as failure:
         raise Refusal(failure.signal_name, "service-stop", failure.return_code, receipt) from None
     try:
@@ -1729,7 +1746,7 @@ def _stop_fixed_unit(receipt: dict[str, Any], unit: str, step: str,
     if not was_active and not attempt_if_inactive:
         return
     try:
-        result = _run([SYSTEMCTL, "stop", unit], step=step, timeout=180)
+        result = _systemctl("stop", unit, step=step, timeout=180)
     except Refusal as failure:
         raise Refusal(failure.signal_name, step, failure.return_code, receipt) from None
     rc_after, after = _systemctl_state(receipt, "is-active", unit, {0, 3})

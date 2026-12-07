@@ -1,11 +1,12 @@
 from __future__ import annotations
-import base64,copy,json,os,re,stat,subprocess,tempfile,urllib.error,urllib.request
-from pathlib import Path
+import base64,copy,json,os,re,stat,subprocess,urllib.error,urllib.request
 from agathodaimon import _envelope
 from agathodaimon.lib.keyman_export.index import KeymanExportError, exchange_session
 from agathodaimon.keyman.custody import call as custody_call
 from agathodaimon._nidus.lock import household_config_held, HouseholdConfigLockUnavailable
-URL="https://api.backblazeb2.com/b2api/v2/b2_authorize_account"; KEYMAN="/vault/keyman/keyman"; CONFIG=Path("/etc/appliance/config.json")
+from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.write import atomic_replace
+URL="https://api.backblazeb2.com/b2api/v2/b2_authorize_account"; KEYMAN="/vault/keyman/keyman"
 class Refusal(ValueError):
  def __init__(self,step,reason): self.step,self.reason=step,reason
 def fail(step,reason): return {"ok":False,"step":step,"reason":reason,"mutationPerformed":False}
@@ -23,7 +24,7 @@ def parse(p):
  return k,a,b,x,paths,s
 def load():
  try:
-  raw=CONFIG.read_text(); d=json.loads(raw)
+  raw=appliance_runtime_path("config").read_text(); d=json.loads(raw)
  except OSError as e: raise Refusal("config",f"unable to read appliance config: {e}")
  except json.JSONDecodeError as e: raise Refusal("config",f"invalid appliance config: {e}")
  if not isinstance(d,dict): raise Refusal("config","appliance config must be a JSON object")
@@ -36,15 +37,9 @@ def verify(k,a):
  except urllib.error.URLError as e: raise Refusal("verify",str(e.reason))
  except OSError as e: raise Refusal("verify",str(e))
 def write(d):
- fd,tmp=tempfile.mkstemp(prefix=".config.",dir=CONFIG.parent,text=True)
- try:
-  os.fchmod(fd,stat.S_IMODE(CONFIG.stat().st_mode))
-  with os.fdopen(fd,"w") as h: h.write(json.dumps(d,indent=2)+"\n"); h.flush(); os.fsync(h.fileno())
-  os.replace(tmp,CONFIG)
- except BaseException:
-  try: os.unlink(tmp)
-  except FileNotFoundError: pass
-  raise
+ path=appliance_runtime_path("config")
+ mode=stat.S_IMODE(path.stat().st_mode)
+ atomic_replace(path,(json.dumps(d,indent=2)+"\n").encode("utf-8"),mode,prefix=".config.")
 def dispatch(e):
  body=e.get("payload")
  actuator=e["actuator"] if "actuator" in e else body.get("actuator") if isinstance(body,dict) else None

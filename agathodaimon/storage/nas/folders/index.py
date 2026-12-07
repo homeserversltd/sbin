@@ -14,7 +14,9 @@ from agathodaimon.storage.nas.runtime import (
     MAX_INPUT, Refusal, _info_for, _mount_for_target, _mount_readback, _mountinfo,
     _observed_holder_info, _record, _require_root, _role_info, guarded_drive, role_partition,
 )
-from agathodaimon.storage.nas.setup._setup import PORTAL_FOLDER_LAYOUT, _open_directory_nofollow, _read_regular_nofollow
+from agathodaimon.storage.nas.setup._setup import (
+    PORTAL_FOLDER_LAYOUT, _config_source, _open_directory_nofollow, _read_regular_nofollow,
+)
 
 
 
@@ -26,8 +28,9 @@ def _failure(signal: str, step: str, role: str | None = None) -> dict[str, Any]:
 
 
 def _raw_config(receipt: dict[str, Any], mountpoint: str) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    source = _config_source("config")
     try:
-        raw, _ = _read_regular_nofollow("/etc/appliance/config.json")
+        raw, _ = _read_regular_nofollow(source)
         nas = json.loads(raw.decode("utf-8"))["global"]["permissions"]["nas"]
         base, applications = nas["basePath"], nas["applications"]
         included = nas.get("includedPermissions", {})
@@ -64,9 +67,9 @@ def _raw_config(receipt: dict[str, Any], mountpoint: str) -> tuple[list[dict[str
                                 "configuredUser": user, "configuredGroup": group, "configuredMode": f"{mode:04o}",
                                 "includeIncludedPermissions": include})
     except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError):
-        _record(receipt, "config-preflight", False, source="/etc/appliance/config.json", observed="invalid-or-unreadable")
+        _record(receipt, "config-preflight", False, source=source, observed="invalid-or-unreadable")
         raise Refusal("agathodaimon-nas-config-invalid", "config-preflight") from None
-    _record(receipt, "config-preflight", True, source="/etc/appliance/config.json", applicationCount=len(applications))
+    _record(receipt, "config-preflight", True, source=source, applicationCount=len(applications))
     receipt["applications"] = len(applications)
     return entries, {"user": users, "group": groups}
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 from ._store import hashlib, os, subprocess, time, socket, struct, sys, Path, select, signal, json, re, Refusal, fail, scratch_root, row_for, load, valid_items, manager, deed
 from ._restic import restic_environment, ensure_repository, backup_files, add_counts
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 
 # The unchanged worker bodies resolve paths relative to the facade entrypoint.
 __file__ = str(Path(__file__).with_name('shared.py'))
@@ -18,17 +19,23 @@ def run_unit(bucket):
     return (prefix + '-run-' if prefix else 'backblaze-run-') + bucket + '.service'
 
 
+def _systemctl(*args, stdin=None, discard_stdout=False):
+    # Keep the fixed executable and the old capture/discard behavior.
+    timeout = 5
+    return systemctl(*args, timeout=timeout, runner=lambda argv: nidus_run(
+        ['/usr/bin/systemctl', *argv[1:]], stdin=stdin,
+        discard_stdout=discard_stdout, discard_stderr=True, timeout=timeout,
+    ))
+
+
 def release_result(bucket):
     state = unit_status(bucket)
     if state.get('LoadState') == 'not-found':
         return
-    p = nidus_run(['/usr/bin/systemctl', 'stop', run_unit(bucket)], stdin=subprocess.DEVNULL,
-                  discard_stdout=True, discard_stderr=True, timeout=5)
+    p = _systemctl('stop', run_unit(bucket), stdin=subprocess.DEVNULL, discard_stdout=True)
     if p.returncode:
         fail('run', 'finished-unit-stop-failed')
-    reset = nidus_run(['/usr/bin/systemctl', 'reset-failed', run_unit(bucket)],
-                      stdin=subprocess.DEVNULL, discard_stdout=True,
-                      discard_stderr=True, timeout=5)
+    reset = _systemctl('reset-failed', run_unit(bucket), stdin=subprocess.DEVNULL, discard_stdout=True)
     if reset.returncode and unit_status(bucket).get('LoadState') != 'not-found':
         fail('run', 'finished-unit-reset-failed')
     for _ in range(20):
@@ -40,10 +47,10 @@ def release_result(bucket):
 
 def unit_status(bucket):
     try:
-        p = subprocess.run(['/usr/bin/systemctl', '--timestamp=unix', 'show', run_unit(bucket), '--property=LoadState',
-                            '--property=ActiveState', '--property=SubState', '--property=Result', '--property=ExecMainExitTimestamp',
-                            '--property=ExecMainCode', '--property=ExecMainStatus', '--property=MainPID'],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=False, text=True)
+        p = _systemctl('--timestamp=unix', 'show', run_unit(bucket), '--property=LoadState',
+                       '--property=ActiveState', '--property=SubState', '--property=Result',
+                       '--property=ExecMainExitTimestamp', '--property=ExecMainCode',
+                       '--property=ExecMainStatus', '--property=MainPID')
     except (OSError, subprocess.SubprocessError):
         fail('status', 'systemd-unavailable')
     fields = dict(line.split('=', 1) for line in p.stdout.splitlines() if '=' in line)

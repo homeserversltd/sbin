@@ -20,11 +20,12 @@ from urllib.parse import urlsplit, unquote
 
 # Direct execution by the transient service and dynamic staff loading share a root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.storage.backup.backblaze import shared as backblaze
 
 ACTUATOR = "backblaze-forgejo-b2-push"
-CONFIG = Path("/etc/appliance/config.json")
 APP_INI = Path("/opt/forgejo/custom/conf/app.ini")
 WORK = Path("/opt/forgejo")
 NAME = re.compile(r"[A-Za-z0-9_.-]+\Z")
@@ -230,6 +231,12 @@ def run_short(args, timeout=5):
         refuse("launch", "systemd-unavailable")
 
 
+def _systemctl(*args, runner, timeout):
+    # The existing runners own stream policy and deadlines; do not redirect the binary.
+    return systemctl(*args, runner=lambda argv: runner(["/usr/bin/systemctl", *argv[1:]]),
+                     timeout=timeout, text=False)
+
+
 def launch(bucket):
     if os.geteuid() != 0:
         refuse("launch", "root-required")
@@ -240,8 +247,9 @@ def launch(bucket):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 refuse("launch", "backup-already-active")
-            current = run_short(["/usr/bin/systemctl", "list-units", "--all", "--plain", "--no-legend",
-                                 "--state=active,activating,reloading,deactivating", UNIT_PREFIX + "*.service"])
+            current = _systemctl("list-units", "--all", "--plain", "--no-legend",
+                                 "--state=active,activating,reloading,deactivating", UNIT_PREFIX + "*.service",
+                                 runner=lambda argv: run_short(argv, timeout=5), timeout=5)
             if current.returncode:
                 refuse("launch", "systemd-state-unavailable")
             if current.stdout.strip():
@@ -448,7 +456,7 @@ def backup(bucket):
         config_lock = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         fcntl.flock(config_lock, fcntl.LOCK_SH)
         try:
-            row, skips = read_config(bucket, CONFIG)
+            row, skips = read_config(bucket, appliance_runtime_path("config"))
         finally:
             os.close(config_lock)
             config_lock = None
@@ -466,7 +474,8 @@ def backup(bucket):
             temporary = Path(tmp)
             dump = temporary / "forgejo.pg_dump"
             restart_required = True
-            checked(["/usr/bin/systemctl", "stop", "forgejo.service"], "forgejo-stop", stdout=subprocess.DEVNULL)
+            _systemctl("stop", "forgejo.service", timeout=None,
+                       runner=lambda argv: checked(argv, "forgejo-stop", stdout=subprocess.DEVNULL))
             included, excluded, uuids, lfs_oids, _shared, ci_count = inventory(paths, skips)
             exclude_file = temporary / "exclude"
             exclude_file.write_text("".join(p + "\n" for p in exclusions(paths, skips, uuids, lfs_oids)), encoding="utf-8")
@@ -520,8 +529,10 @@ def backup(bucket):
             deed_ok = log_deed(bucket, started, outcome, included, len(excluded), snapshot, failure, byte_counts, ci_count, restic_error)
         if restart_required:
             try:
-                restarted = nidus_run(["/usr/bin/systemctl", "start", "forgejo.service"], stdin=subprocess.DEVNULL,
-                                      discard_stdout=True, discard_stderr=True, timeout=None)
+                restarted = _systemctl("start", "forgejo.service", timeout=None,
+                                       runner=lambda argv: nidus_run(
+                                           argv, stdin=subprocess.DEVNULL, discard_stdout=True,
+                                           discard_stderr=True, timeout=None))
                 if restarted.returncode:
                     outcome, failure = "failed", "forgejo-start-failed"
             except OSError:

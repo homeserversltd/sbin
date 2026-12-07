@@ -14,7 +14,8 @@ SYSTEMD_RUN = "/usr/bin/systemd-run"
 
 
 def _holder():
-    result = runtime._run([runtime.SYSTEMCTL, "show", UNIT, "--property=ActiveState", "--property=MainPID", "--property=Description"], step="holder-readback")
+    result = runtime._systemctl("show", UNIT, "--property=ActiveState", "--property=MainPID",
+                                "--property=Description", step="holder-readback")
     if result.returncode != 0:
         raise runtime.Refusal("agathodaimon-nas-sync-holder-unobservable", "holder-readback", result.returncode)
     try:
@@ -110,13 +111,14 @@ def perform(action, hold_id=None, *, request=None):
                     # A failed or timed-out start may still have reached PID 1.
                     # Stop only a unit bearing this request's unique marker.
                     try:
-                        observed = runtime._run([runtime.SYSTEMCTL, "show", UNIT, "--property=Description", "--value"], step="holder-cleanup-owner", timeout=30)
+                        observed = runtime._systemctl("show", UNIT, "--property=Description", "--value",
+                                                      step="holder-cleanup-owner", timeout=30)
                         description = runtime._decode_output(observed, "holder-cleanup-owner")
                         if observed.returncode != 0 or description != marker:
                             clean = False
                             runtime._record(receipt, "holder-cleanup", False, reason="unit-ownership-unproven")
                         else:
-                            stopped = runtime._run([runtime.SYSTEMCTL, "stop", UNIT], step="holder-cleanup", timeout=30)
+                            stopped = runtime._systemctl("stop", UNIT, step="holder-cleanup", timeout=30)
                             final = _holder()
                             clean = stopped.returncode == 0 and not final["active"]
                             runtime._record(receipt, "holder-cleanup", clean, rc=stopped.returncode, **final)
@@ -128,7 +130,7 @@ def perform(action, hold_id=None, *, request=None):
                     raise failure
             elif action == "release" and before["active"]:
                 attempted = True
-                command = runtime._run([runtime.SYSTEMCTL, "stop", UNIT], step="holder-stop", timeout=30)
+                command = runtime._systemctl("stop", UNIT, step="holder-stop", timeout=30)
                 runtime._record(receipt, "holder-stop", command.returncode == 0, rc=command.returncode)
                 if command.returncode != 0:
                     raise runtime.Refusal("agathodaimon-nas-sync-release-failed", "holder-stop", command.returncode)

@@ -57,8 +57,8 @@ def _seat_defaults(rebuild_shares, ledger):
 
 def _test_unit(device, receipt):
     try:
-        result = runtime._run(["/usr/bin/systemctl", "show", "agathodaimon-disk-test.service",
-                               "--property=ActiveState,Description"], step="drive-test-unit", timeout=30)
+        result = runtime._systemctl("show", "agathodaimon-disk-test.service", "--property=ActiveState,Description",
+                                    step="drive-test-unit", timeout=30)
     except runtime.Refusal as failure:
         raise runtime.Refusal(_drive_signal(failure.signal_name), failure.step, failure.return_code) from None
     if result.returncode != 0:

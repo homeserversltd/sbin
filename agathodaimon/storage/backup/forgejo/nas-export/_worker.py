@@ -22,6 +22,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 from agathodaimon import _deed
+from agathodaimon._nidus.unit import systemctl
 
 PREFIX = "forgejo-nas-export-"
 PROOF = ("DESTINATION", "MOUNT", "UNIT", "WORK", "PG_HOST", "PG_PORT")
@@ -103,6 +104,13 @@ def call(args, failure, timeout=None, **kwargs):
         raise Failure(failure)
 
 
+def _systemctl(*args, failure, timeout, **kwargs):
+    # Keep the fixed binary and call's stdin/stderr policy and failure mapping.
+    return systemctl(*args, text=False, timeout=timeout, runner=lambda argv: call(
+        ["/usr/bin/systemctl", *argv[1:]], failure, timeout=timeout, **kwargs,
+    ))
+
+
 def launch(wait=False):
     try:
         cfg = settings()
@@ -149,15 +157,15 @@ def launch(wait=False):
 
 def config(cfg):
     if cfg["proof"]:
-        fragment = call(["/usr/bin/systemctl", "show", cfg["unit"], "--property=FragmentPath", "--value"],
-                        "copy-failed", timeout=10, stdout=subprocess.PIPE).stdout.decode().strip()
+        fragment = _systemctl("show", cfg["unit"], "--property=FragmentPath", "--value",
+                              failure="copy-failed", timeout=10, stdout=subprocess.PIPE).stdout.decode().strip()
         if not fragment or not Path(fragment).is_absolute() or not Path(fragment).resolve().is_relative_to(cfg["base"]):
             raise Failure("copy-failed")
         work = cfg["work"]
         ini_path = work / "custom/conf/app.ini"
     else:
-        raw = call(["/usr/bin/systemctl", "show", "forgejo.service", "--property=WorkingDirectory", "--property=ExecStart"],
-                   "copy-failed", timeout=10, stdout=subprocess.PIPE).stdout.decode()
+        raw = _systemctl("show", "forgejo.service", "--property=WorkingDirectory", "--property=ExecStart",
+                         failure="copy-failed", timeout=10, stdout=subprocess.PIPE).stdout.decode()
         match_work = re.search(r"^WorkingDirectory=(.+)$", raw, re.M)
         match_ini = re.search(r"--config\s+([^ ;}]+)", raw)
         if not match_work or not match_ini:
@@ -355,7 +363,7 @@ def worker():
         # Arm the restart before asking systemd so that ambiguous stop failures
         # also leave the forge started.
         stopped = True
-        call(["/usr/bin/systemctl", "stop", cfg["unit"]], "stop-failed", timeout=60, stdout=subprocess.DEVNULL)
+        _systemctl("stop", cfg["unit"], failure="stop-failed", timeout=60, stdout=subprocess.DEVNULL)
         dumpfd = os.open("forgejo.sql", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o640, dir_fd=newfd)
         with os.fdopen(dumpfd, "wb") as output:
             os.fchmod(output.fileno(), 0o640)
@@ -388,8 +396,8 @@ def worker():
                 files += 1
                 size += path.stat().st_size
         # Only a successful restart may promote this generation.
-        call(["/usr/bin/systemctl", "start", cfg["unit"]], "start-failed", timeout=120, stdout=subprocess.DEVNULL)
-        call(["/usr/bin/systemctl", "is-active", "--quiet", cfg["unit"]], "start-failed", timeout=10)
+        _systemctl("start", cfg["unit"], failure="start-failed", timeout=120, stdout=subprocess.DEVNULL)
+        _systemctl("is-active", "--quiet", cfg["unit"], failure="start-failed", timeout=10)
         stopped = False
         answering(url)
         markerfd = os.open("complete", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o640, dir_fd=newfd)
@@ -412,10 +420,10 @@ def worker():
     except Exception:
         outcome, reason = "failed", PREFIX + "copy-failed"
     finally:
-        if stopped:
+        if stopped and cfg is not None:
             try:
-                call(["/usr/bin/systemctl", "start", cfg["unit"]], "start-failed", timeout=120, stdout=subprocess.DEVNULL)
-                call(["/usr/bin/systemctl", "is-active", "--quiet", cfg["unit"]], "start-failed", timeout=10)
+                _systemctl("start", cfg["unit"], failure="start-failed", timeout=120, stdout=subprocess.DEVNULL)
+                _systemctl("is-active", "--quiet", cfg["unit"], failure="start-failed", timeout=10)
                 answering(url)
             except Exception:
                 outcome, reason = "failed", PREFIX + "start-failed"

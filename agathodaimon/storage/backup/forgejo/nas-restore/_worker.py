@@ -26,6 +26,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 from agathodaimon import _deed, _envelope, _seat
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.storage.nas import runtime as _nas
 
 
@@ -449,7 +450,8 @@ def forge_config(cfg):
         if configured_work != cfg["work"] or host != expected_host or user != "git" or db != "forgejo":
             raise Failure("forge-unobserved")
         if not cfg["proof"]:
-            unit = _run(["/usr/bin/systemctl", "show", cfg["unit"], "--property=WorkingDirectory", "--property=ExecStart"], "forge-unobserved")
+            unit = _run_systemctl("show", cfg["unit"], "--property=WorkingDirectory", "--property=ExecStart",
+                                  reason="forge-unobserved")
             rows = dict(line.split("=", 1) for line in unit.splitlines() if "=" in line)
             match = re.search(r"--config\s+([^ ;}]+)", rows.get("ExecStart", ""))
             if (rows.get("WorkingDirectory") != str(cfg["work"]) or not match
@@ -546,13 +548,21 @@ def gate(cfg, repo, database):
         raise Failure("forge-holds-own-work", len(foreign))
 
 
+def _run_systemctl(*args, reason, timeout=15, executable="/usr/bin/systemctl"):
+    # Preserve _run's fixed environment, strict decoding and failure mapping,
+    # and use the validated proof executable only where the caller selected it.
+    return systemctl(*args, timeout=timeout, runner=lambda argv: _run(
+        [str(executable), *argv[1:]], reason, timeout=timeout,
+    ))
+
+
 def _unit_checked(cfg):
     if not cfg["proof"]:
         return
     properties = ("FragmentPath", "WorkingDirectory", "ExecCondition", "ExecStartPre",
                   "ExecStart", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost")
-    info = _run(["/usr/bin/systemctl", "show", cfg["unit"],
-                 *("--property=" + name for name in properties)], "launch-failed")
+    info = _run_systemctl("show", cfg["unit"], *("--property=" + name for name in properties),
+                          reason="launch-failed")
     rows = dict(line.split("=", 1) for line in info.splitlines() if "=" in line)
     paths = re.findall(r"(?:^|[ {;])path=([^ ;}]+)", rows.get("ExecStart", ""))
     if len(paths) != 1:
@@ -574,8 +584,7 @@ def _stop_guard(cfg):
         _unit_checked(cfg)
     except Failure as error:
         raise Failure("stop-failed") from error
-    info = _run(["/usr/bin/systemctl", "show", cfg["unit"],
-                 "--property=Type", "--property=ExecStart"], "stop-failed")
+    info = _run_systemctl("show", cfg["unit"], "--property=Type", "--property=ExecStart", reason="stop-failed")
     rows = dict(line.split("=", 1) for line in info.splitlines() if "=" in line)
     paths = re.findall(r"(?:^|[ {;])path=([^ ;}]+)", rows.get("ExecStart", ""))
     expected = str(cfg["work"] / "forgejo")
@@ -585,19 +594,19 @@ def _stop_guard(cfg):
 
 def _systemctl(cfg, action, reason):
     _unit_checked(cfg)
-    return _run(["/usr/bin/systemctl", action, cfg["unit"]], reason, timeout=120)
+    return _run_systemctl(action, cfg["unit"], reason=reason, timeout=120)
 
 
 def _active_state(cfg, reason):
     _unit_checked(cfg)
-    return _run(["/usr/bin/systemctl", "show", cfg["unit"], "--property=ActiveState", "--value"], reason).strip()
+    return _run_systemctl("show", cfg["unit"], "--property=ActiveState", "--value", reason=reason).strip()
 
 
 def _proof_listener(cfg, url):
     if not cfg["proof"]:
         return
     _unit_checked(cfg)
-    pid = _run(["/usr/bin/systemctl", "show", cfg["unit"], "--property=MainPID", "--value"], "start-failed").strip()
+    pid = _run_systemctl("show", cfg["unit"], "--property=MainPID", "--value", reason="start-failed").strip()
     if not pid.isdigit() or int(pid) <= 1:
         raise Failure("start-failed")
     try:
@@ -748,7 +757,7 @@ def launch():
             _run(args, "launch-failed")
         except Failure as error:
             try:
-                state = _run(["/usr/bin/systemctl", "show", unit, "--property=LoadState", "--value"], "launch-failed").strip()
+                state = _run_systemctl("show", unit, "--property=LoadState", "--value", reason="launch-failed").strip()
             except Failure:
                 state = "unknown"
             if state == "not-found":
@@ -1264,8 +1273,8 @@ def _adopt_ci(cfg, url):
         _run([str(cfg["woodpecker_setup"]), "--forgejo-url", base,
               "--env-file", str(cfg["woodpecker_env"]), "--skeleton", str(cfg["skeleton"]),
               "--systemctl", str(cfg["post_systemctl"])], "ci-adopt-failed", timeout=180)
-        _run([str(cfg["post_systemctl"]), "restart", "woodpecker-server.service"],
-             "ci-adopt-failed", timeout=120)
+        _run_systemctl("restart", "woodpecker-server.service", reason="ci-adopt-failed",
+                       timeout=120, executable=cfg["post_systemctl"])
     except Exception as error:
         raise Failure("ci-adopt-failed") from error
 
