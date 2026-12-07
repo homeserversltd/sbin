@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import stat
 import subprocess
 import sys
@@ -11,6 +10,7 @@ from typing import Sequence
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import atomic_replace_at
 
 _DIRECTORY = "/etc/sudoers.d"
 _TARGET = "owner-nopasswd"
@@ -20,7 +20,6 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _NOFOLLOW | _CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | _NOFOLLOW | _CLOEXEC
-_TEMP_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
 
 
 class _VisudoRefused(Exception):
@@ -150,65 +149,23 @@ def _failure(signal: str, request, directory_fd: int | None, changed: bool) -> i
     )
 
 
-def _write_all(descriptor: int, content: bytes) -> None:
-    view = memoryview(content)
-    while view:
-        written = os.write(descriptor, view)
-        if written <= 0:
-            raise OSError("short sudoers fragment write")
-        view = view[written:]
-
-
 def _install_fragment(directory_fd: int) -> None:
-    temporary_name = None
-    descriptor = None
+    # Validate the exact bytes before even staging a file in sudoers.d.
+    fragment = _FRAGMENT
     try:
-        for _ in range(16):
-            candidate = f".{_TARGET}.{secrets.token_hex(8)}.tmp"
-            try:
-                descriptor = os.open(candidate, _TEMP_FLAGS, 0o600, dir_fd=directory_fd)
-            except FileExistsError:
-                continue
-            temporary_name = candidate
-            break
-        if descriptor is None or temporary_name is None:
-            raise OSError("could not create sudoers temporary file")
-
-        os.fchown(descriptor, 0, 0)
-        os.fchmod(descriptor, 0o440)
-        _write_all(descriptor, _FRAGMENT)
-        os.fsync(descriptor)
-        os.close(descriptor)
-        descriptor = None
-
-        try:
-            result = nidus_run(
-                ["/usr/sbin/visudo", "-cf", f"{_DIRECTORY}/{temporary_name}"],
-                stdin=subprocess.DEVNULL,
-                discard_stdout=True,
-                discard_stderr=True,
-                timeout=30,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise _VisudoRefused from exc
-        if result.returncode != 0:
-            raise _VisudoRefused
-
-        os.replace(
-            temporary_name,
-            _TARGET,
-            src_dir_fd=directory_fd,
-            dst_dir_fd=directory_fd,
+        result = nidus_run(
+            ["/usr/sbin/visudo", "-cf", "-"],
+            input=fragment,
+            text=False,
+            discard_stdout=True,
+            discard_stderr=True,
+            timeout=30,
         )
-        temporary_name = None
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
-        if temporary_name is not None:
-            try:
-                os.unlink(temporary_name, dir_fd=directory_fd)
-            except FileNotFoundError:
-                pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise _VisudoRefused from exc
+    if result.returncode != 0:
+        raise _VisudoRefused
+    atomic_replace_at(directory_fd, _TARGET, fragment, 0o440, owner=(0, 0))
 
 
 def _read_only(request) -> int:

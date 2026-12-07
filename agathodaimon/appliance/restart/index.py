@@ -4,6 +4,7 @@ import subprocess
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.appliance._restartable import list_restartable
 
 
@@ -16,10 +17,14 @@ def _schedule(name):
     if unit is None:
         return {"ok": False, "firstMissingSignal": "appliance-restart-not-listed"}
     try:
-        scheduled = run([
-            "systemd-run", "--no-block", f"--on-active={DELAY_SECONDS}",
-            "/usr/bin/systemctl", "restart", unit,
-        ])
+        # The scheduled root command keeps its fixed executable.
+        scheduled = systemctl(
+            "restart", unit,
+            runner=lambda argv: run([
+                "systemd-run", "--no-block", f"--on-active={DELAY_SECONDS}",
+                "/usr/bin/systemctl", *argv[1:],
+            ]),
+        )
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return {"ok": False, "firstMissingSignal": "appliance-restart-schedule-failed"}
     ok = scheduled.returncode == 0

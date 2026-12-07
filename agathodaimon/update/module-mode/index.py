@@ -4,11 +4,11 @@ import json
 import os
 import re
 import stat
-import tempfile
 
 from agathodaimon import _deed, _envelope
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.write import atomic_replace
 
 _writer = import_module("agathodaimon.update.module-toggle.index")
 _MODULE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
@@ -71,26 +71,9 @@ def _splice(raw, document, modules):
 
 
 def _atomic_write(path, payload, metadata):
-    # Unlike the sibling helper, the replace is the last fallible step that
-    # can change the answer. Directory sync and cleanup cannot undo the act.
-    fd, temporary = tempfile.mkstemp(prefix=".config.", dir=path.parent)
-    replaced = False
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fchmod(handle.fileno(), stat.S_IMODE(metadata.st_mode))
-            if os.geteuid() == 0:
-                os.fchown(handle.fileno(), metadata.st_uid, metadata.st_gid)
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-        replaced = True
-    finally:
-        if not replaced:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+    owner = (metadata.st_uid, metadata.st_gid) if os.geteuid() == 0 else None
+    atomic_replace(path, payload, stat.S_IMODE(metadata.st_mode), owner, prefix=".config.")
+    # Directory sync stays best effort after the replacement has committed.
     try:
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:

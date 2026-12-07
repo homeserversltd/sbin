@@ -4,6 +4,7 @@ import subprocess
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.unit import systemctl
 
 
 DELAY_SECONDS = 2
@@ -12,10 +13,14 @@ SCHEDULE_FAILED = "appliance-power-schedule-failed"
 
 def _schedule(action: str) -> dict:
     try:
-        scheduled = run([
-            "/usr/bin/systemd-run", "--no-block", f"--on-active={DELAY_SECONDS}",
-            "/usr/bin/systemctl", action,
-        ])
+        # The scheduled root command keeps its fixed executable.
+        scheduled = systemctl(
+            action,
+            runner=lambda argv: run([
+                "/usr/bin/systemd-run", "--no-block", f"--on-active={DELAY_SECONDS}",
+                "/usr/bin/systemctl", *argv[1:],
+            ]),
+        )
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return {"ok": False, "firstMissingSignal": SCHEDULE_FAILED}
     if scheduled.returncode != 0:

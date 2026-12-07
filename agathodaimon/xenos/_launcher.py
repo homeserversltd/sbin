@@ -15,8 +15,21 @@ import subprocess
 import sys
 from typing import Callable, Iterable, Sequence
 
+_SOURCE = Path(__file__).resolve()
+if not __package__:
+    # The privileged shell launcher executes this file directly.
+    sys.path.insert(0, str(_SOURCE.parents[2]))
+if __name__ == "__main__" and not _SOURCE.is_relative_to(Path("/var/lib/work")):
+    # The installed root door does not accept alternate register/config roots.
+    os.environ.pop("CADUCEUS_ROOT", None)
+    os.environ.pop("AGATHODAIMON_SCRATCH_ROOT", None)
+
+from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
+
 XENIA_ROOT = Path("/var/lib/xenia")
-REGISTER_PATH = Path("/etc/appliance/xenia.json")
+REGISTER_PATH = appliance_runtime_path("xenia")
 SEAT_ROOT = Path("/var/lib/xenia")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 PROC_ROOT = Path("/proc")
@@ -288,12 +301,11 @@ def _load_grants(clone: Path) -> list[list[str]]:
     if clone.lstat().st_mode & stat.S_IWOTH:
         raise Refusal("xenos-clone-world-writable")
 
-    validation = subprocess.run(
+    validation = nidus_run(
         [_visudo(), "-c", "-f", str(grant_file)],
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
+        timeout=None,
+        text=False,
     )
     if validation.returncode != 0:
         raise Refusal("xenia-visudo-invalid")
@@ -536,33 +548,27 @@ def seat_xenos(xenos_id: str) -> dict[str, object]:
 
 def _systemd_control_group(xenos_id: str) -> tuple[str, str] | None:
     try:
-        result = subprocess.run(
-            [
-                SYSTEMCTL_PATH,
-                "show",
-                "--no-pager",
-                "--property=LoadState,ActiveState,ControlGroup",
-                "--",
-                f"{xenos_id}.service",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env={"LC_ALL": "C", "PATH": SAFE_PATH},
-            timeout=5,
-            check=False,
+        result = systemctl(
+            "show", "--no-pager", "--property=LoadState,ActiveState,ControlGroup",
+            "--", f"{xenos_id}.service",
+            runner=lambda argv: nidus_run(
+                [SYSTEMCTL_PATH, *argv[1:]],
+                stdin=subprocess.DEVNULL,
+                discard_stderr=True,
+                env={"LC_ALL": "C", "PATH": SAFE_PATH},
+                encoding="utf-8",
+                timeout=5,
+            ),
         )
     except subprocess.TimeoutExpired as exc:
         raise Refusal("xenos-systemd-timeout") from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise Refusal("xenos-systemd-observation-failed") from exc
-    try:
-        text = result.stdout.decode("utf-8")
     except UnicodeError as exc:
         raise Refusal("xenos-systemd-output-invalid") from exc
     properties = {
         key: value
-        for line in text.splitlines()
+        for line in result.stdout.splitlines()
         if (separator := line.find("=")) >= 0
         for key, value in [(line[:separator], line[separator + 1 :])]
     }
@@ -838,8 +844,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             _emit({"ok": False, "firstMissingSignal": "xenos-run-root-required"})
         return 1
     if args and args[0] in {"install", "uninstall"} and not legacy_verb_form:
-        # The launcher is executed by path, so the package parent is not on sys.path.
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
         import _install
         dry = "--dry-run" in args[1:]
         rest = [arg for arg in args[1:] if arg != "--dry-run"]

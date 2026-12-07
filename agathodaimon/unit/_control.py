@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import subprocess
 
-from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 
 OWNER = "owner"  # Same owner identity as console/restart.
 ACTIONS = frozenset({"start", "stop", "restart", "enable", "disable", "status"})
@@ -12,9 +12,9 @@ UNIT = re.compile(r"[A-Za-z0-9_:][A-Za-z0-9_.:-]*(?:@[A-Za-z0-9_:][A-Za-z0-9_.:-
 PROPERTIES = {"LoadState": "load_state", "ActiveState": "active_state", "SubState": "sub_state", "UnitFileState": "unit_file_state"}
 
 
-def _run(argv, timeout=30):
+def _run(args, timeout=30):
     try:
-        result = nidus_run(argv, timeout=timeout)
+        result = systemctl(*args, timeout=timeout)
         return result.returncode, result.stdout
     except (OSError, subprocess.SubprocessError):
         return None, ""
@@ -51,9 +51,10 @@ def control(action, unit, scope, deadline_seconds=30, *, planned=False):
     if scope == "hermes" and (unit != "hermes-dashboard.service" or action != "restart"):
         receipt["first_missing_signal"] = "hermes-scope-not-permitted"
         return receipt
-    prefix = ["systemctl"] + (["--user", "-M", f"{scope}@.host"] if scope in ("owner", "hermes") else [])
+    prefix = ["--user", "-M", f"{scope}@.host"] if scope in ("owner", "hermes") else []
+    command = ["systemctl", *prefix, action, unit]
     if action == "restart" and planned:
-        receipt.update(ok=True, command=[*prefix, action, unit], first_missing_signal="none")
+        receipt.update(ok=True, command=command, first_missing_signal="none")
         return receipt
     code, initial = _show(prefix, unit)
     receipt["observed"] = dict(initial)
@@ -75,7 +76,7 @@ def control(action, unit, scope, deadline_seconds=30, *, planned=False):
         return receipt
     command_code = 0
     if action != "status":
-        receipt["command"] = [*prefix, action, unit]
+        receipt["command"] = command
         receipt["mutation_performed"] = (
             (action == "start" and initial["active_state"] in ("inactive", "failed"))
             or (action == "stop" and initial["active_state"] in ("active", "reloading", "activating"))
@@ -83,7 +84,7 @@ def control(action, unit, scope, deadline_seconds=30, *, planned=False):
             or (action == "enable" and initial["unit_file_state"] != "enabled")
             or (action == "disable" and initial["unit_file_state"] != "disabled")
         )
-        command_code, _ = _run(receipt["command"], timeout=deadline_seconds)
+        command_code, _ = _run([*prefix, action, unit], timeout=deadline_seconds)
         receipt["returncode"] = command_code
     read_code, readback = _show(prefix, unit)
     receipt["readback"] = readback

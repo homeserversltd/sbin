@@ -13,10 +13,13 @@ from typing import Any, Sequence
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 
 MAX_INPUT_BYTES = 64 * 1024
 SYSTEMCTL = "/usr/bin/systemctl"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
+SUDO = ("sudo", "-n")
+DELAYED = (*SUDO, SYSTEMD_RUN, "--no-block", "--on-active=2")
 SSHD = "/usr/sbin/sshd"
 SSH_CONFIG = Path("/etc/ssh/sshd_config")
 SSH_UNITS = ("ssh.service", "sshd.service")
@@ -44,7 +47,7 @@ def _receipt(action: str, ok: bool, *, planned: bool, commands: list[list[str]],
 
 
 def _sudo(argv: Sequence[str]) -> list[str]:
-    return ["sudo", "-n", *argv]
+    return [*SUDO, *argv]
 
 
 def _redacted(argv: Sequence[str]) -> list[str]:
@@ -53,6 +56,11 @@ def _redacted(argv: Sequence[str]) -> list[str]:
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
     return nidus_run(argv, timeout=None)
+
+
+def _run_unit(*args: str, prefix: Sequence[str] = ()) -> subprocess.CompletedProcess[str]:
+    # Preserve the fixed executable, especially across sudo and systemd-run.
+    return systemctl(*args, runner=lambda argv: _run([*prefix, SYSTEMCTL, *argv[1:]]))
 
 
 def _must(result: subprocess.CompletedProcess[str], signal: str) -> None:
@@ -66,7 +74,7 @@ def _unit_state(unit: str) -> tuple[dict[str, Any], list[list[str]]]:
         [SYSTEMCTL, "is-enabled", unit],
         [SYSTEMCTL, "show", "--property=LoadState", "--value", unit],
     ]
-    active, enabled, load = (_run(command) for command in commands)
+    active, enabled, load = (_run_unit(*command[1:]) for command in commands)
     load_state = load.stdout.strip() or "not-found"
     present = load.returncode == 0 and load_state != "not-found"
     return {
@@ -129,7 +137,7 @@ def ssh_password_authentication_toggle(payload: dict[str, Any], *, planned: bool
         raise Refusal("agathodaimon-service-ssh-password-authentication-line-ambiguous")
     _must(_run(edit), "agathodaimon-service-ssh-password-authentication-write-refused")
     _must(_run(validate), "agathodaimon-service-ssh-config-invalid")
-    if all(_run(command).returncode != 0 for command in reload_commands):
+    if all(_run_unit("reload", unit, prefix=SUDO).returncode != 0 for unit in SSH_UNITS):
         raise Refusal("agathodaimon-service-ssh-reload-refused")
     return _receipt("ssh-password-authentication-toggle", True, planned=False, commands=commands, enabled=enabled)
 
@@ -152,7 +160,7 @@ def service_toggle(payload: dict[str, Any], *, planned: bool, action: str) -> di
     commands = [_redacted(_sudo([SYSTEMCTL, command_action, "--now", unit])) for unit in present_units]
     if planned:
         return _receipt(action, True, planned=True, commands=[*observed, *commands], enabled=enabled, services=states)
-    failures = [_run(_sudo([SYSTEMCTL, command_action, "--now", unit])).returncode for unit in present_units]
+    failures = [_run_unit(command_action, "--now", unit, prefix=SUDO).returncode for unit in present_units]
     if any(failures):
         raise Refusal("agathodaimon-service-control-refused")
     states, observed = _units_status(units)
@@ -178,7 +186,7 @@ def portal_service(payload: dict[str, Any], *, planned: bool) -> dict[str, Any]:
     commands = [*observed_before, _redacted(command)]
     if planned:
         return _receipt("portal-service", True, planned=True, commands=commands, serviceAction=service_action, service=before)
-    _must(_run(command), "agathodaimon-service-control-refused")
+    _must(_run_unit(str(service_action), service, prefix=SUDO), "agathodaimon-service-control-refused")
     after, observed_after = _unit_state(service)
     if service_action in {"start", "stop", "restart"}:
         expected_active = service_action != "stop"
@@ -193,20 +201,18 @@ def system_power(payload: dict[str, Any], *, planned: bool, action: str) -> dict
     command = _sudo([SYSTEMCTL, verb])
     if planned:
         return _receipt(action, True, planned=True, commands=[_redacted(command)])
-    _must(_run(command), "agathodaimon-service-system-power-refused")
+    _must(_run_unit(verb, prefix=SUDO), "agathodaimon-service-system-power-refused")
     return _receipt(action, True, planned=False, commands=[_redacted(command)])
 
 
 def website_hard_reset(payload: dict[str, Any], *, planned: bool) -> dict[str, Any]:
     del payload
-    commands = [
-        _redacted(_sudo([SYSTEMD_RUN, "--no-block", "--on-active=2", SYSTEMCTL, "restart", "coronatio.service"])),
-        _redacted(_sudo([SYSTEMD_RUN, "--no-block", "--on-active=2", SYSTEMCTL, "restart", "nginx.service"])),
-    ]
+    units = ("coronatio.service", "nginx.service")
+    commands = [_redacted([*DELAYED, SYSTEMCTL, "restart", unit]) for unit in units]
     if planned:
         return _receipt("website-hard-reset", True, planned=True, commands=commands, delayedSeconds=2)
-    for command in commands:
-        _must(_run(command), "agathodaimon-service-hard-reset-refused")
+    for unit in units:
+        _must(_run_unit("restart", unit, prefix=DELAYED), "agathodaimon-service-hard-reset-refused")
     return _receipt("website-hard-reset", True, planned=False, commands=commands, delayedSeconds=2)
 
 

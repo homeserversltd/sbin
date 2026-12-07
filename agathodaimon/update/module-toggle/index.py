@@ -1,7 +1,7 @@
 """Atomic Caduceus ownership of the Harmonia module disable list.
 
 This actuator is deliberately the narrow live writer for
-``/etc/appliance/config.json``.  It parses the document for validity, changes
+the appliance config. It parses the document for validity, changes
 only ``harmonia.disabled_modules``, and splices that member into the original
 JSON bytes so every unrelated field remains byte-for-byte intact.
 """
@@ -13,7 +13,6 @@ import os
 import re
 import stat
 import sys
-import tempfile
 from io import StringIO
 from pathlib import Path
 from typing import Any, Sequence
@@ -23,21 +22,14 @@ from agathodaimon._nidus.json_splice import (
     object_members as _object_members,
 )
 from agathodaimon._nidus.lock import household_config_held
+from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.write import atomic_replace
 
-CONFIG_PATH = "/etc/appliance/config.json"
 MODULE_ID = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 
 
-def _root() -> Path:
-    return Path(os.environ.get("CADUCEUS_ROOT", "/"))
-
-
-def _path(device_path: str) -> Path:
-    return _root() / device_path.lstrip("/")
-
-
 def config_path() -> Path:
-    return _path(CONFIG_PATH)
+    return appliance_runtime_path("config")
 
 
 def _dedupe(modules: list[str]) -> list[str]:
@@ -80,23 +72,8 @@ def _updated_bytes(raw: str, module: str, state: str) -> tuple[str, list[str]]:
 
 
 def _atomic_write(path: Path, payload: bytes, mode: int, uid: int, gid: int, prefix: str) -> None:
-    fd, temporary = tempfile.mkstemp(prefix=prefix, dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fchmod(handle.fileno(), mode)
-            if os.geteuid() == 0:
-                os.fchown(handle.fileno(), uid, gid)
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    owner = (uid, gid) if os.geteuid() == 0 else None
+    atomic_replace(path, payload, mode, owner, prefix=prefix, fsync_dir=True)
 
 
 def _receipt(module: str | None, state: str, disabled: list[str], *, ok: bool = True, signal: str = "none") -> dict[str, Any]:

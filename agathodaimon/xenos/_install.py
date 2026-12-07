@@ -21,6 +21,11 @@ import urllib.request
 
 import _launcher as launcher
 
+from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl as nidus_systemctl
+from agathodaimon._nidus.write import atomic_replace_at
+
 SCHEMA = "appliance.xenia.install.v1"
 FORBIDDEN = ("MemoryHigh", "MemoryMax", "MemorySwapMax", "MemoryMin", "MemoryLow", "ManagedOOM", "OOMScoreAdjust", "CPUQuota", "TasksMax", "Protect", "Private", "Restrict", "NoNewPrivileges", "ReadOnlyPaths", "ReadWritePaths", "InaccessiblePaths", "SystemCall", "LockPersonality", "MemoryDenyWriteExecute", "CapabilityBoundingSet", "AmbientCapabilities", "DynamicUser")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -306,9 +311,10 @@ def release(entry: dict, ident: str, receipt: dict):
     return sha, digest, data
 
 def schema_base() -> str:
-    path = setting('XENIA_CONFIG', '/etc/appliance/config.json')
     try:
-        bind = json.loads(Path(path).read_bytes())['caduceus']['bind']
+        override = os.environ.get('XENIA_CONFIG') if PROOF else None
+        path = Path(override) if override is not None else appliance_runtime_path('config')
+        bind = json.loads(path.read_bytes())['caduceus']['bind']
         host, port = bind.rsplit(':', 1)
         if not host or not port.isascii() or not port.isdecimal() or not 0 < int(port) < 65536 or any(c in bind for c in '\r\n /'):
             raise ValueError
@@ -346,7 +352,13 @@ def systemctl(*args: str, check: bool = True, absent_unit: str | None = None) ->
     if absent_unit is not None:
         environment = {**os.environ, 'LC_ALL': 'C'}
     try:
-        result = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30, check=False, env=environment)
+        result = nidus_systemctl(
+            *args,
+            runner=lambda argv: nidus_run(
+                [exe, *argv[1:]], stdin=subprocess.DEVNULL, discard_stdout=True,
+                timeout=30, env=environment, encoding='utf-8', errors='surrogateescape',
+            ),
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         raise Failure('xenia-systemctl-unavailable') from exc
     if result.returncode:
@@ -355,7 +367,7 @@ def systemctl(*args: str, check: bool = True, absent_unit: str | None = None) ->
         if not check and args[0] == 'is-enabled' and result.returncode in (1, 4):
             if not result.stderr:
                 return False
-            missing = f'Failed to get unit file state for {absent_unit}: No such file or directory'.encode()
+            missing = f'Failed to get unit file state for {absent_unit}: No such file or directory'
             if absent_unit is not None and args[-1] == absent_unit and result.stderr.strip() == missing:
                 return False
         raise Failure('xenia-systemctl-' + args[0] + '-failed')
@@ -528,20 +540,8 @@ def run(verb: str, ident: str, dry: bool):
                 launcher.seat_xenos(ident)
                 seat_fd = launcher._open_absolute_directory(seat, 'xenos-seat-missing', 'xenos-seat-invalid', 'xenos-seat-unavailable')
                 try:
-                    name = '.xenia-install-' + str(os.getpid())
-                    fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o755, dir_fd=seat_fd)
-                    try:
-                        with os.fdopen(fd, 'wb') as stream:
-                            stream.write(data)
-                            stream.flush()
-                            os.fchown(stream.fileno(), identity.pw_uid, group.gr_gid)
-                            os.fchmod(stream.fileno(), 0o755)
-                        os.replace(name, relative.name, src_dir_fd=seat_fd, dst_dir_fd=seat_fd)
-                    finally:
-                        try:
-                            os.unlink(name, dir_fd=seat_fd)
-                        except FileNotFoundError:
-                            pass
+                    atomic_replace_at(seat_fd, relative.name, data, 0o755,
+                                      owner=(identity.pw_uid, group.gr_gid), prefix='.xenia-install-')
                 finally:
                     os.close(seat_fd)
                 if old_unit != text:

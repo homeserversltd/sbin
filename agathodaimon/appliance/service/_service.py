@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from typing import Any
 
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.unit import systemctl
 
-CONFIG_PATH = Path("/etc/appliance/config.json")
 ACTIONS = {"start", "stop", "restart", "reload", "enable", "disable", "status"}
 CERT_DEPENDENTS = {"forgejo.service": "restart", "nginx.service": "reload"}
 
@@ -29,7 +28,7 @@ def normalize_systemd_service(service: str) -> str:
 
 def _portal_service_allowlist() -> list[str]:
     try:
-        with CONFIG_PATH.open("r", encoding="utf-8") as source:
+        with appliance_runtime_path("config").open("r", encoding="utf-8") as source:
             registry = json.load(source)
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("portal-service-registry-unreadable") from error

@@ -6,6 +6,7 @@ import re
 import socket
 import subprocess
 from pathlib import Path
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.carapace import normalize_profile
 
@@ -155,7 +156,7 @@ def _local_ip() -> str:
 def collect():
     release = _os_release()
     try:
-        profile = json.loads(_read("/etc/appliance/profile.json"))
+        profile = json.loads(_read(appliance_runtime_path("profile")))
         if not isinstance(profile, dict):
             profile = {}
     except (ValueError, TypeError):

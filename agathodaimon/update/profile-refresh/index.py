@@ -1,10 +1,14 @@
 """Refresh Chia Harmonia profiles and own the corresponding path units."""
 from __future__ import annotations
-import argparse, fcntl, json, os, shutil, subprocess, tempfile
+import argparse, json, os, shutil, subprocess, tempfile
 from pathlib import Path
 from typing import Sequence
 
+from agathodaimon._nidus.lock import LockUnavailable, held
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.write import atomic_replace
+
 PROFILES = ("chia-farmer-01", "chia-harvester-01", "chia-harvester-02")
 SERVICE = """[Unit]
 Description=Refresh the Chia Harmonia profile after its possessed source advances
@@ -29,15 +33,21 @@ Unit=agathodaimon-harmonia-profile-refresh.service
 WantedBy=multi-user.target
 """
 
-def run(argv: list[str], env: dict[str, str] | None = None) -> dict:
-    p = nidus_run(argv, timeout=None, env=env)
+def _result(argv: list[str], p: subprocess.CompletedProcess[str]) -> dict:
     return {"argv": argv, "exit": p.returncode, "stdout": p.stdout.strip(), "stderr": p.stderr.strip()}
+
+
+def run(argv: list[str], env: dict[str, str] | None = None) -> dict:
+    return _result(argv, nidus_run(argv, timeout=None, env=env))
+
+
+def _run_systemctl(argv: list[str]) -> dict:
+    return _result(argv, systemctl(*argv[1:]))
+
 
 def atomic(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as out:
-        out.write(content); out.flush(); os.fsync(out.fileno()); temp = Path(out.name)
-    os.chmod(temp, 0o644); os.replace(temp, path)
+    atomic_replace(path, content.encode("utf-8"), 0o644)
 
 def selected(profile: str | None) -> str:
     value = profile or os.environ.get("HARMONIA_PROFILE_ID") or os.uname().nodename.split(".", 1)[0]
@@ -52,7 +62,7 @@ def install(unit_dir: Path, plan: bool) -> dict:
     output = {"ok": True, "operation": "install", "planned": plan, "units": {kind: str(path) for kind, path in paths.items()}, "commands": [["systemctl", "daemon-reload"], ["systemctl", "enable", "--now", "agathodaimon-harmonia-profile-refresh.path"]], "firstMissingSignal": "none"}
     if plan: return output
     atomic(paths["service"], SERVICE); atomic(paths["path"], PATH_UNIT)
-    steps = [run(command) for command in output["commands"]]
+    steps = [_run_systemctl(command) for command in output["commands"]]
     output["results"] = steps; output["ok"] = all(step["exit"] == 0 for step in steps)
     if not output["ok"]: output["firstMissingSignal"] = "harmonia-profile-refresh-unit-install-failed"
     return output
@@ -62,10 +72,10 @@ def uninstall(unit_dir: Path, plan: bool) -> dict:
     commands = [["systemctl", "disable", "--now", "agathodaimon-harmonia-profile-refresh.path"], ["systemctl", "daemon-reload"]]
     output = {"ok": True, "operation": "uninstall", "planned": plan, "units": {kind: str(path) for kind, path in paths.items()}, "commands": commands, "firstMissingSignal": "none"}
     if plan: return output
-    first = run(commands[0]);
+    first = _run_systemctl(commands[0]);
     if first["exit"] != 0 and "not loaded" not in first["stderr"]: output.update(ok=False, firstMissingSignal="harmonia-profile-refresh-unit-uninstall-failed", results=[first]); return output
     for path in paths.values(): path.unlink(missing_ok=True)
-    second = run(commands[1]); output["results"] = [first, second]; output["ok"] = second["exit"] == 0
+    second = _run_systemctl(commands[1]); output["results"] = [first, second]; output["ok"] = second["exit"] == 0
     if not output["ok"]: output["firstMissingSignal"] = "harmonia-profile-refresh-unit-uninstall-failed"
     return output
 
@@ -76,12 +86,16 @@ def refresh(profile: str, plan: bool, source: Path, harmonia: str, config: Path,
     if plan: return answer
     if not (source / "profiles" / profile / "index.json").is_file(): return {**answer, "ok": False, "firstMissingSignal": "harmonia-profile-refresh-profile-missing"}
     state.mkdir(parents=True, exist_ok=True); lock = state / "profile-refresh.lock"
-    with lock.open("a+") as held:
-        try: fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError: return {**answer, "changed": False, "skipped": "locked"}
-        env = os.environ.copy(); env["HARMONIA_SUBSCRIPTION_PATH"] = str(state / "subscription.json")
-        outcomes = [run(command, env) for command in commands]
-        shutil.rmtree(capsule, ignore_errors=True)
+    try:
+        with held("profile-refresh", path=lock, blocking=False):
+            env = os.environ.copy(); env["HARMONIA_SUBSCRIPTION_PATH"] = str(state / "subscription.json")
+            outcomes = [run(command, env) for command in commands]
+            shutil.rmtree(capsule, ignore_errors=True)
+    except LockUnavailable as exc:
+        # Nidus wraps OS errors; only contention is a successful skip.
+        if exc.__context__ is None or isinstance(exc.__context__, BlockingIOError):
+            return {**answer, "changed": False, "skipped": "locked"}
+        return {**answer, "ok": False, "firstMissingSignal": "harmonia-profile-refresh-lock-unavailable"}
     answer["results"] = outcomes; answer["ok"] = all(item["exit"] == 0 for item in outcomes); answer["changed"] = answer["ok"]
     if not answer["ok"]: answer["firstMissingSignal"] = "harmonia-profile-refresh-command-failed"
     return answer
