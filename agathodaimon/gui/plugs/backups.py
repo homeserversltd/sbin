@@ -1,9 +1,15 @@
 """Folder copies and backup-drive pairing in the appliance settings shell."""
 from __future__ import annotations
 
+import ipaddress
+import json
 import re
 import threading
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from typing import Any, Callable, TypeGuard
+from urllib.parse import urlsplit
+
+from agathodaimon._envelope import wipe_bytes
 
 from . import _common, notifications
 from ._attendance import GATE, PIN_REFUSALS
@@ -15,15 +21,20 @@ PAIR_DOOR = notifications._PAIR_YES_DOOR
 FOLDERS_DOOR = "/api/v1/storage/backup/box-sync/folders"
 LIST_DOOR = "/api/v1/storage/backup/local-folders/list"
 PUSH_DOOR = "/api/v1/storage/backup/box-sync/push"
+LINK_DOOR = "/api/v1/storage/backup/box-sync/link"
 LAST_COPY_DOOR = "/api/v1/storage/backup/box-sync/last-copy"
 EXPLAIN = ("Keep a copy of folders from this box on your HomeServer. To keep an extra copy of "
            "HomeServer backups here, plug in a USB drive and pair it from your HomeServer's Backups tab.")
 _COPY_UNCONFIRMED = "Could not confirm the copy. Try again."
+_HOME_UNPROVEN = "Could not reach HomeServer. Check that it is on, then try again."
+_LINK_UNCONFIRMED = "Could not link this box to your HomeServer. Try again."
+_LINK_REQUIRED = ("box-sync-credential-unavailable", "box-sync-peer-unknown")
 _HOME = "/home/owner"
 _MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}\Z")
 _DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]{1,128}\Z")
 _RECORD_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}"
                         r"(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|\+00:00)")
+_FolderSelection = tuple[dict[str, str], bool | None]
 
 
 def _size(value: Any) -> str:
@@ -207,7 +218,7 @@ def _relative_folder(path: Any) -> TypeGuard[str]:
             and all(part and not part.startswith(".") for part in path.split("/")))
 
 
-def _selected_folders(receipt: dict[str, Any]) -> dict[str, str] | None:
+def _selected_folders(receipt: dict[str, Any]) -> _FolderSelection | None:
     if not isinstance(receipt, dict):
         return None
     folders, full_paths = receipt.get("folders"), receipt.get("fullPaths")
@@ -216,7 +227,8 @@ def _selected_folders(receipt: dict[str, Any]) -> dict[str, str] | None:
             and isinstance(full_paths, list) and len(full_paths) == len(folders)
             and all(_relative_folder(path) for path in folders)
             and all(isinstance(path, str) and path.startswith("/") for path in full_paths)):
-        return dict(zip(folders, full_paths))
+        linked = receipt.get("linked")
+        return dict(zip(folders, full_paths)), linked if isinstance(linked, bool) else None
     return None
 
 
@@ -283,8 +295,52 @@ def _copy_status(receipt: dict[str, Any], *, fallback: str = _COPY_UNCONFIRMED) 
         if receipt.get("outcome") == "skipped" and signal == "box-sync-no-folders":
             return "No folders were copied. Choose folders to copy."
     if signal == "box-sync-home-unproven":
-        return "Could not reach HomeServer. Check that it is on, then try again."
+        return _HOME_UNPROVEN
     return fallback
+
+
+def _link_refusal(signal: str) -> str:
+    if signal in PIN_REFUSALS:
+        return "Admin Mode needs to be renewed. Reopen Settings and try again."
+    return {
+        "box-sync-link-pin-wrong": "That HomeServer PIN did not match. Try again.",
+        "box-sync-link-pin-required": "Enter your HomeServer PIN.",
+        "box-sync-home-unproven": _HOME_UNPROVEN,
+    }.get(signal, _LINK_UNCONFIRMED)
+
+
+def _link_home(pin: str) -> str:
+    """Send the PIN once to local Caduceus, with no proxy or redirect."""
+    try:
+        url = urlsplit(_common.CADUCEUS_URL)
+        host = url.hostname or ""
+        if (url.scheme not in ("http", "https") or url.username is not None or url.password is not None
+                or url.path not in ("", "/") or url.query or url.fragment
+                or not (host == "localhost" or ipaddress.ip_address(host).is_loopback)):
+            return _LINK_UNCONFIRMED
+        connect = HTTPSConnection if url.scheme == "https" else HTTPConnection
+        connection = connect(host, url.port, timeout=40)
+        try:
+            body = bytearray(json.dumps({"flags": {"inlet": {"pin": pin}}}), "ascii")
+            pin = ""
+            try:
+                connection.request("POST", LINK_DOOR, body=body,
+                                   headers={"Content-Type": "application/json", **GATE.headers()})
+            finally:
+                wipe_bytes(body)
+            with connection.getresponse() as response:
+                status = response.status
+                receipt = json.loads(response.read(256 * 1024))
+        finally:
+            connection.close()
+    except (HTTPException, OSError, ValueError, RecursionError):
+        return _LINK_UNCONFIRMED
+    if not isinstance(receipt, dict):
+        return _LINK_UNCONFIRMED
+    signal = _common._refusal_signal(receipt)
+    if 200 <= status < 300 and _backup_receipt_ok(receipt, LINK_DOOR) and not signal:
+        return ""
+    return _link_refusal(signal)
 
 
 def _copy_numbers(receipt: dict[str, Any]) -> str:
@@ -351,7 +407,7 @@ def _info_button(Gtk: Any, label: str, text: str) -> Any:
 
 def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: dict[str, str],
                             prompt_pin: Callable[[], str | None],
-                            on_saved: Callable[[dict[str, str]], None], on_closed: Callable[[], None]) -> Any:
+                            on_saved: Callable[[_FolderSelection], None], on_closed: Callable[[], None]) -> Any:
     dialog = Adw.Dialog(title="Choose folders", content_width=560, content_height=560)
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18,
                    margin_bottom=12, margin_start=18, margin_end=18)
@@ -585,7 +641,9 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
     box.append(actions)
     choose = Gtk.Button(label="Choose folders", sensitive=False)
     copy = Gtk.Button(label="Copy to HomeServer now", sensitive=False)
+    link = Gtk.Button(label="Link to HomeServer", visible=False)
     actions.append(choose)
+    actions.append(link)
     actions.append(copy)
     copy_status = Gtk.Label(xalign=0, wrap=True, visible=False)
     box.append(copy_status)
@@ -593,30 +651,43 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
     copy_numbers.add_css_class("dim-label")
     box.append(copy_numbers)
     selected: dict[str, str] | None = None
-    chooser = None
+    linked: bool | None = None
+    # A sealed local key can exist even after a HomeServer refusal.
+    relink_required = False
+    folder_dialog = None
     busy = False
     record_generation = 0
 
-    def update_controls() -> None:
-        ready = not busy and chooser is None
-        choose.set_sensitive(ready and selected is not None)
-        copy.set_sensitive(ready and bool(selected))
+    def needs_link() -> bool:
+        return linked is False or relink_required
 
-    def show_selection(folders: dict[str, str] | None, *,
+    def update_controls() -> None:
+        ready = not busy and folder_dialog is None
+        offer_link = needs_link()
+        choose.set_sensitive(ready and selected is not None)
+        copy.set_visible(not offer_link)
+        copy.set_sensitive(ready and not offer_link and bool(selected))
+        link.set_visible(offer_link)
+        link.set_sensitive(ready and offer_link)
+
+    def show_selection(selection: _FolderSelection | None, *,
                        message: str = "Could not load your folder choices. Use Refresh to try again.") -> None:
-        nonlocal selected
-        selected = dict(folders) if folders is not None else None
+        nonlocal selected, linked
+        if selection is None:
+            selected = None
+        else:
+            selected, linked = selection
         clear_rows(folders_list)
-        if folders:
-            for path in folders.values():
+        if selected:
+            for path in selected.values():
                 row = Adw.ActionRow(use_markup=False, title_selectable=True)
                 row.set_title(path)
                 folders_list.append(row)
             folders_list.set_visible(True)
             summary.set_text("")
         else:
-            summary.set_text(message if folders is None else "No folders chosen yet.")
-        summary.set_visible(not folders)
+            summary.set_text(message if selected is None else "No folders chosen yet.")
+        summary.set_visible(not selected)
         update_controls()
 
     def clear_record() -> None:
@@ -655,44 +726,124 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
 
         _common._background(GLib, work, finish)
 
-    def refresh(*_args: Any) -> None:
+    def refresh(*_args: Any, renew_attendance: bool = True) -> None:
         if not page.get_mapped():
             return
         refresh_record()
-        if busy or chooser is not None:
+        if busy or folder_dialog is not None:
             return
         show_selection(None, message="Loading your folder choices…")
-        request(lambda: _selected_folders(_folder_request(FOLDERS_DOOR, {"action": "get"}, prompt_pin)), show_selection)
+        prompt = prompt_pin if renew_attendance else None
+        request(lambda: _selected_folders(_folder_request(FOLDERS_DOOR, {"action": "get"}, prompt)), show_selection)
 
-    def open_chooser(_button: Any) -> None:
-        nonlocal chooser
-        if not page.get_mapped() or busy or chooser is not None or selected is None:
-            return
-
-        def closed() -> None:
-            nonlocal chooser
-            chooser = None
-            update_controls()
-
-        chooser = _present_folder_chooser(Adw, GLib, Gtk, page, dict(selected), prompt_pin, show_selection, closed)
+    def dialog_closed() -> None:
+        nonlocal folder_dialog
+        folder_dialog = None
         update_controls()
 
+    def open_chooser(_button: Any) -> None:
+        nonlocal folder_dialog
+        if not page.get_mapped() or busy or folder_dialog is not None or selected is None:
+            return
+        folder_dialog = _present_folder_chooser(Adw, GLib, Gtk, page, dict(selected), prompt_pin,
+                                                show_selection, dialog_closed)
+        update_controls()
+
+    def open_link(_button: Any) -> None:
+        nonlocal folder_dialog
+        if not page.get_mapped() or busy or folder_dialog is not None or not needs_link():
+            return
+        dialog = Adw.Dialog(title="Link to HomeServer", content_width=400)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18,
+                          margin_bottom=18, margin_start=18, margin_end=18)
+        dialog.set_child(content)
+        content.append(Gtk.Label(label="Enter your HomeServer PIN to allow this box to copy folders to your HomeServer.",
+                                 xalign=0, wrap=True))
+        entry = Gtk.PasswordEntry(placeholder_text="HomeServer PIN", show_peek_icon=False)
+        entry.update_property([Gtk.AccessibleProperty.LABEL], ["HomeServer PIN"])
+        content.append(entry)
+        note = Gtk.Label(xalign=0, wrap=True, visible=False)
+        content.append(note)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        cancel, submit = Gtk.Button(label="Cancel"), Gtk.Button(label="Link")
+        submit.add_css_class("suggested-action")
+        buttons.append(cancel)
+        buttons.append(submit)
+        content.append(buttons)
+
+        def dismissed(_dialog: Any) -> None:
+            entry.set_text("")
+            if folder_dialog is dialog:
+                dialog_closed()
+
+        def submit_pin(_widget: Any) -> None:
+            if busy or folder_dialog is not dialog:
+                return
+            pending_pin = [entry.get_text()]
+            entry.set_text("")
+            note.set_visible(True)
+            if not pending_pin[0]:
+                note.set_text(_link_refusal("box-sync-link-pin-required"))
+                entry.grab_focus()
+                return
+            dialog.set_can_close(False)
+            entry.set_editable(False)
+            cancel.set_sensitive(False)
+            submit.set_sensitive(False)
+            note.set_text("Linking to HomeServer…")
+
+            def finished(message: str | None) -> None:
+                nonlocal linked, relink_required
+                pending_pin.clear()  # Also drop the PIN if the worker never started.
+                relink_required = message != ""
+                if message == "":
+                    linked = True
+                    copy_status.set_text("This box is linked to your HomeServer.")
+                    copy_status.set_visible(True)
+                    copy_numbers.set_visible(False)
+                    if folder_dialog is dialog:
+                        dialog_closed()
+                        dialog.force_close()
+                    refresh(renew_attendance=False)
+                elif folder_dialog is dialog:
+                    dialog.set_can_close(True)
+                    entry.set_editable(True)
+                    cancel.set_sensitive(True)
+                    submit.set_sensitive(True)
+                    note.set_text(message or _LINK_UNCONFIRMED)
+                    entry.grab_focus()
+                update_controls()
+
+            request(lambda: _link_home(pending_pin.pop()), finished)
+
+        entry.connect("activate", submit_pin)
+        submit.connect("clicked", submit_pin)
+        cancel.connect("clicked", lambda *_: dialog.close())
+        dialog.connect("closed", dismissed)
+        folder_dialog = dialog
+        update_controls()
+        dialog.present(page)
+        entry.grab_focus()
+
     def start_copy(_button: Any) -> None:
-        if not page.get_mapped() or busy or chooser is not None or not selected:
+        if not page.get_mapped() or busy or folder_dialog is not None or not selected or needs_link():
             return
         copy_status.set_text("Copying folders to HomeServer…")
         copy_status.set_visible(True)
         copy_numbers.set_text("")
         copy_numbers.set_visible(False)
 
-        def push() -> tuple[str, str]:
+        def push() -> tuple[str, str, bool]:
             receipt = _folder_request(PUSH_DOOR, {}, prompt_pin)
-            success = (_backup_receipt_ok(receipt, PUSH_DOOR) and receipt.get("outcome") == "ok"
-                       and not _common._refusal_signal(receipt))
-            return _copy_status(receipt), _copy_numbers(receipt) if success else ""
+            signal = _common._refusal_signal(receipt)
+            success = _backup_receipt_ok(receipt, PUSH_DOOR) and receipt.get("outcome") == "ok" and not signal
+            return _copy_status(receipt), _copy_numbers(receipt) if success else "", signal in _LINK_REQUIRED
 
-        def finished(result: tuple[str, str] | None) -> None:
-            sentence, numbers = result if result is not None else (_COPY_UNCONFIRMED, "")
+        def finished(result: tuple[str, str, bool] | None) -> None:
+            nonlocal relink_required
+            sentence, numbers, refused = result if result is not None else (_COPY_UNCONFIRMED, "", False)
+            if refused:
+                relink_required = True
             copy_status.set_text(sentence)
             copy_numbers.set_text(numbers)
             copy_numbers.set_visible(bool(numbers))
@@ -705,11 +856,12 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
         nonlocal record_generation
         record_generation += 1
         clear_record()
-        if chooser is not None:
-            chooser.force_close()
+        if folder_dialog is not None:
+            folder_dialog.force_close()
 
     choose.connect("clicked", open_chooser)
     copy.connect("clicked", start_copy)
+    link.connect("clicked", open_link)
     refresh_button.connect("clicked", refresh)
     page.connect("map", refresh)
     page.connect("unmap", unmapped)
