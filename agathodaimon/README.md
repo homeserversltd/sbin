@@ -15,21 +15,11 @@ agathodaimon gui launcher-cache --check|--apply
 agathodaimon exousia forgejo-credential --check|--apply
 ```
 
-For staff-path and forgejo-credential, `--apply` writes no receipt file: the
-stop answers its raw word, and a changed or failed apply sends one best-effort
-hyalos deed.
+For `staff-path` and `forgejo-credential`, `--apply` returns its result directly
+without writing a receipt file. An apply that makes a change or fails is logged
+on a best-effort basis.
 
-Fixture-only path/command overrides are environment variables:
-
-- Staff path: `CADUCEUS_STAFF_VENV` (default `/var/lib/caduceus/venv`).
-- Launcher cache: `CADUCEUS_LAUNCHER_HOME`, `CADUCEUS_LAUNCHER_CACHE_DIR`,
-  `CADUCEUS_LAUNCHER_REFRESH_SCRIPT`, and
-  `CADUCEUS_LAUNCHER_REFRESH_COMMAND`. Production refresh is run as `owner`
-  through sudo; setting the command override runs the fixture command directly
-  without sudo.
-- Forgejo credential mediation: `CADUCEUS_FORGEJO_FULCRUM_ROOT`,
-  `CADUCEUS_FORGEJO_ATTACHMENTS_ROOT`, `CADUCEUS_FORGEJO_OWNER_HOME`,
-  `CADUCEUS_FORGEJO_CREDENTIAL_STORE`, and Git's `GIT_CONFIG_SYSTEM`.
+The launcher cache refresh runs as `owner`.
 
 Forgejo remote/config observations and receipts never include credential
 values; the legacy credential-store path is checked and removed without reading

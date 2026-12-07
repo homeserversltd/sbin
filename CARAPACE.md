@@ -1,8 +1,8 @@
 # Agathodaimon carapace
 
-`python3 agathodaimon/carapace.py generate` derives the five generated profile
+`python3 agathodaimon/carapace.py generate` generates profile-specific
 `appliance.crossings.v1` files from source declarations. It reads
-`agathodaimon/sclerites.json`, the five files under `agathodaimon/defconfigs/`,
+`agathodaimon/sclerites.json`, the files under `agathodaimon/defconfigs/`,
 and each band owner's adjacent `index.json` `sclerite` declaration. It does not
 read the generated crossings as inputs. All profiles and output targets are
 prepared before writes; absent output files are created, while symlink and
@@ -38,8 +38,9 @@ and `workspace`) have feature and sclerite name `gtk4`; their crossing
 ownership follows the Caduceus GTK4 leaf,
 not the old `sway`, `pactl`, or `desktop` selections.
 
-The defconfigs explicitly select these profile features; declared implications
-and prerequisites add derived features without adding profile-band lists:
+The product defconfigs explicitly select features such as these; declared
+implications and prerequisites add derived features without adding
+profile-band lists:
 
 - `homeserver`: `thyrsus`, `kea`, `unbound`, `keyman`, `nas`, `pid2-unit`,
   `linker`, `transmission`, `tailscale`; gateway implications add `gateway`,
@@ -47,8 +48,6 @@ and prerequisites add derived features without adding profile-band lists:
   prerequisites.
 - `homesi`: `thyrsus`, `keyman`, `desktop`, `sway`, `pactl`, `gtk4`, `nmcli`,
   `local-ai`, `pid2-unit`.
-- `homeconsole`: `sway`, `pactl`, `desktop`, `nmcli`, `games`, `sddm`,
-  `console-restart`.
 - `hometv`: `sway`, `pactl`, `desktop`, `nmcli`, `gtk4`.
 
 `all` and `settings` are always on. `settings` owns the compositor-free
@@ -65,14 +64,12 @@ itself requires `kea`, `unbound`, and `nft`. `nas` requires `keyman`, and
 implies `pia`. PIA requires exactly one protocol choice, `openvpn` or
 `wireguard`; for product profiles the generator rejects empty or overlapping
 option memberships and checks the final closed feature set so explicitly or
-transitively selecting a nonchosen protocol is an error. Specula is the
-all-features exception. HomeServer selects `openvpn`, matching the
-existing `transmission/vpn/pia/index.json` `defaultProtocol`. `console-restart`
-requires either `sunshine` or `sddm`; HomeConsole selects `sddm` explicitly.
+transitively selecting a nonchosen protocol is an error. HomeServer selects
+`openvpn`, matching `defaultProtocol` in `transmission/vpn/pia/index.json`.
+`console-restart` requires either `sunshine` or `sddm`.
 
 `transmission` implies `games` as an explicit compatibility policy preserving
-the existing HomeServer games crossings. HomeConsole selects `games` directly
-for its ROM library and artwork. These are not physical package dependencies.
+the existing HomeServer games crossings. This is not a package dependency.
 
 `transmission/status` is owned by `transmission`; it is not globally selected under `all`. `face/badge`
 and `face/meter` are among the twelve `gtk4`-owned face leaves, not common `all`
@@ -80,7 +77,3 @@ observers. That status band is available only to profiles selecting its owning f
 honest-not-found where dispatch has no implementation; the internal
 Transmission bands are not exposed by the crossings. `samba` is likewise
 common observer surface.
-`specula` is generated from its defconfig with every declared feature selected;
-its protocol choice records HomeServer's default without narrowing the probe.
-It is the deliberately un-narrowed probe for unnamed appliances and monadic
-profiles, not a grant of private lab authority.

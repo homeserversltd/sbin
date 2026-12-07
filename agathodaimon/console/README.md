@@ -1,9 +1,9 @@
-# Arcadia OS owner console session
+# Owner console session
 
-This directory contains the Sway owner-session supervisor, bounded Sunshine
-and SDDM restart degrees, and stable-only branch query. The installed Wayland
-entry execs `/usr/local/sbin/agathodaimon/cli.py console session`; that one
-long-lived owner process supervises Sway. No SDDM configuration write is needed.
+The console supervises the owner's Sway session and exposes commands to restart
+Sunshine or SDDM and query the console's branch label. The Wayland entry point
+invokes `/usr/local/sbin/agathodaimon/cli.py console session`; that long-lived
+owner process supervises Sway without changing SDDM configuration.
 
 ## CLI surface
 

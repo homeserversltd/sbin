@@ -13,7 +13,7 @@ This toolkit provides professional-grade system administration scripts for HOMES
 - Security key management
 
 **Importance**: These scripts handle critical infrastructure operations. Issues can affect:
-- System initialization and configuration
+- System configuration
 - Certificate security and connectivity
 - Storage reliability and data access
 - Hardware validation and reliability testing
@@ -171,7 +171,7 @@ validate_device() {
 }
 ```
 
-**Configuration Access:** Caduceus is the sole writer of `/etc/appliance/config.json`; `/etc/appliance/config.factory` is a read-only birth fallback. Direct live readers use the canonical config, while the resolver selects canonical config first for consumers that need the fallback.
+**Configuration Access:** Caduceus is the sole writer of `/etc/appliance/config.json`; `/etc/appliance/config.factory` is a read-only factory default. Direct live readers use the canonical config, while the resolver selects canonical config first for consumers that need the fallback.
 ```bash
 # GOOD: Use the resolver for a NAS setting that may come from the factory fallback
 get_nas_base_path() {
@@ -183,18 +183,6 @@ get_nas_base_path() {
 ```
 
 `tailget` and `tailnetName` read `/etc/appliance/config.json` directly. `tailnetName` will not change the declared setting; use Caduceus settings for that.
-
-**Cross-Platform Considerations:**
-```bash
-# GOOD: Handle different Linux distributions
-if command -v apt-get >/dev/null 2>&1; then
-    apt-get install package
-elif command -v pacman >/dev/null 2>&1; then
-    pacman -S package
-else
-    echo "Warning: Unknown package manager" >&2
-fi
-```
 
 ## Testing Requirements
 
@@ -218,7 +206,7 @@ Include in your PR:
 
 ### Functional Tests
 - Generated SSL certificate: SUCCESS
-- Certificate installed correctly: VERIFIED
+- Nginx accepted the certificate: VERIFIED
 - Nginx restart successful: VERIFIED
 
 ### Error Handling Tests
@@ -349,7 +337,6 @@ We aim to review PRs within **1 week**. Simple bug fixes may be reviewed faster.
 - **Systemd**: Many scripts integrate with systemd services
 - **LUKS**: Storage scripts work with encrypted partitions
 - **Nginx**: Certificate scripts integrate with web server
-- **Keyman**: Security scripts may integrate with credential management
 
 ## Best Practices
 

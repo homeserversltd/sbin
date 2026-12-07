@@ -47,16 +47,13 @@ exporting a key or writing a log. On every profile but HomeServer it also report
 the root place. A nonzero HTTP response still establishes
 reachability; it does not establish authentication or readiness to merge.
 
-`new-tab`, with optional `display` in its payload, creates a private
-`cartridge-<id>` repository, seeds it from the public Test tab,
-and pushes its `main` branch. The directory must already exist and belong to
-its repository owner. The id is a lowercase slug of 2–40 letters, digits and
-hyphens. Read `repo_url`, `path`, `next`, `firstMissingSignal` and `attempt`.
-Activate the repository in Woodpecker and add its `FORGEJO_TOKEN` secret. When
-the first Release is ready, add the tab in your HomeServer: press +, choose Make
-one, and add `<owner>/cartridge-<id>`. The pipeline does not admit the tab. If a
-later step fails, the created repository and any local work remain; inspect
-`attempt` before trying again.
+`new-tab`, with optional `display` in its payload, creates a tab's source
+repository and pushes its initial `main` branch. The directory must already
+exist and belong to its repository owner. The id is a lowercase slug of 2–40
+letters, digits and hyphens. Read `repo_url`, `path`, `next`, `firstMissingSignal`
+and `attempt`. This command does not add the tab to HomeServer. If a later step
+fails, the created repository and any local work remain; inspect `attempt`
+before trying again.
 
 Privileged callers use the declared staff bands `thyrsus/propose`,
 `thyrsus/admit`, `thyrsus/forge-token`, `thyrsus/new-tab` and `thyrsus/forge`, with the ordinary
@@ -67,12 +64,6 @@ The four writing bands are administrative; the read is not. Credentials are
 read within the privileged crossing; Git itself runs as the repository owner.
 
 Every profile but HomeServer reads the root runtime place for Thyrsus operations; the owner place is
-for owner-plane readers. Keyman carries the Forgejo token at birth, not as a
-runtime copy for those profiles. The Git helper consumes an inherited pipe for one Git call;
+for owner-plane readers. The Git helper consumes an inherited pipe for one Git call;
 no secret environment variable or authenticated URL is written. Each deed emits
 one metadata line to `/var/log/appliance/appliance.log`; replies go only home.
-
-`CADUCEUS_ROOT` uses the staff's isolated config/profile coordinate
-for labelled scratch observations. Non-HomeServer token writes and reads use only the
-scratch-rooted runtime places. Real push, pull request, merge and live token
-storage require the real household and are not established by scratch proof.
