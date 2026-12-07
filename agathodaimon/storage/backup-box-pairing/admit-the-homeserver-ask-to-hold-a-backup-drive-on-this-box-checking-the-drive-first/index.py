@@ -105,12 +105,13 @@ def disk_census():
     return rows
 
 
-def mounted(row):
+def mounted(row, *, except_at=None):
     points = row.get("mountpoints") or []
     children = row.get("children") or []
     if not isinstance(points, list) or not isinstance(children, list):
         raise ValueError("nas-prefire-unavailable")
-    return any(points) or any(mounted(child) for child in children)
+    return (any(point and point != except_at for point in points)
+            or any(mounted(child, except_at=except_at) for child in children))
 
 
 def contains_root(row):
@@ -209,7 +210,8 @@ def choose_disk(device):
         return device
     candidates = [row for row in disks
                   if (row.get("rm") in (True, 1, "1") or row.get("tran") == "usb")
-                  and not mounted(row)]
+                  and not contains_root(row)
+                  and not mounted(row, except_at="/mnt/nas_backup")]
     if not candidates:
         raise ValueError("backup-pair-drive-absent")
     if len(candidates) > 1:
