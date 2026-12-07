@@ -6,7 +6,8 @@
     "profile-refresh",
     "sources-reseed",
     "profile-retire",
-    "service"
+    "service",
+    "schedule"
   ],
   "sclerite": {
     "name": "all",
