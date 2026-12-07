@@ -1,4 +1,4 @@
-"""Project a single Rebus command's reply onto the shared staff receipt."""
+"""Project a single Rebis command's reply onto the shared staff receipt."""
 from __future__ import annotations
 
 import json
@@ -38,7 +38,7 @@ def _status(value):
     running = value.get("tailscale_running")
     if (posture not in _POSTURES or (last is not None and last not in _POSTURES)
             or not isinstance(replay, bool) or not isinstance(running, bool)):
-        # Older Rebus builds don't report Tailscale. Don't display that as disconnected.
+        # Older Rebis builds don't report Tailscale. Don't display that as disconnected.
         return _receipt("status", "rebis-output-invalid")
     observed = {"posture": posture, "lastPosture": last, "replayNeeded": replay,
                 "tailscaleRunning": running}
@@ -80,7 +80,7 @@ def _toggle(command, code, value):
 
 def _cross(action, command):
     missing = _receipt(command, "rebis-binary-missing", final={"installed": False})
-    binary = shutil.which(os.environ.get("REBIS_BIN", "/usr/local/bin/rebus"))
+    binary = shutil.which(os.environ.get("REBIS_BIN", "/usr/local/bin/rebis"))
     if binary is None:
         return missing
     argv = [binary, command]
