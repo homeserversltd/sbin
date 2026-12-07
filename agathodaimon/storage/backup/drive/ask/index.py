@@ -121,6 +121,7 @@ def ask(request_route="/api/v1/storage/backup/pair/request",
         except KeymanExportError as error:
             if error.signal != MISSING_KEY:
                 raise
+        status = state = None
         if credential is not None:
             stored_mac = username.decode("ascii")
             token = credential.decode("ascii")
@@ -131,14 +132,13 @@ def ask(request_route="/api/v1/storage/backup/pair/request",
             status, state = post(host, port, status_route, body)
             wipe(body)
             body = None
-            if status == 200:
-                if proven_home is None:
-                    return {"ok": True, "state": state, "homeserver": {"ipv4": host, "port": port}}
-                if state == "accepted":
-                    raise ValueError("backup-pair-already-accepted")
+            if status == 200 and proven_home is None:
+                return {"ok": True, "state": state, "homeserver": {"ipv4": host, "port": port}}
+        # A proven drive ask can upgrade a folder link without replacing its key.
+        if credential is None or status != 200 or state != "accepted":
             wipe(credential)
-        credential = bytearray(secrets.token_urlsafe(48), "ascii")
-        new_pair(mac, credential, context)
+            credential = bytearray(secrets.token_urlsafe(48), "ascii")
+            new_pair(mac, credential, context)
         body = bytearray(json.dumps({"mac": mac, "hostname": socket.gethostname(),
                                      "credential_sha256": hashlib.sha256(credential).hexdigest(),
                                      **(extra_fields or {})}, separators=(",", ":")), "ascii")
