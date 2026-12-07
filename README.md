@@ -1,139 +1,56 @@
-# HOMESERVER System Administration Toolkit
+![sbin — The system administration toolkit behind your appliance](assets/hero.png)
 
-Professional-grade system administration scripts for the HOMESERVER digital sovereignty platform. This toolkit provides enterprise-level infrastructure management, security hardening, and hardware validation capabilities.
+# sbin
 
-## Overview
+**The system administration toolkit behind your HomeServer.** `sbin` holds the Python staff (`agathodaimon`) and shell utilities that manage certificates, Tailscale and DHCP configuration, transactional NAS storage setup, and hardware checks across Sovereign 3 appliances.
 
-The HOMESERVER platform requires sophisticated system administration tools to maintain its enterprise-grade infrastructure. These scripts provide the operational backbone for managing certificates, storage, networking, and hardware validation in production environments.
+## Why sbin exists
 
-## Scripts
+Ad-hoc admin scripts drift fast: one partial write leaves a broken Nginx file, two concurrent runs step on each other, and nobody knows what actually changed.
 
-### Configuration Management
-- **`factoryFallback.sh`** - Selects `/etc/appliance/config.json` first; uses `/etc/appliance/config.factory` only as a read-only fallback. It requires a JSON object with a `global` object and allows `tabs` to be absent or an object.
-- **`tailnetName`** - Reads the canonical appliance config and updates existing Nginx/certificate surfaces only for its declared tailnet. A different explicit value is refused; change it through Caduceus settings.
-- **`update-kea-dhcp.sh`** - Atomic Kea DHCP configuration update script with validation, backup, and rollback capabilities
+`sbin` puts every system change behind one disciplined contract. Preconditions are checked first, an exclusive lock prevents races, changes are written atomically with rollback support, and every run returns one structured receipt.
 
-### Website Restoration
-- **`fdwebsite --preserve-config`** - Preserves website themes only; appliance configuration is untouched.
+## How it works
 
-### Security & Certificates
-- **`sslKey.sh`** - Generate self-signed SSL certificates for nginx with Tailscale integration and cross-platform compatibility
-- **`siteSecretKey.sh`** - AES-256 encryption key management for secure client-server communications
-- **`createCertBundle.sh`** - Platform-specific certificate bundle creation for Windows, Android, ChromeOS, Linux, and macOS clients
+![How sbin runs a system change: Validate, Lock, Apply, Report](assets/how-it-works.png)
 
-### Storage & NAS Management
-- **`agathodaimon/storage/nas/setup`** - Root-only, transactional NAS provisioning staff operation; requests enter through Caduceus at `/api/v1/storage/nas/setup`.
-- **`agathodaimon/storage/disk-doors`** - Wipe-only disk utility. NAS provisioning and fixed-unit attachment are separate NAS staff operations.
+1. **Validate** — Check appliance configuration and preconditions before touching the system.
+2. **Lock** — Hold an exclusive run lock so concurrent operations never collide.
+3. **Apply** — Write configuration and storage changes atomically with rollback support.
+4. **Report** — Return one structured receipt recording what ran and what changed.
 
-### Hardware Testing & Validation
-- **`harddrive_test.sh`** - Comprehensive hard drive testing including badblocks, filesystem checks, and LUKS support
-- **`thermalTest.sh`** - Thermal abuse testing with CPU stress testing and temperature monitoring (fails at 100°C)
+## What's inside
 
-### Tailscale Integration
-- **`tailUp`** - Extract Tailscale login URLs for authentication URL generation
-- **`tailget`** - Extract the declared tailnet from `/etc/appliance/config.json` only
+### Configuration & networking
+- **`factoryFallback.sh`** — Reads `/etc/appliance/config.json` first, falling back to `/etc/appliance/config.factory` read-only if needed.
+- **`tailnetName`** — Updates Nginx and certificate surfaces only for the tailnet declared in appliance config; mismatched values are refused.
+- **`tailUp` / `tailget`** — Tailscale bring-up and status helpers.
 
-### Disaster Recovery (BackblazeTab B2)
-- **`agathodaimon/storage/backup/homeserver-backblaze-tab-b2-disaster-recovery.py`** - Standalone recovery for Backblaze B2 chunked backups. Reconstructs files into a local zip without requiring HOMESERVER or the Backblaze tab. Requires a chunk database (plain or `_chunk_database_backup_*.encrypted.db` from B2), the skeleton key (FAK), B2 key_id and application_key, and the bucket name.
+### Certificates & keys
+- **`sslKey.sh`** — Generates self-signed SSL certificates for Nginx with Tailscale integration.
+- **`siteSecretKey.sh`** — AES-256 encryption key management for local client-server communication.
+- **`createCertBundle.sh`** — Builds platform-specific certificate bundles for Windows, Android, ChromeOS, Linux, and macOS clients.
 
-### Forgejo Backup and Restore
-- **`agathodaimon/storage/backup/homeserver-forgejo-migrate.py`** - Full-instance backup and restore for Forgejo. **export:** stops forgejo.service, runs pg_dump for database `forgejo`, runs `forgejo dump` as user `git`, then starts the service; writes `forgejo_db_<timestamp>.sql` and `forgejo-dump-<timestamp>.zip` to the given output directory. **restore:** from local paths; stops the service, restores Postgres, extracts the dump zip into `/opt/forgejo`, chown git:git, starts the service, optional `forgejo doctor check --all`; requires `--yes`. **restore-from-b2:** download encrypted backup (zip + sql) from a Backblaze B2 bucket, decrypt with skeleton key (FAK), then run restore. Same encryption as Backblaze tab (salt `backblazetab_forgejo_backup_salt`). Use `--skeleton-key` or `--skeleton-key-file` (e.g. `/root/key/skeleton.key`) to provide the FAK from the HOMESERVER that created the backup. Requires root/sudo. The Backblaze tab can invoke export/restore via sudo with fixed paths.
+### Storage, hardware & recovery
+- **`agathodaimon/storage/nas/setup`** — Root-only, transactional NAS provisioning.
+- **`mountvault.sh` / `safe-nas-sync.sh` / `setupNAS.sh`** — Vault mounting and NAS sync helpers.
+- **`harddrive_test.sh` / `thermalTest.sh`** — Storage and thermal validation utilities.
+- **`fdwebsite --preserve-config`** — Restores website themes while leaving appliance configuration untouched.
 
-## Requirements
+## Part of the Sovereign 3
 
-- **Operating System**: Linux (tested on Arch Linux)
-- **Privileges**: Most scripts require root/sudo access
-- **Dependencies**: 
-  - `jq` for JSON processing
-  - `openssl` for certificate operations
-  - `cryptsetup` for LUKS operations
-  - `nginx` for web server operations
-  - `systemd` for service management
-  - `kea-dhcp4` for DHCP configuration validation
+`sbin` is part of the **Sovereign 3** appliance suite from **HOMESERVER LLC**:
 
-## Usage Examples
+- **[Coronatio](https://github.com/HOMESERVERSLTD/coronatio)** — The Rust front-door portal for your house
+- **[Harmonia](https://github.com/HOMESERVERSLTD/harmonia)** — Self-healing updates for appliances you own
+- **[Caduceus](https://github.com/HOMESERVERSLTD/caduceus)** — One verified control plane across web, CLI, and desktop
+- **[Keyman](https://github.com/HOMESERVERSLTD/keyman)** — Local-only credential vault with zero cloud accounts
+- **[Noesis](https://github.com/HOMESERVERSLTD/noesis)** — Private AI workbench running on your own hardware
+- **[Rebis](https://github.com/HOMESERVERSLTD/rebis)** — Fail-closed network posture for appliances on the road
+- **[Vault](https://github.com/HOMESERVERSLTD/vault)** — Encrypted NAS storage and VPN-isolated services
 
-### Generate SSL Certificate
-```bash
-sudo /usr/local/sbin/sslKey.sh
-```
-
-### NAS Provisioning
-Submit a root-only whole-disk device and `primary` or `backup` role through Caduceus at `/api/v1/storage/nas/setup`; the caller must obtain the owner's typed erasure confirmation. Disk initialization is destructive and returns per-step readbacks. Attach or detach the fixed NAS systemd units through Caduceus at `/api/v1/storage/nas/attach` and `/api/v1/storage/nas/detach`; these lifecycle actions do not provision or erase disks.
-
-### Test Hard Drive
-```bash
-sudo /usr/local/sbin/harddrive_test.sh /dev/sdb full
-```
-
-### Thermal Testing
-```bash
-sudo /usr/local/sbin/thermalTest.sh
-```
-
-### Update Kea DHCP Configuration
-```bash
-sudo /usr/local/sbin/agathodaimon/network/dhcp/update-kea-dhcp.sh /path/to/config.json
-```
-
-### BackblazeTab B2 Disaster Recovery
-```bash
-./agathodaimon/storage/backup/homeserver-backblaze-tab-b2-disaster-recovery.py \
-  --database_path /path/to/_chunk_database_backup_YYYYMMDD_HHMMSS.encrypted.db \
-  --skeleton_key "YOUR_FAK" \
-  --bucket_name "my_bucket" \
-  --key_id "YOUR_B2_KEY_ID" \
-  --application_key "YOUR_B2_APP_KEY" \
-  --output recovered_data.zip
-```
-
-### Forgejo Backup and Restore
-```bash
-# Export (writes forgejo_db_<timestamp>.sql and forgejo-dump-<timestamp>.zip to output dir)
-sudo /usr/local/sbin/agathodaimon/storage/backup/homeserver-forgejo-migrate.py export --output-dir /var/www/homeserver/premium/forgejo_export
-
-# Restore from local backup pair (--yes required; restore replaces the live instance)
-sudo /usr/local/sbin/agathodaimon/storage/backup/homeserver-forgejo-migrate.py restore \
-  --dump-zip /path/to/forgejo-dump-20260315_120000.zip \
-  --db-dump /path/to/forgejo_db_20260315_120000.sql \
-  --yes
-# Skip post-restore doctor check: add --no-doctor
-
-# Restore from B2: download encrypted backup, decrypt with skeleton key (FAK), then restore
-sudo /usr/local/sbin/agathodaimon/storage/backup/homeserver-forgejo-migrate.py restore-from-b2 \
-  --bucket-name my-bucket \
-  --backup-key forgejo-backups/2026-03-15_14-30-00/ \
-  --key-id YOUR_B2_KEY_ID \
-  --application-key YOUR_B2_APPLICATION_KEY \
-  --skeleton-key-file /root/key/skeleton.key \
-  --yes
-# Or use --skeleton-key "YOUR_FAK" instead of --skeleton-key-file
-```
-
-## Architecture
-
-These scripts are designed to integrate with the HOMESERVER platform's configuration management system:
-
-- **Configuration ownership**: Caduceus is the sole writer of `/etc/appliance/config.json`. `factoryFallback.sh` reads it first and may read `/etc/appliance/config.factory` as a read-only fallback; neither file is modified by the resolver. `tailget` and `tailnetName` read the canonical live config directly, so not every script uses the resolver.
-- **Logging**: Integrated with system logging and HOMESERVER-specific log files
-- **Error Handling**: Comprehensive error handling with rollback capabilities
-- **State Management**: Integration with HOMESERVER's state management system
-
-## Security Considerations
-
-- All scripts require appropriate privilege escalation
-- Certificate generation includes proper permission setting
-- LUKS operations include proper cleanup on failure
-- Configuration resolution accepts the baseline appliance object shape without legacy UI, CORS, version, or theme gates
-
-## Contributing
-
-This toolkit is designed for enterprise environments. Contributions should maintain the professional-grade quality and security standards expected in production infrastructure.
+Learn more at **[arpaservers.com](https://arpaservers.com)**.
 
 ## License
 
-GPL-3.0
-
-## Support
-
-For HOMESERVER platform support, refer to the main project documentation. These scripts are part of the core infrastructure and are maintained as part of the platform.
+`sbin` is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for the full terms.
