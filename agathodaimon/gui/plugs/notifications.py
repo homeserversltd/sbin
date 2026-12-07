@@ -4,12 +4,12 @@ from __future__ import annotations
 import json
 import re
 
-from pathlib import Path
 from datetime import datetime, timedelta, timezone
 import threading
 import urllib.error
 import urllib.request
 from typing import Any, Callable
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
 
 from ._attendance import GATE, PIN_REFUSALS
@@ -403,7 +403,8 @@ def _trust_fetch(server: str, renew: bool, prompt: Callable[[], str | None]) -> 
 
 def _profile() -> str:
     try:
-        return normalize_profile(json.loads(Path("/etc/appliance/profile.json").read_text(encoding="utf-8")).get("profile", ""))
+        profile = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
+        return normalize_profile(profile.get("profile", ""))
     except (OSError, ValueError, AttributeError):
         return ""
 

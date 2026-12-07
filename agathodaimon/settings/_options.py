@@ -8,6 +8,7 @@ from pathlib import Path
 
 from agathodaimon import _seat
 from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.settings import _shared
 
 
@@ -20,8 +21,8 @@ _POWER_PROFILE_LABELS = {"power-saver": "Power saver", "balanced": "Balanced", "
 
 def power_profiles() -> tuple[str | None, list[dict[str, str | bool]]]:
     # Do not start a stopped service just by opening Settings.
-    running, _, _ = _shared.command(["systemctl", "is-active", "--quiet", "power-profiles-daemon.service"])
-    if not running:
+    active = systemctl("is-active", "--quiet", "power-profiles-daemon.service", runner=_shared.run_command)
+    if active.returncode != 0:
         return None, []
     listed, text, _ = _shared.command(["powerprofilesctl", "list"])
     names = dict.fromkeys(re.findall(r"(?m)^[ \t]*\*?[ \t]*([a-z][a-z0-9-]*):[ \t]*$", text)) if listed else {}

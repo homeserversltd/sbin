@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.settings import _shared
 
 ROWS = ("browser", "mail", "calendar", "music", "video", "photos", "text_editor", "terminal", "file_manager", "archive_manager", "pdf_viewer")
@@ -51,11 +52,12 @@ def _environment(account):
     env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_RUNTIME_DIR=runtime,
                DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus", LANG="C.UTF-8")
-    command = ["systemctl", "--user", "show-environment"]
-    if os.geteuid() == 0:
-        command = ["/usr/sbin/runuser", "-u", account.pw_name, "--", *command]
+    def runner(argv):
+        command = ["/usr/sbin/runuser", "-u", account.pw_name, "--", *argv] if os.geteuid() == 0 else argv
+        return run(command, timeout=8, env=env)
+
     try:
-        result = run(command, timeout=8, env=env)
+        result = systemctl("--user", "show-environment", runner=runner)
         if result.returncode == 0:
             for line in result.stdout.splitlines():
                 key, sep, value = line.partition("=")

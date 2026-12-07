@@ -16,8 +16,8 @@ import sys
 from typing import Any, Sequence
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 
-SYSTEMCTL = "/usr/bin/systemctl"
 SSHD = "/usr/sbin/sshd"
 TEE = "/usr/bin/tee"
 INSTALL = "/usr/bin/install"
@@ -134,9 +134,8 @@ def _service_unit() -> tuple[str, list[list[str]]]:
     # alias merely because `systemctl status sshd` accepts it.
     commands: list[list[str]] = []
     for candidate in ("ssh.service", "sshd.service"):
-        command = [SYSTEMCTL, "show", "--property=FragmentPath", "--value", candidate]
-        commands.append(command)
-        result = _run(command)
+        result = systemctl("show", "--property=FragmentPath", "--value", candidate)
+        commands.append(list(result.args))
         if result.returncode == 0 and result.stdout.strip().startswith("/"):
             return candidate, commands
     raise Refusal("agathodaimon-ssh-exposure-service-missing")
@@ -146,11 +145,9 @@ def _service_readback(unit: str | None = None) -> tuple[dict[str, Any], list[lis
     resolution: list[list[str]] = []
     if unit is None:
         unit, resolution = _service_unit()
-    active_command = [SYSTEMCTL, "is-active", unit]
-    enabled_command = [SYSTEMCTL, "is-enabled", unit]
-    active = _run(active_command)
-    enabled = _run(enabled_command)
-    return {"requestedUnit": SSH_UNIT, "unit": unit, "active": active.stdout.strip() == "active", "activeState": active.stdout.strip() or "unknown", "enabled": enabled.stdout.strip() == "enabled", "enabledState": enabled.stdout.strip() or "unknown"}, [*resolution, active_command, enabled_command]
+    active = systemctl("is-active", unit)
+    enabled = systemctl("is-enabled", unit)
+    return {"requestedUnit": SSH_UNIT, "unit": unit, "active": active.stdout.strip() == "active", "activeState": active.stdout.strip() or "unknown", "enabled": enabled.stdout.strip() == "enabled", "enabledState": enabled.stdout.strip() or "unknown"}, [*resolution, list(active.args), list(enabled.args)]
 
 
 def _effective_readback() -> tuple[dict[str, str] | None, str, list[list[str]]]:

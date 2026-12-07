@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).parents[3]))
 
+from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings import _shared
 from agathodaimon.settings.display import backends, policy
 from agathodaimon._envelope import EnvelopeError, Request, attach, read
@@ -366,24 +367,13 @@ def _set_live(selected: Mapping[str, Any], name: str, field: str, value: str, re
 
 
 def _write_table(path: Path, payload: str) -> None:
-    import tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
-            temp = Path(stream.name)
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temp, mode)
-        if os.geteuid() == 0 and _shared.home() == _shared.OWNER_HOME:
-            owner = pwd.getpwnam(_shared.OWNER_USER)
-            os.chown(temp, owner.pw_uid, owner.pw_gid)
-        os.replace(temp, path)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
+    owner = None
+    if os.geteuid() == 0 and _shared.home() == _shared.OWNER_HOME:
+        account = pwd.getpwnam(_shared.OWNER_USER)
+        owner = (account.pw_uid, account.pw_gid)
+    atomic_replace(path, payload.encode("utf-8"), mode, owner)
 
 
 def _get_reply(settings: Mapping[str, Any], selected: Mapping[str, Any]) -> dict[str, Any]:

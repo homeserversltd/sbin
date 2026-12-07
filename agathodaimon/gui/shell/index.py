@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
 from agathodaimon.gui.plugs._attendance import GATE
 
@@ -116,7 +117,7 @@ PRODUCT_TITLES = {"hometv": "HomeTV", "homeconsole": "HomeConsole", "homeserver"
 
 def _app_title() -> str:
     try:
-        profile = json.loads(Path("/etc/appliance/profile.json").read_text(encoding="utf-8")).get("profile")
+        profile = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8")).get("profile")
     except (OSError, ValueError, AttributeError):
         profile = None
     return f"{PRODUCT_TITLES.get(normalize_profile(profile), 'Appliance')} Settings"

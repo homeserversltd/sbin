@@ -1,7 +1,6 @@
 """Relaunch settings processes older than the installed GUI seat, by hand."""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import pwd
@@ -10,6 +9,7 @@ import signal
 import time
 from pathlib import Path
 
+from agathodaimon._nidus.lock import held_dir
 from agathodaimon.face._shared import (
     FaceError, _is_live_owned_socket, _proc_sway_environments, _socket_path,
     _sway_command, _sway_json, owner_session_environment,
@@ -174,9 +174,7 @@ def relaunch() -> dict:
         if not candidates:
             return receipt
         # Lock the existing seat directory, not a state file, across concurrent presses.
-        seat_fd = os.open(GUI, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fcntl.flock(seat_fd, fcntl.LOCK_EX)
+        with held_dir("face-settings-relaunch", path=GUI):
             newest = _newest_file()
             ticks = os.sysconf("SC_CLK_TCK")
             boot_ns = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -217,8 +215,6 @@ def relaunch() -> dict:
                         os.close(parent_fd)
                     if fd is not None:
                         os.close(fd)
-        finally:
-            os.close(seat_fd)
     except KeyError:
         failure("owner-account-missing")
     except FaceError as error:

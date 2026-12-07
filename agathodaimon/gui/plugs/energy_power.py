@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import threading
 
+from agathodaimon._nidus.path import appliance_runtime_path
+
 from . import _common
 
 
@@ -70,7 +72,7 @@ def build_widget():
     values = {}
     busy = False
     last_read = None
-    tv = _common._json("/etc/appliance/profile.json").get("profile") in {"tv", "hometv"}
+    tv = _common._json(str(appliance_runtime_path("profile"))).get("profile") in {"tv", "hometv"}
     base_subtitles = {row: row.get_subtitle() for row in (*controls.values(), screen_readonly)}
     outcomes = {}
 

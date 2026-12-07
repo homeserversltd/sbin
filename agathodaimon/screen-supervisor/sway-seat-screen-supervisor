@@ -1,12 +1,20 @@
 #!/usr/bin/python3
-import fcntl
 import hashlib
 import json
 import os
 import select
 import signal
+import stat
 import subprocess
+import sys
 import time
+from pathlib import Path
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from agathodaimon._nidus.lock import LockUnavailable, held
+from agathodaimon._nidus.unit import systemctl
 
 SWAYMSG = "/usr/bin/swaymsg"
 WAYVNC = "/usr/bin/wayvnc"
@@ -238,9 +246,12 @@ def reconcile():
         return
     if FOLLOWER == "sunshine" and sunshine_output != target:
         try:
-            subprocess.run(
-                ["systemctl", "--user", "restart", "sunshine@screen.service"],
-                check=True, capture_output=True, text=True, timeout=15,
+            # screen/follow wraps this runner to enter the owner session and record argv.
+            systemctl(
+                "--user", "restart", "sunshine@screen.service",
+                runner=lambda argv: subprocess.run(
+                    argv, check=True, capture_output=True, text=True, timeout=15,
+                ),
             )
         except (OSError, subprocess.SubprocessError) as exc:
             report_error("Sunshine restart pending: " + type(exc).__name__)
@@ -308,7 +319,6 @@ def stop_on_signal(_signum, _frame):
 
 
 def main():
-    global last_compositor_success
     if FOLLOWER not in ("wayvnc", "sunshine", "none"):
         raise RuntimeError("screen-supervisor-follower-invalid")
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
@@ -317,20 +327,24 @@ def main():
     sway_socket = os.environ.get("SWAYSOCK")
     if not sway_socket:
         raise RuntimeError("SWAYSOCK-missing")
+    runtime = Path(runtime_dir)
+    metadata = runtime.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+        raise RuntimeError("screen-supervisor-runtime-directory-unsafe")
     session_key = hashlib.sha256(os.fsencode(sway_socket)).hexdigest()
-    lock_fd = os.open(
-        os.path.join(
-            runtime_dir,
-            "sway-seat-screen-supervisor-" + session_key + ".lock",
-        ),
-        os.O_CREAT | os.O_RDWR,
-        0o600,
-    )
+    lock_path = runtime / ("sway-seat-screen-supervisor-" + session_key + ".lock")
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(lock_fd)
-        return
+        with held(lock_path.name, path=lock_path, blocking=False):
+            supervise(sway_socket)
+    except LockUnavailable as error:
+        # Only contention is a successful no-op; report other lock failures.
+        if error.__context__ is None or isinstance(error.__context__, BlockingIOError):
+            return
+        raise
+
+
+def supervise(sway_socket):
+    global last_compositor_success
     signal.signal(signal.SIGTERM, stop_on_signal)
     signal.signal(signal.SIGINT, stop_on_signal)
     subscriber = None
@@ -380,7 +394,6 @@ def main():
     finally:
         stop_subscription(subscriber)
         stop_wayvnc()
-        os.close(lock_fd)
 
 
 if __name__ == "__main__":

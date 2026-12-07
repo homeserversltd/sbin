@@ -9,7 +9,6 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,6 +16,8 @@ from urllib.request import Request, urlopen
 
 from agathodaimon._nidus.path import runtime_root
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings._timezone_guard import require_timezone_change_allowed
 
 PROVIDER = "ip-api.com"
@@ -92,22 +93,8 @@ def read_state() -> dict[str, Any]:
 def atomic_write(value: dict[str, Any]) -> None:
     path = state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".household-time.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, indent=2, sort_keys=True)
-            stream.write("\n")
-            stream.flush()
-            os.fchmod(stream.fileno(), 0o644)
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        directory_fd = os.open(path.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    payload = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    atomic_replace(path, payload, 0o644, prefix=".household-time.", fsync_dir=True)
 
 
 def _base_state(previous: dict[str, Any]) -> dict[str, Any]:
@@ -185,10 +172,6 @@ def timedatectl() -> str:
     return os.environ.get("CADUCEUS_TIMEDATECTL_BIN", "timedatectl")
 
 
-def systemctl() -> str:
-    return os.environ.get("CADUCEUS_SYSTEMCTL_BIN", "systemctl")
-
-
 def timedatectl_readback() -> dict[str, Any]:
     result = _run([timedatectl(), "show", "-p", "NTPSynchronized", "-p", "NTP", "-p", "Timezone"])
     values: dict[str, str] = {}
@@ -229,7 +212,7 @@ def ensure_ntp() -> dict[str, Any]:
     ]
     candidates: list[tuple[str, str, bool]] = []
     for name, unit in providers:
-        listed = _run([systemctl(), "list-unit-files", unit, "--no-legend", "--no-pager"])
+        listed = systemctl("list-unit-files", unit, "--no-legend", "--no-pager")
         present = any(line.split(maxsplit=1)[0] == unit for line in listed.stdout.splitlines() if line.split())
         candidates.append((name, unit, present))
     selected = next((item for item in candidates if item[2]), None)
@@ -237,7 +220,7 @@ def ensure_ntp() -> dict[str, Any]:
         return receipt("ensure-ntp", ok=False, changed=False,
                        first_missing_signal="agathodaimon-household-time-ntp-provider-missing", providers=[name for name, _, _ in candidates])
     provider, unit, _ = selected
-    enable = _run([systemctl(), "enable", "--now", unit])
+    enable = systemctl("enable", "--now", unit)
     readback = timedatectl_readback()
     synchronized = _truth(readback["values"].get("NTPSynchronized"))
     return receipt(

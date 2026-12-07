@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable
 
 from agathodaimon._nidus.refusal import named_signal
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.settings import _options, _shared, _sway_overrides
 from agathodaimon.settings.display import backends
@@ -455,8 +456,9 @@ def _restore_charge_limit(path: Path, value: bool) -> None:
 
 
 def _reload_logind(receipt: _shared.Receipt) -> None:
-    ok, _ = _command(["systemctl", "kill", "-s", "HUP", "systemd-logind"], receipt)
-    if not ok:
+    result = systemctl("kill", "-s", "HUP", "systemd-logind", runner=_shared.run_command)
+    receipt.commands.append({"argv": result.args, "returncode": result.returncode})
+    if result.returncode != 0:
         raise ValueError("logind-reload-failed")
 
 

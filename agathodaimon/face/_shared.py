@@ -23,6 +23,7 @@ from typing import Any, Callable, Mapping, Sequence
 from agathodaimon import _load_trace
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.lib.receipts.index import emit
 
 OWNER_USER = "owner"
@@ -247,9 +248,6 @@ def _systemctl_environment_observed(
     account: pwd.struct_passwd, home: Path, runtime: Path,
     *, keys: Sequence[str] = ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER"),
 ) -> tuple[dict[str, str], bool]:
-    utility = shutil.which("systemctl")
-    if utility is None:
-        return {}, False
     environment = {
         "HOME": str(home), "USER": OWNER_USER, "LOGNAME": OWNER_USER,
         "PATH": os.environ.get("PATH", os.defpath), "XDG_RUNTIME_DIR": str(runtime),
@@ -259,9 +257,13 @@ def _systemctl_environment_observed(
     bus = runtime / "bus"
     if _is_live_owned_socket(bus, account, runtime):
         environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+
+    def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        command, outer = _runuser_command(argv, environment)
+        return nidus_run(command, timeout=2, env=outer)
+
     try:
-        command, outer = _runuser_command([utility, "--user", "show-environment"], environment)
-        result = nidus_run(command, timeout=2, env=outer)
+        result = systemctl("--user", "show-environment", runner=runner)
     except (OSError, subprocess.SubprocessError, FaceError):
         return {}, False
     if result.returncode != 0:
@@ -477,6 +479,10 @@ def owner_run(
         lambda: _owner_run(argv, environment, timeout=timeout),
         success=lambda result: isinstance(result, subprocess.CompletedProcess) and result.returncode == 0,
     )
+
+
+def _owner_systemctl(*args: str, environment: Mapping[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
+    return systemctl("--user", *args, runner=lambda argv: owner_run(argv, environment, timeout=timeout))
 
 
 def _root_process_run(
@@ -1103,9 +1109,6 @@ def _screenshot_process_environments(account: pwd.struct_passwd) -> list[tuple[s
 def _screenshot_systemd_environment(
     account: pwd.struct_passwd, runtime: Path,
 ) -> dict[str, str]:
-    systemctl = shutil.which("systemctl", path=os.environ.get("PATH", os.defpath))
-    if systemctl is None:
-        return {}
     environment = {
         "HOME": account.pw_dir, "USER": OWNER_USER, "LOGNAME": OWNER_USER,
         "PATH": os.environ.get("PATH", os.defpath), "XDG_RUNTIME_DIR": str(runtime),
@@ -1113,7 +1116,7 @@ def _screenshot_systemd_environment(
     bus = runtime / "bus"
     if _is_live_owned_socket(bus, account, runtime):
         environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
-    result = owner_run([systemctl, "--user", "show-environment"], environment, timeout=3)
+    result = _owner_systemctl("show-environment", environment=environment, timeout=3)
     if result.returncode != 0:
         return {}
     values: dict[str, str] = {}
@@ -2351,9 +2354,9 @@ def _component_chooser_launch(argv: list[str], environment: dict[str, str]):
 
 
 def _component_chooser_scope_state(environment: Mapping[str, str], *, timeout: float = 0.75) -> str:
-    result = owner_run(
-        ["systemctl", "--user", "show", "--property=ActiveState", "--value", _COMPONENT_CHOOSER_SCOPE],
-        environment, timeout=timeout,
+    result = _owner_systemctl(
+        "show", "--property=ActiveState", "--value", _COMPONENT_CHOOSER_SCOPE,
+        environment=environment, timeout=timeout,
     )
     state = result.stdout.strip()
     if result.returncode != 0 or state not in {"active", "inactive", "failed", "activating", "deactivating"}:
@@ -2505,8 +2508,8 @@ def _component_chooser_stop(
     def dispatch_finished() -> bool:
         return pending_launch is None or pending_launch.poll() is not None
 
-    stop = ["systemctl", "--user", "stop", _COMPONENT_CHOOSER_SCOPE]
-    result = owner_run(stop, environment, timeout=3)
+    stop = ("stop", _COMPONENT_CHOOSER_SCOPE)
+    result = _owner_systemctl(*stop, environment=environment, timeout=3)
     if result.returncode == 0 and dispatch_finished():
         return  # A blocking StopUnit job completed; this does not depend on a working show.
     if pending_launch is not None and pending_launch.poll() is None:
@@ -2517,11 +2520,11 @@ def _component_chooser_stop(
         except OSError:
             pass
     # If graceful stop stalls, finish the stop of this scope only, within the crossing's reserve.
-    owner_run(
-        ["systemctl", "--user", "kill", "--kill-whom=all", "--signal=SIGKILL", _COMPONENT_CHOOSER_SCOPE],
-        environment, timeout=1,
+    _owner_systemctl(
+        "kill", "--kill-whom=all", "--signal=SIGKILL", _COMPONENT_CHOOSER_SCOPE,
+        environment=environment, timeout=1,
     )
-    result = owner_run(stop, environment, timeout=2)
+    result = _owner_systemctl(*stop, environment=environment, timeout=2)
     if result.returncode == 0 and dispatch_finished():
         return
     _component_chooser_kill_scope_cgroup()

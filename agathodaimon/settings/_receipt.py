@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from agathodaimon import _deed
+from agathodaimon._nidus.write import atomic_replace
 
 
 class Receipt:
@@ -36,40 +36,15 @@ class Receipt:
         self.backup(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-        temporary: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as handle:
-                temporary = Path(handle.name)
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(temporary, mode)
-            os.replace(temporary, path)
-            directory_fd = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-            self.changed = True
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        atomic_replace(path, payload, mode, fsync_dir=True)
+        self.changed = True
         return True
 
     def rollback(self, path: Path, payload: bytes) -> None:
         if path.exists() and path.read_bytes() == payload:
             return
         mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-        temporary: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.rollback.", delete=False) as handle:
-                temporary = Path(handle.name); handle.write(payload); handle.flush(); os.fsync(handle.fileno())
-            os.chmod(temporary, mode); os.replace(temporary, path)
-            fd = os.open(path.parent, os.O_RDONLY)
-            try: os.fsync(fd)
-            finally: os.close(fd)
-        finally:
-            if temporary is not None: temporary.unlink(missing_ok=True)
+        atomic_replace(path, payload, mode, prefix=f".{path.name}.rollback.", fsync_dir=True)
 
     def restore_backups(self) -> None:
         for path, payload in reversed(list(self._saved.items())):

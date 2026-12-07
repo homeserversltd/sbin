@@ -8,6 +8,7 @@ from typing import Any, Sequence
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 
 SYSTEMCTL = "/usr/bin/systemctl"
 UNITS = (("smbd", "smbd.service"), ("nmbd", "nmbd.service"))
@@ -36,6 +37,10 @@ def _run(command: list[str], launch_signal: str) -> subprocess.CompletedProcess[
         raise ObservationFailure(launch_signal) from exc
 
 
+def _observe_unit(*args: str, launch_signal: str) -> subprocess.CompletedProcess[str]:
+    return systemctl(*args, runner=lambda argv: _run(list(argv), launch_signal))
+
+
 def _single_value(output: str, accepted: set[str], signal: str) -> str:
     values = [line.strip() for line in output.splitlines() if line.strip()]
     if len(values) != 1 or values[0] not in accepted:
@@ -44,9 +49,9 @@ def _single_value(output: str, accepted: set[str], signal: str) -> str:
 
 
 def _load_state(name: str, unit: str) -> str:
-    load_result = _run(
-        [SYSTEMCTL, "show", "--property=LoadState", "--value", unit],
-        f"agathodaimon-settings-samba-{name}-load-state-launch-failed",
+    load_result = _observe_unit(
+        "show", "--property=LoadState", "--value", unit,
+        launch_signal=f"agathodaimon-settings-samba-{name}-load-state-launch-failed",
     )
     if load_result.returncode != 0:
         raise ObservationFailure(
@@ -70,18 +75,18 @@ def _unit_status(name: str, unit: str) -> dict[str, Any]:
             "enabledState": "unknown",
         }
 
-    active_result = _run(
-        [SYSTEMCTL, "is-active", unit],
-        f"agathodaimon-settings-samba-{name}-active-state-launch-failed",
+    active_result = _observe_unit(
+        "is-active", unit,
+        launch_signal=f"agathodaimon-settings-samba-{name}-active-state-launch-failed",
     )
     active_state = _single_value(
         active_result.stdout,
         ACTIVE_STATES,
         f"agathodaimon-settings-samba-{name}-active-state-unusable",
     )
-    enabled_result = _run(
-        [SYSTEMCTL, "is-enabled", unit],
-        f"agathodaimon-settings-samba-{name}-enabled-state-launch-failed",
+    enabled_result = _observe_unit(
+        "is-enabled", unit,
+        launch_signal=f"agathodaimon-settings-samba-{name}-enabled-state-launch-failed",
     )
     enabled_state = _single_value(
         enabled_result.stdout,

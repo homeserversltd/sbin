@@ -18,11 +18,11 @@ _write_bytecode = sys.dont_write_bytecode
 sys.dont_write_bytecode = True
 try:
     from agathodaimon._envelope import EnvelopeError, attach, read
+    from agathodaimon._nidus.path import appliance_runtime_path
     from agathodaimon.settings.display import backends
 finally:
     sys.dont_write_bytecode = _write_bytecode
 
-PROFILE_PATH = Path("/etc/appliance/profile.json")
 DRM_ROOT = Path("/sys/class/drm")
 HDMI_CONNECTOR = re.compile(r"^card[0-9]+-(HDMI-[A-Za-z0-9-]+)$")
 OUTPUT_SUBSCRIPTION = '["output"]'
@@ -49,7 +49,7 @@ def _receipt(signal="none", *, observed=None, could_change_to=None, attempt=None
 
 def _profile_follower():
     try:
-        value = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+        value = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
     except OSError:
         return "none", "unavailable", "appliance-profile-unreadable"
     except (UnicodeError, ValueError):
