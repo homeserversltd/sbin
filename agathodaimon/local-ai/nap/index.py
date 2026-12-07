@@ -7,6 +7,7 @@ import os
 import pwd
 import subprocess
 import time
+from importlib import import_module
 from pathlib import Path
 
 from agathodaimon import _envelope
@@ -28,9 +29,19 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
             return {"ok": False, "firstMissingSignal": "nap-arguments-invalid"}
         dry_run = dry_run or requested_dry
         user_id = request.payload.get("user_id", user_id)
+    filter_spec = request.payload.get("filter") if request is not None else None
+    filter_arg = ""
+    if filter_spec is not None:
+        normalize_filter = import_module("agathodaimon.local-ai.nap.pass").normalize_filter
+        try:
+            filter_arg = json.dumps(normalize_filter(filter_spec), separators=(",", ":"))
+        except ValueError:
+            return {"ok": False, "firstMissingSignal": "nap-arguments-invalid",
+                    "judged": 0, "folded": 0, "stale": 0, "filtered": 0, "gist": 0}
     started = time.monotonic()
 
-    value = {"ok": False, "firstMissingSignal": "nap-account-pass-unavailable", "judged": 0, "folded": 0, "stale": 0, "gist": 0}
+    value = {"ok": False, "firstMissingSignal": "nap-account-pass-unavailable",
+             "judged": 0, "folded": 0, "stale": 0, "filtered": 0, "gist": 0}
     try:
         settings = json.loads((HERE.parent.parent / "defconfigs" / "local-ai-nap" / "profiles.json").read_text(encoding="utf-8"))
         profile = json.loads(_envelope.appliance_runtime_path("profile").read_text(encoding="utf-8"))["profile"]
@@ -45,7 +56,8 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
         gist_every = settings.get("gist_every", 0)
         if type(gist_every) is not int or gist_every < 0:
             raise ValueError("nap-arguments-invalid")
-        command = [str(python), str(HERE / "pass.py"), str(config), str(settings["similarity_floor"]), user_id or "", "dry" if dry_run else "write", str(gist_every)]
+        command = [str(python), str(HERE / "pass.py"), str(config), str(settings["similarity_floor"]),
+                   user_id or "", "dry" if dry_run else "write", str(gist_every), filter_arg]
         if os.geteuid() != identity.pw_uid:
             if os.geteuid() != 0:
                 raise ValueError("account-switch-requires-root")
@@ -59,7 +71,7 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
         value = reply
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    if not dry_run and (value.get("ok") is not True or any(value.get(k, 0) for k in ("judged", "folded", "stale", "gist"))):
+    if not dry_run and (value.get("ok") is not True or any(value.get(k, 0) for k in ("judged", "folded", "stale", "filtered", "gist"))):
         from agathodaimon._deed import send
         send("sbin", "nap", value.get("ok") is True, target="memory",
              duration_ms=int((time.monotonic() - started) * 1000))
@@ -81,7 +93,7 @@ def main(args=None):
                           "mutationPerformed": False}))
         return 2
     try:
-        request = _optional_request("dry_run", "user_id")
+        request = _optional_request("dry_run", "user_id", "filter")
     except UnicodeDecodeError:
         raise  # transport failure, as with the former read before parsing
     except ValueError:

@@ -17,12 +17,24 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
-logging.disable(logging.CRITICAL)
-os.environ["MEM0_TELEMETRY"] = "false"
-os.environ["NO_PROXY"] = "*"
-os.environ["no_proxy"] = "*"
-for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "OPENROUTER_API_KEY"):
-    os.environ.pop(key, None)
+def normalize_filter(spec):
+    if spec is None:
+        return None
+    if not isinstance(spec, dict):
+        raise ValueError("arguments-invalid")
+    normalized = {}
+    for key in ("drop_patterns", "drop_sources", "keep_patterns"):
+        value = spec.get(key)
+        if value is not None:
+            if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
+                raise ValueError("arguments-invalid")
+            normalized[key] = value
+    max_batch = spec.get("max_batch")
+    if max_batch is not None:
+        if type(max_batch) is not int or max_batch < 1:
+            raise ValueError("arguments-invalid")
+        normalized["max_batch"] = max_batch
+    return normalized
 
 
 def local_url(value):
@@ -90,6 +102,17 @@ def get_owned(item, user):
 def metadata(item):
     value = item.get("metadata")
     return value if isinstance(value, dict) else {}
+
+
+def matching_filter_rule(text, meta, spec):
+    text = text.casefold()
+    if any(pattern.casefold() in text for pattern in spec.get("keep_patterns", ())):
+        return None
+    sources = meta.get("source"), meta.get("channel")
+    for source in spec.get("drop_sources", ()):
+        if source in sources:
+            return source
+    return next((pattern for pattern in spec.get("drop_patterns", ()) if pattern.casefold() in text), None)
 
 
 def supported_action(action, older, newer):
@@ -161,7 +184,8 @@ def owned_add_rows(db, ceiling, client, collection, user, after=0, reverse=False
         del points  # Drop the raw page before requesting the next one.
 
 
-def gist_pending(memory, client, db, user, agent, counts, ceiling, dry_run, gists, gist_every):
+def gist_pending(memory, client, db, user, agent, counts, ceiling, dry_run, gists, gist_every,
+                 *, source_ceiling, filtered_ids):
     checkpoint = 0
     for _, _, item in owned_add_rows(db, ceiling, client, memory.collection_name, user, reverse=True):
         if item and metadata(item).get("kind") == "gist":
@@ -174,14 +198,14 @@ def gist_pending(memory, client, db, user, agent, counts, ceiling, dry_run, gist
                     checkpoint = max(checkpoint, row[0])
             break
     batch = []
-    for rowid, ident, item in owned_add_rows(db, ceiling, client, memory.collection_name, user, after=checkpoint):
-        if not item:
+    for rowid, ident, item in owned_add_rows(db, source_ceiling, client, memory.collection_name, user, after=checkpoint):
+        if not item or ident in filtered_ids:
             continue
         first = db.execute("SELECT min(rowid) FROM history WHERE event='ADD' AND memory_id=?", (ident,)).fetchone()[0]
         if first != rowid:
             continue
         meta = metadata(item)
-        if meta.get("kind") == "gist" or (not dry_run and meta.get("nap_judged") is not True):
+        if meta.get("kind") == "gist" or meta.get("nap_state") == "filtered" or (not dry_run and meta.get("nap_judged") is not True):
             continue
         batch.append(item)
         if len(batch) == gist_every:
@@ -211,7 +235,7 @@ def gist_pending(memory, client, db, user, agent, counts, ceiling, dry_run, gist
             batch = []
 
 
-def run(path, counts, floor, override, dry_run, marks, gists, gist_every):
+def run(path, counts, floor, override, dry_run, marks, gists, gist_every, filter_spec):
     config = read_config(path)
     user = (override or config["user_id"]).strip()
     if not user:
@@ -275,12 +299,36 @@ def run(path, counts, floor, override, dry_run, marks, gists, gist_every):
     oss = {**oss, "vector_store": {**store, "config": {**settings, "client": client}}}
     memory = Memory.from_config(oss)
     agent = config.get("agent_id")
+    max_batch = (filter_spec or {}).get("max_batch")
+    processed = 0
+    last_processed = 0
     for rowid, ident, item in owned_add_rows(db, ceiling, client, memory.collection_name, user):
-        if not item or metadata(item).get("kind") == "gist" or metadata(item).get("nap_judged") is True:
+        if not item:
+            continue
+        meta = metadata(item)
+        if meta.get("kind") == "gist" or meta.get("nap_judged") is True or meta.get("nap_state") == "filtered":
             continue
         first = db.execute("SELECT min(rowid) FROM history WHERE event='ADD' AND memory_id=?", (ident,)).fetchone()[0]
         if first != rowid:
             continue
+        if max_batch is not None and processed >= max_batch:
+            break
+        processed += 1
+        last_processed = rowid
+        if filter_spec:
+            rule = matching_filter_rule(item["memory"], meta, filter_spec)
+            if rule is not None:
+                excerpt = item["memory"][:160]
+                marks.append({"older_id": ident, "newer_id": ident, "older_text": excerpt, "newer_text": excerpt,
+                              "state": "filtered", "rule": rule, "score": 1.0})
+                if not dry_run:
+                    memory.update(
+                        ident,
+                        metadata={"nap_state": "filtered", "nap_filter_rule": rule, "nap_judged": True},
+                        expiration_date=(datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat(),
+                    )
+                counts["filtered"] += 1
+                continue
         candidates = memory.search(item["memory"], filters={"user_id": user}, top_k=10).get("results", [])
         if dry_run and client.absent_collection_attempted:
             raise ValueError("collection-absent")
@@ -298,7 +346,7 @@ def run(path, counts, floor, override, dry_run, marks, gists, gist_every):
                 continue
             # A fresh read sees any marks this pass has already written.
             other = get_owned(memory.get(other_id), user)
-            if not other or metadata(other).get("kind") == "gist" or metadata(other).get("nap_state") in ("folded", "stale"):
+            if not other or metadata(other).get("kind") == "gist" or metadata(other).get("nap_state") in ("folded", "stale", "filtered"):
                 continue
             if dry_run and any(mark["older_id"] == other_id for mark in marks):
                 continue
@@ -360,17 +408,31 @@ def run(path, counts, floor, override, dry_run, marks, gists, gist_every):
         item["metadata"] = {**metadata(item), "nap_judged": True}
         counts["judged"] += 1
     if gist_every > 0 and counts["unresolved"] == 0:
-        gist_pending(memory, client, db, user, agent, counts, ceiling, dry_run, gists, gist_every)
+        # Unlike write mode, a dry gist may read unjudged rows; honor its batch boundary too.
+        source_ceiling = last_processed if dry_run and max_batch is not None else ceiling
+        if source_ceiling:
+            filtered_ids = {mark["older_id"] for mark in marks if mark["state"] == "filtered"}
+            gist_pending(memory, client, db, user, agent, counts, ceiling, dry_run, gists, gist_every,
+                         source_ceiling=source_ceiling, filtered_ids=filtered_ids)
     db.close()
 
 
 def main():
-    counts = {"judged": 0, "folded": 0, "stale": 0, "gist": 0, "unresolved": 0, "decision_failures": {}}
+    logging.disable(logging.CRITICAL)
+    os.environ.update(MEM0_TELEMETRY="false", NO_PROXY="*", no_proxy="*")
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "OPENROUTER_API_KEY"):
+        os.environ.pop(key, None)
+
+    counts = {"judged": 0, "folded": 0, "stale": 0, "filtered": 0, "gist": 0, "unresolved": 0, "decision_failures": {}}
     marks = []
     gists = []
     try:
-        if len(sys.argv) != 6 or sys.argv[4] not in ("dry", "write"):
+        if len(sys.argv) not in (6, 7) or sys.argv[4] not in ("dry", "write"):
             raise ValueError("arguments-invalid")
+        try:
+            filter_spec = normalize_filter(json.loads(sys.argv[6])) if len(sys.argv) == 7 and sys.argv[6] else None
+        except json.JSONDecodeError as error:
+            raise ValueError("arguments-invalid") from error
         gist_every = int(sys.argv[5])
         if gist_every < 0:
             raise ValueError("arguments-invalid")
@@ -393,7 +455,7 @@ def main():
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as error:
                     raise ValueError("pass-already-running") from error
-                run(sys.argv[1], counts, floor, sys.argv[3], sys.argv[4] == "dry", marks, gists, gist_every)
+                run(sys.argv[1], counts, floor, sys.argv[3], sys.argv[4] == "dry", marks, gists, gist_every, filter_spec)
         ok = counts["unresolved"] == 0
         result = {"ok": ok, "dry_run": sys.argv[4] == "dry", "marks": marks, **counts}
         if sys.argv[4] == "dry":
@@ -407,7 +469,7 @@ def main():
             "arguments-invalid", "configuration-invalid", "configuration-unsupported", "owner-write-refused", "collection-absent", "user-scope-unavailable", "model-not-local", "store-not-local", "history-unavailable", "history-schema-unsupported", "native-config-unavailable", "pass-already-running", "model-response-invalid", "decisions-invalid", "gist-response-invalid", "gist-source-invalid"
         } else "nap-pass-failed"
         result = {"ok": False, "firstMissingSignal": signal, "errorType": type(error).__name__, "marks": marks, **counts}
-        if len(sys.argv) == 6 and sys.argv[4] == "dry":
+        if len(sys.argv) in (6, 7) and sys.argv[4] == "dry":
             result["gists"] = gists
         print(json.dumps(result, separators=(",", ":")))
         return 1
