@@ -18,12 +18,22 @@ _home = import_module("agathodaimon.storage.backup.local-folders.list.index")
 _LOCK = "/run/lock/box-sync-config.lock"
 
 
-def _result(signal="none", *, folders=None, changed=False, error=None):
+def _is_linked(root):
+    # Only the sealed file's metadata is needed; never open or export it here.
+    try:
+        return stat.S_ISREG((root / "vault/.keys/backup_pair.key").lstat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _result(signal="none", *, folders=None, changed=False, error=None, linked=False):
     folders = [] if folders is None else folders
     result = {"ok": signal == "none", "root": _home.HOME,
               "folders": folders, "fullPaths": [_home.full_path(path) for path in folders],
               "firstMissingSignal": signal,
               "mutationPerformed": changed}
+    if result["ok"]:
+        result["linked"] = linked
     if error is not None:
         result["error"] = error
     return result
@@ -50,14 +60,14 @@ def _selection(document):
 
 
 def _get():
-    _home.checked_runtime_root()
+    root = _home.checked_runtime_root()
     path = appliance_runtime_path("config")
     with _home.open_directory(path.parent) as parent_fd:
         _, document, _ = _read_config(parent_fd, path.name)
     folders = _selection(document).get("folders", [])
     if not isinstance(folders, list) or any(not _home.relative_parts(path) for path in folders):
         raise ValueError("stored folders are invalid")
-    return _result(folders=folders)
+    return _result(folders=folders, linked=_is_linked(root))
 
 
 def _validated_folders(folders):
@@ -112,6 +122,7 @@ def _set(folders):
         return _result("box-sync-folders-path-invalid")
     changed = False
     try:
+        root = _home.checked_runtime_root()
         path = appliance_runtime_path("config")
         # Take the feature lock first, then the lock shared by config writers.
         with _box_lock(), household_config_held(), _home.open_directory(path.parent) as parent_fd:
@@ -124,6 +135,7 @@ def _set(folders):
                                (metadata.st_uid, metadata.st_gid))
                 changed = True
                 os.fsync(parent_fd)
+        linked = _is_linked(root)
     except HouseholdConfigLockUnavailable:
         return _result("box-sync-folders-unavailable", changed=changed,
                        error="household-config-lock-unavailable")
@@ -139,7 +151,7 @@ def _set(folders):
         # The config is already committed; report the failed offer, not a rollback.
         return _result("box-sync-folders-unavailable", folders=selected, changed=changed,
                        error="hyalos-deed-unavailable")
-    return _result(folders=selected, changed=changed)
+    return _result(folders=selected, changed=changed, linked=linked)
 
 
 def _dispatch(payload):

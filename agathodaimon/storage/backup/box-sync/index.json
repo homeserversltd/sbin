@@ -1,4 +1,4 @@
 {
-  "children": ["folders", "push", "receive"],
+  "children": ["folders", "link", "push", "receive"],
   "sclerite": {"name": "all", "features": {}}
 }
