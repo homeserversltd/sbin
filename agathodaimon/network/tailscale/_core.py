@@ -23,14 +23,16 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
+from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import runtime_root
+from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import atomic_replace
 
 NOUN = "tailscale"
 TAILSCALE = "/usr/bin/tailscale"
 KEA_CONFIG = Path("/etc/kea/kea-dhcp4.conf")
 NGINX = "/usr/sbin/nginx"
-SYSTEMCTL = "/usr/bin/systemctl"
 MAX_BYTES = 32 * 1024 * 1024
 KEY_PATTERN = re.compile(r"^tskey-(auth|client)-[A-Za-z0-9-]+$")
 NAME_PATTERN = re.compile(r"^[a-z0-9-]{1,63}$")
@@ -129,41 +131,22 @@ def _safe_request(request: Request) -> Request:
     )
 
 
-def _kill_process_group(process: subprocess.Popen[str]) -> None:
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    process.communicate()
+def _run_group(argv: Sequence[str], timeout: float, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    return nidus_run(argv, input=stdin, timeout=timeout, encoding="utf-8", errors="replace", kill_group=True)
 
 
 def _run(argv: Sequence[str], timeout: float, *, stdin: str | None = None) -> subprocess.CompletedProcess[str] | None:
     try:
-        process = subprocess.Popen(
-            list(argv), stdin=subprocess.PIPE if stdin is not None else None,
-            text=True, encoding="utf-8", errors="replace",
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-        )
+        return _run_group(argv, timeout, stdin)
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def _reload_nginx() -> subprocess.CompletedProcess[str] | None:
     try:
-        stdout, stderr = process.communicate(input=stdin, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_process_group(process)
-        return None
+        return unit.systemctl("reload", "nginx", runner=lambda argv: _run_group(argv, timeout=30))
     except (OSError, subprocess.SubprocessError):
-        try:
-            _kill_process_group(process)
-        except BaseException:
-            pass
         return None
-    except BaseException:
-        try:
-            _kill_process_group(process)
-        except BaseException:
-            pass
-        raise
-    return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
 
 
 def _status(timeout: float = 8) -> tuple[dict[str, Any] | None, str]:
@@ -616,30 +599,22 @@ def _fsync_directory(path: Path) -> None:
         os.close(fd)
 
 
-def _write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    while view:
-        written = os.write(fd, view)
-        if written <= 0:
-            raise OSError("short durable write")
-        view = view[written:]
+def _replace_file(path: Path, temp: Path, data: bytes, image: Image, owned: set[Path] | None) -> None:
+    # Reserve the exact seat listed in the transaction's rollback inventory.
+    # Nidus owns its own private byte stage, so a collision here still refuses.
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    if owned is not None:
+        owned.add(temp)
+    os.close(fd)
+    atomic_replace(path, data, stat.S_IMODE(image.mode), (image.uid, image.gid), prefix=f"{temp.name}.")
+    temp.unlink()
+    _fsync_directory(path.parent)
 
 
 def _atomic_write(path: Path, temp: Path, data: bytes, image: Image, owned: set[Path] | None = None) -> None:
     if image.kind != "file":
         raise Refused("tailscale-tailnet-write-seat-refused")
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    if owned is not None:
-        owned.add(temp)
-    try:
-        os.fchown(fd, image.uid, image.gid)
-        os.fchmod(fd, stat.S_IMODE(image.mode))
-        _write_all(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(temp, path)
-    _fsync_directory(path.parent)
+    _replace_file(path, temp, data, image, owned)
 
 
 def _restore(path: Path, image: Image, restore_temp: Path | None = None, owned: set[Path] | None = None) -> None:
@@ -678,18 +653,7 @@ def _restore(path: Path, image: Image, restore_temp: Path | None = None, owned: 
             path.unlink()
     if restore_temp is None:
         raise Refused("tailscale-tailnet-restore-temporary-unplanned")
-    fd = os.open(restore_temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    if owned is not None:
-        owned.add(restore_temp)
-    try:
-        os.fchown(fd, image.uid, image.gid)
-        os.fchmod(fd, stat.S_IMODE(image.mode))
-        _write_all(fd, image.data or b"")
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(restore_temp, path)
-    _fsync_directory(path.parent)
+    _replace_file(path, restore_temp, image.data or b"", image, owned)
 
 
 def _house_ca_module() -> Any:
@@ -1016,7 +980,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
         except Exception:
             errors.append("tailscale-tailnet-rollback-inventory-failed")
         test = _run([NGINX, "-t"], 20)
-        reload = _run([SYSTEMCTL, "reload", "nginx"], 30)
+        reload = _reload_nginx()
         reload_ok = reload is not None and reload.returncode == 0
         if not reload_ok:
             errors.append("tailscale-tailnet-nginx-rollback-reload-failed")
@@ -1250,7 +1214,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             raise Refused("tailscale-tailnet-nginx-validation-failed")
         stage = "nginx-reload"
         stages.append("nginx-reload")
-        reloaded = _run([SYSTEMCTL, "reload", "nginx"], 30)
+        reloaded = _reload_nginx()
         if reloaded is None or reloaded.returncode != 0:
             raise Refused("tailscale-tailnet-nginx-reload-failed")
         stage = "tls-readback"

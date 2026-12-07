@@ -1,14 +1,16 @@
 """Keep the selected provider tunnel and forwarded peer port alive."""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import signal
+import stat
 import threading
 import time
-from typing import Any, Mapping
+from contextlib import ExitStack, contextmanager
+from typing import Any, Iterator, Mapping
 
+from agathodaimon._nidus.lock import held
 from agathodaimon.transmission import runtime as rt
 
 _POLL_INTERVAL = 1
@@ -90,32 +92,36 @@ def _failure(value: dict[str, Any], failure: Exception, rung: str) -> None:
               ["provider tunnel", "provider state"], "report-hold-failure", {"ok": False})
 
 
-def _take_hold_lock() -> None:
+@contextmanager
+def _take_hold_lock() -> Iterator[None]:
     path = rt.runtime_path(f"{rt.STATE_DIR}/hold.lock")
-    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    directory = rt._open_absolute_dir(rt.STATE_DIR)
+    directory = rt._open_absolute_dir(rt.STATE_DIR, create=True, trusted=True)
     try:
-        fd = os.open(path.name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
-                     0o600, dir_fd=directory)
+        # Keep the old lock inode for an already-running hold. The shared
+        # file lock opens by path, so refuse unsafe directory/file seats first.
+        try:
+            info = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+                raise OSError("unsafe-transmission-hold-lock-file")
+        with held("transmission-hold", path=path, blocking=False):
+            yield
     finally:
         os.close(directory)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.fchmod(fd, 0o600)
-    except BaseException:
-        os.close(fd)
-        raise
-    # Keep the non-inheritable descriptor open until the hold process exits.
 
 
 def dispatch(request: Any) -> dict[str, Any]:
-    try:
-        _take_hold_lock()
-    except (OSError, rt.TransmissionError):
-        owns_lock = False
-    else:
-        owns_lock = True
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_take_hold_lock())
+        except (OSError, rt.TransmissionError):
+            return _dispatch(request, owns_lock=False)
+        return _dispatch(request, owns_lock=True)
 
+
+def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
     result = rt.receipt()
     result["tripMarkerWritten"] = False
     stop = threading.Event()

@@ -11,12 +11,16 @@ import secrets
 import stat
 import subprocess
 import sys
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterator, Sequence, cast
 
 from agathodaimon._envelope import EnvelopeError
+from agathodaimon._nidus import unit
+from agathodaimon._nidus.lock import held_dir
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.network.dhcp._manager import DhcpError, DhcpManager
 
 DEFAULT_POLICY = Path("/etc/unbound/unbound.conf.d/agathodaimon-child-policy.conf")
@@ -27,7 +31,6 @@ HOME_ZONES = ("home.arpa.", "home.local.", "168.192.in-addr.arpa.", "10.in-addr.
 CHECKCONF = Path("/usr/sbin/unbound-checkconf")
 NFT = Path("/usr/sbin/nft")
 UNBOUND_CONTROL = Path("/usr/sbin/unbound-control")
-SYSTEMCTL = Path("/bin/systemctl")
 MAX_INPUT_BYTES = 8192
 MAX_FILE_BYTES = 1024 * 1024
 MAX_OUTPUT_BYTES = 131072
@@ -717,6 +720,11 @@ def _validate_unbound(path: Path, runner: Callable[[list[str]], tuple[bool, str,
     return ok, error
 
 
+def _reload_unbound(runner: Callable[[list[str]], tuple[bool, str, str]]) -> tuple[bool, str, str]:
+    # The shared unit dispatcher passes the injected runner's result through.
+    return cast(tuple[bool, str, str], unit.reload("unbound", runner=cast(unit.CommandRunner, runner)))
+
+
 def _validate_nft(path: Path, runner: Callable[[list[str]], tuple[bool, str, str]]) -> tuple[bool, str]:
     ok, _output, error = runner([str(NFT), "-c", "-f", str(path)])
     return ok, error
@@ -761,23 +769,21 @@ def _ensure_nft_parent(nft_path: Path, policy_path: Path) -> None:
         os.close(fd)
 
 
-def _lock_parents(paths: Sequence[Path]) -> dict[str, int]:
-    result: dict[str, int] = {}
-    try:
+@contextmanager
+def _lock_parents(paths: Sequence[Path]) -> Iterator[dict[str, int]]:
+    with ExitStack() as stack:
+        result: dict[str, int] = {}
         for parent in sorted({str(path.parent) for path in paths}):
-            fd = _open_directory(Path(parent))
-            try:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            except Exception:
-                os.close(fd)
-                raise
-            result[parent] = fd
-        return result
-    except Exception:
-        for fd in result.values():
-            os.close(fd)
-        raise
+            directory = Path(parent)
+            if not directory.is_absolute() or ".." in directory.parts:
+                raise FirewallRefused("firewall-path-invalid")
+            anchor = _open_directory(directory.parent)
+            stack.callback(os.close, anchor)
+            # Preserve the no-follow walk for every ancestor. Nidus opens the
+            # last component relative to the pinned ancestor and locks it.
+            seat = Path(f"/proc/self/fd/{anchor}") / directory.name if directory.name else directory
+            result[parent] = stack.enter_context(held_dir(f"firewall-parent:{parent}", path=seat))
+        yield result
 
 
 def _file_xattrs(fd: int) -> tuple[tuple[str, bytes], ...]:
@@ -848,15 +854,6 @@ def _same_snapshot(left: FileImage, right: FileImage, *, semantic: bool = False)
     return semantic or left.identity == right.identity
 
 
-def _write_all(fd: int, payload: bytes) -> None:
-    view = memoryview(payload)
-    while view:
-        count = os.write(fd, view)
-        if count <= 0:
-            raise OSError("firewall-file-short-write")
-        view = view[count:]
-
-
 def _create_temp(path: Path, parent_fd: int, payload: bytes, metadata: os.stat_result | None,
                  xattrs: tuple[tuple[str, bytes], ...]) -> str:
     if len(payload) > MAX_FILE_BYTES:
@@ -864,32 +861,40 @@ def _create_temp(path: Path, parent_fd: int, payload: bytes, metadata: os.stat_r
     for _attempt in range(10):
         name = f".{path.name}.firewall-{secrets.token_hex(8)}"
         try:
-            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                         NEW_FILE_MODE, dir_fd=parent_fd)
+            reservation = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                                  dir_fd=parent_fd)
             break
         except FileExistsError:
             continue
     else:
         raise FirewallRefused("firewall-temp-create-refused")
     try:
-        if metadata is not None:
+        os.close(reservation)
+        atomic_replace_at(parent_fd, name, payload, 0o600, prefix=f".{path.name}.firewall-")
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        try:
             current = os.fstat(fd)
-            if (current.st_uid, current.st_gid) != (metadata.st_uid, metadata.st_gid):
-                os.fchown(fd, metadata.st_uid, metadata.st_gid)
-            os.fchmod(fd, stat.S_IMODE(metadata.st_mode))
-            for key, value in xattrs:
-                os.setxattr(fd, key, value)
-        else:
-            os.fchmod(fd, NEW_FILE_MODE)
-        _write_all(fd, payload)
-        if metadata is not None:
-            os.utime(fd, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
-        os.fsync(fd)
-    except Exception:
-        os.close(fd)
-        os.unlink(name, dir_fd=parent_fd)
+            if (not stat.S_ISREG(current.st_mode) or stat.S_IMODE(current.st_mode) != 0o600
+                    or current.st_uid != os.geteuid() or current.st_nlink != 1):
+                raise FirewallRefused("firewall-temp-create-refused")
+            if current.st_size != len(payload):
+                raise OSError("firewall-file-short-write")
+            if metadata is not None:
+                if (current.st_uid, current.st_gid) != (metadata.st_uid, metadata.st_gid):
+                    os.fchown(fd, metadata.st_uid, metadata.st_gid)
+                os.fchmod(fd, stat.S_IMODE(metadata.st_mode))
+                for key, value in xattrs:
+                    os.setxattr(fd, key, value)
+                os.utime(fd, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+            else:
+                os.fchmod(fd, NEW_FILE_MODE)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except BaseException:
+        with suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=parent_fd)
         raise
-    os.close(fd)
     return name
 
 
@@ -909,6 +914,15 @@ def _stage_validate(path: Path, parent_fd: int, payload: bytes, source: FileImag
 
 def _fsync_parent(parent_fd: int) -> None:
     os.fsync(parent_fd)
+
+
+def _place_existing_inode(parent_fd: int, stage: str, name: str, *, replace: bool) -> None:
+    # Nidus synced the bytes in the stage. Move that exact inode after the CAS
+    # check so its xattrs, timestamp and identity all arrive with the content.
+    if replace:
+        os.rename(stage, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    else:
+        os.link(stage, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
 
 
 def _install(path: Path, parent_fd: int, payload: bytes | None, source: FileImage) -> FileImage:
@@ -936,12 +950,9 @@ def _install(path: Path, parent_fd: int, payload: bytes | None, source: FileImag
         staged_image = _snapshot(Path(temporary), parent_fd)
         if not _same_snapshot(_snapshot(path, parent_fd), source):
             raise FirewallRefused("firewall-file-cas-conflict")
-        if source.exists:
-            os.replace(temporary, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-            renamed = True
-        else:
-            os.link(temporary, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
-            renamed = True
+        _place_existing_inode(parent_fd, temporary, path.name, replace=source.exists)
+        renamed = True
+        if not source.exists:
             os.unlink(temporary, dir_fd=parent_fd)
         _fsync_parent(parent_fd)
         installed = _snapshot(path, parent_fd)
@@ -978,10 +989,8 @@ def _restore(path: Path, parent_fd: int, source: FileImage, installed: FileImage
     try:
         if not _same_snapshot(_snapshot(path, parent_fd), installed):
             return "refused-identity-content-metadata-changed"
-        if current.exists:
-            os.replace(temporary, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-        else:
-            os.link(temporary, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
+        _place_existing_inode(parent_fd, temporary, path.name, replace=current.exists)
+        if not current.exists:
             os.unlink(temporary, dir_fd=parent_fd)
         _fsync_parent(parent_fd)
         restored = _snapshot(path, parent_fd)
@@ -1495,7 +1504,7 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
             raise FirewallRefused(error if error != "none" else "firewall-nft-apply-refused")
         live_changed = True
         if policy_installed:
-            ok, _output, error = runner([str(SYSTEMCTL), "reload", "unbound"])
+            ok, _output, error = _reload_unbound(runner)
             reload_attempted = True
             if not ok:
                 raise FirewallRefused(error if error != "none" else "firewall-unbound-reload-refused")
@@ -1570,7 +1579,7 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
             live_ok = False
         if policy_installed or reload_attempted:
             try:
-                reload_ok, _output, _error = runner([str(SYSTEMCTL), "reload", "unbound"])
+                reload_ok, _output, _error = _reload_unbound(runner)
                 rollback_reload = bool(reload_ok)
             except Exception:
                 rollback_reload = False
@@ -1689,8 +1698,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
             raise FirewallRefused("firewall-owned-path-invalid")
         wan_if = _wan_interface(base_firewall_path)
         _ensure_nft_parent(nft_path, policy_path)
-        parents = _lock_parents([policy_path, nft_path])
-        try:
+        with _lock_parents([policy_path, nft_path]) as parents:
             policy_image, nft_image, policies, doh_resolvers, global_zones, revision = _read_images(
                 policy_path, nft_path, parents, unbound_config_path, wan_if, runner,
             )
@@ -1912,9 +1920,6 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                 **{key: value for key, value in transaction.items()
                                    if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
             raise FirewallRefused("firewall-action-invalid")
-        finally:
-            for fd in reversed(list(parents.values())):
-                os.close(fd)
     except Exception as exc:
         if isinstance(exc, FirewallRefused):
             signal = str(exc)

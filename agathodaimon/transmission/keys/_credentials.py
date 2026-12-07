@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import os
 import pwd
-import secrets
 import stat
 from typing import Any
 
+from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.transmission import runtime as rt
 
 _CONFIG = "/etc/transmission-daemon/settings.json"
@@ -93,24 +93,8 @@ def _read_settings(parent_fd: int) -> tuple[dict[str, Any], tuple[int, int]]:
             os.close(file_fd)
 
 
-def _remove_owned_stage(parent_fd: int, name: str | None,
-                        identity: tuple[int, int] | None) -> None:
-    if name is None or identity is None:
-        return
-    try:
-        info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-        if (stat.S_ISREG(info.st_mode)
-                and (info.st_dev, info.st_ino) == identity):
-            os.unlink(name, dir_fd=parent_fd)
-    except OSError:
-        pass
-
-
 def seed_daemon_credentials() -> dict[str, Any]:
     parent_fd = None
-    stage_fd = None
-    stage_name = None
-    stage_identity = None
     target_identity = None
     settings = None
     username = None
@@ -153,44 +137,27 @@ def seed_daemon_credentials() -> dict[str, Any]:
         username = None
         password = None
 
-        stage_name = ".settings.json." + str(os.getpid()) + "." + secrets.token_hex(12) + ".tmp"
         try:
-            stage_fd = os.open(
-                stage_name,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
-                0o600, dir_fd=parent_fd,
-            )
-            stage_stat = os.fstat(stage_fd)
-            stage_identity = (stage_stat.st_dev, stage_stat.st_ino)
-            os.fchown(stage_fd, daemon_user.pw_uid, daemon_user.pw_gid)
-            os.fchmod(stage_fd, 0o600)
-            stage_stat = os.fstat(stage_fd)
-            if (stage_stat.st_uid != daemon_user.pw_uid
-                    or stage_stat.st_gid != daemon_user.pw_gid
-                    or stat.S_IMODE(stage_stat.st_mode) != 0o600):
-                _error("transmission-daemon-stage-unsafe")
-            view = memoryview(serialized)
-            try:
-                while view:
-                    written = os.write(stage_fd, view)
-                    if written <= 0:
-                        _error("transmission-daemon-stage-write-failed")
-                    view = view[written:]
-            finally:
-                view.release()
-            os.fsync(stage_fd)
-            os.close(stage_fd)
-            stage_fd = None
-            try:
-                current = os.stat(_CONFIG_NAME, dir_fd=parent_fd, follow_symlinks=False)
-            except OSError:
-                _error("transmission-daemon-settings-changed")
-            if (not stat.S_ISREG(current.st_mode)
-                    or (current.st_dev, current.st_ino) != target_identity):
-                _error("transmission-daemon-settings-changed")
-            os.replace(stage_name, _CONFIG_NAME, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-            published = True
+            with rt._replacement_stage(parent_fd, _CONFIG_NAME) as stage_fd:
+                owner = (daemon_user.pw_uid, daemon_user.pw_gid)
+                atomic_replace_at(stage_fd, _CONFIG_NAME, serialized, 0o600, owner)
+                stage_stat = os.stat(_CONFIG_NAME, dir_fd=stage_fd, follow_symlinks=False)
+                if (not stat.S_ISREG(stage_stat.st_mode)
+                        or (stage_stat.st_uid, stage_stat.st_gid) != owner
+                        or stat.S_IMODE(stage_stat.st_mode) != 0o600):
+                    _error("transmission-daemon-stage-unsafe")
+                if stage_stat.st_size != len(serialized):
+                    _error("transmission-daemon-stage-write-failed")
+                try:
+                    current = os.stat(_CONFIG_NAME, dir_fd=parent_fd, follow_symlinks=False)
+                except OSError:
+                    _error("transmission-daemon-settings-changed")
+                if (not stat.S_ISREG(current.st_mode)
+                        or (current.st_dev, current.st_ino) != target_identity):
+                    _error("transmission-daemon-settings-changed")
+                # Move the verified 0600 inode after, not before, the CAS.
+                os.rename(_CONFIG_NAME, _CONFIG_NAME, src_dir_fd=stage_fd, dst_dir_fd=parent_fd)
+                published = True
             os.fsync(parent_fd)
         except rt.TransmissionError as failure:
             if published:
@@ -207,13 +174,7 @@ def seed_daemon_credentials() -> dict[str, Any]:
             "firstMissingSignal": "none",
         }
     finally:
-        if stage_fd is not None:
-            try:
-                os.close(stage_fd)
-            except OSError:
-                pass
         if parent_fd is not None:
-            _remove_owned_stage(parent_fd, stage_name, stage_identity)
             try:
                 os.close(parent_fd)
             except OSError:

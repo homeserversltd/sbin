@@ -6,10 +6,8 @@ import os
 import re
 import stat
 import subprocess
-import tempfile
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -18,7 +16,8 @@ from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import identity_locked, household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.refusal import Refusal
-from agathodaimon._nidus.write import write, WriteError
+from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import WriteError, atomic_replace_at, write
 
 DEFAULT = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts'
 MAX_SOURCE = 64 * 1024 * 1024
@@ -207,7 +206,6 @@ def change_sources(verb, url):
     lock = household_config_held()
     lock.__enter__()
     directory = None
-    tmp = None
     try:
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         original = path.read_bytes()
@@ -227,32 +225,19 @@ def change_sources(verb, url):
             sources = [entry for entry in sources if entry['url'] != url]
         encoded = splice_lists(text, sources).encode('utf-8')
         document(encoded.decode('utf-8'))
-        fd, name = tempfile.mkstemp(prefix='.config-adblock-', dir=path.parent)
-        tmp = Path(name)
-        with os.fdopen(fd, 'wb') as handle:
-            os.fchown(handle.fileno(), info.st_uid, info.st_gid)
-            os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode))
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
         if path.read_bytes() != original:
             raise OSError('config changed concurrently')
-        os.replace(tmp, path)
-        tmp = None
-        os.fsync(directory)
+        atomic_replace_at(directory, path.name, encoded, stat.S_IMODE(info.st_mode),
+                          (info.st_uid, info.st_gid), prefix='.config-adblock-', fsync_dir=True)
         if read_sources() != sources:
             raise OSError('config readback mismatch')
         return sources, True
     finally:
         try:
-            if tmp is not None:
-                tmp.unlink(missing_ok=True)
+            if directory is not None:
+                os.close(directory)
         finally:
-            try:
-                if directory is not None:
-                    os.close(directory)
-            finally:
-                lock.__exit__(None, None, None)
+            lock.__exit__(None, None, None)
 
 
 def digest(sources):
@@ -311,8 +296,7 @@ def verify():
 
 
 def _run(argv):
-    return subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          text=True, timeout=60, check=False)
+    return nidus_run(argv, timeout=60, discard_stdout=True, discard_stderr=True)
 
 
 @identity_locked

@@ -20,6 +20,7 @@ from urllib.request import Request as UrlRequest, urlopen
 from agathodaimon import _deed, _load_trace
 from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import identity_locked
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.refusal import Refusal
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
@@ -58,7 +59,6 @@ class DhcpManager:
     """Read and mutate Kea DHCP state through the preserved atomic updater."""
 
     CONFIG_PATH = Path("/etc/kea/kea-dhcp4.conf")
-    APPLIANCE_CONFIG_PATH = Path("/etc/appliance/config.json")
     LEASES_PATH = "/api/v1/network/dhcp/leases"
     SERVICE = "kea-dhcp4-server"
 
@@ -71,7 +71,8 @@ class DhcpManager:
         now: Callable[[], float] = time.time,
     ) -> None:
         self.config_path = Path(config_path or os.environ.get("CADUCEUS_DHCP_CONFIG", self.CONFIG_PATH))
-        self.appliance_config_path = Path(os.environ.get("CADUCEUS_APPLIANCE_CONFIG", self.APPLIANCE_CONFIG_PATH))
+        override = os.environ.get("CADUCEUS_APPLIANCE_CONFIG")
+        self.appliance_config_path = Path(override) if override is not None else appliance_runtime_path("config")
         # Kept as a constructor compatibility argument; updates no longer invoke a script.
         self._command_runner = command_runner or self._run
         self._now = now

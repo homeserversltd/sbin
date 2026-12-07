@@ -11,6 +11,7 @@ from typing import Any, Sequence
 
 from agathodaimon import _load_trace
 from agathodaimon._nidus.lock import IDENTITY_LOCK, held, identity_lock_path
+from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.network.dhcp._manager import DhcpError, DhcpManager, normalize_mac
 from agathodaimon.network.dns._manager import DnsError, DnsManager
 from agathodaimon.lib.receipts import emit
@@ -68,9 +69,7 @@ class IdentityClaimCoordinator:
         self.journal_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.journal_dir / f"{request_key}.json"
         payload = {"schema": "caduceus.staff.network.identity.preimage.v1", "dhcp": dhcp_preimage, "dns_base64": base64.b64encode(dns_preimage).decode("ascii") if dns_preimage is not None else None}
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        os.replace(temporary, path)
+        atomic_replace(path, json.dumps(payload, sort_keys=True).encode("utf-8"), 0o600)
         return path
 
     def _rollback(self, dhcp_preimage: dict[str, Any], dns_preimage: bytes | None) -> dict[str, Any]:

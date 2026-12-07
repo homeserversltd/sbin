@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import re
-import signal
 import stat
 import subprocess
 import sys
@@ -18,6 +17,8 @@ from urllib.parse import urlsplit
 
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
 from agathodaimon._nidus.refusal import Refusal
+from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import atomic_replace
 
 MAX_INPUT_BYTES = 64 * 1024
 MAX_CONFIG_BYTES = 8 * 1024 * 1024
@@ -368,56 +369,28 @@ def _atomic_replace(
     on_replace: Callable[[Path], None] | None = None,
     owned_changed_targets: set[Path] | None = None,
 ) -> None:
-    fd = os.open(stage, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    try:
-        os.fchown(fd, uid, gid)
-        os.fchmod(fd, mode)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(stage, target)
+    # Leave the predeclared OpenSSL/restore seat in the transaction inventory.
+    # Nidus writes the target; this caller owns the stage and the rollback ledger.
+    fd = os.open(stage, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("certificate staging seat is not regular")
+        atomic_replace(target, stream.read(), mode, (uid, gid))
     if owned_changed_targets is not None:
         owned_changed_targets.add(target)
-    if on_replace is not None:
-        on_replace(target)
-    _fsync_directory(target.parent)
-
-
-def _kill_process_group(process: subprocess.Popen[str]) -> None:
     try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    process.communicate()
+        if on_replace is not None:
+            on_replace(target)
+    finally:
+        stage.unlink()
+    _fsync_directory(target.parent)
 
 
 def _run(argv: Sequence[str], timeout: float, *, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str] | None:
     try:
-        process = subprocess.Popen(
-            list(argv), text=True, encoding="utf-8", errors="replace",
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=None if env is None else dict(env), start_new_session=True,
-        )
+        return nidus_run(argv, timeout=timeout, env=env, encoding="utf-8", errors="replace", kill_group=True)
     except (OSError, subprocess.SubprocessError):
         return None
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_process_group(process)
-        return None
-    except (OSError, subprocess.SubprocessError):
-        try:
-            _kill_process_group(process)
-        except BaseException:
-            pass
-        return None
-    except BaseException:
-        try:
-            _kill_process_group(process)
-        except BaseException:
-            pass
-        raise
-    return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
 
 
 def _refresh_restore(
@@ -480,8 +453,7 @@ def _refresh_restore(
                     failures.append(str(path))
                     continue
                 _write_new(temp, original.data or b"", stat.S_IMODE(original.mode), original.uid, original.gid, owned=owned_temporaries)
-                os.replace(temp, path)
-                _fsync_directory(path.parent)
+                _atomic_replace(temp, path, stat.S_IMODE(original.mode), original.uid, original.gid)
         except Exception:
             failures.append(str(path))
     for path in sorted((p for p in all_paths if images.get(p, Image(False)).kind == "directory"), key=lambda item: (-len(item.parts), str(item))):
@@ -666,11 +638,8 @@ def refresh_legacy_certificate(
             anchor_image = _safe_target(anchor)
             certificate_bytes, _certificate_meta = _read_regular(CERT_DIR / "cert.pem", "cert-refresh-certificate-readback-failed")
             _write_new(trust_stage, certificate_bytes, 0o644, 0, 0, owned=owned_temporaries)
-            os.replace(trust_stage, anchor)
-            mutation = True
-            owned_changed_targets.add(anchor)
-            record_path_change(anchor)
-            _fsync_directory(TRUST_ANCHORS)
+            _atomic_replace(trust_stage, anchor, 0o644, 0, 0, on_replace=record_path_change,
+                            owned_changed_targets=owned_changed_targets)
             before_tree = {path: _image(path) for path in _walk_tree(TRUST_CERTS)}
             before_tree[TRUST_CERTS] = _image(TRUST_CERTS)
             stage = "update-system-trust"

@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
-import fcntl
 import hashlib
 import ipaddress
 import json
@@ -22,6 +21,9 @@ import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
+from agathodaimon._nidus import unit, write as nidus_write
+from agathodaimon._nidus.lock import LockUnavailable, held_dir
+from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
 
 SCHEMA = "caduceus.household.tls.v1"
@@ -59,19 +61,33 @@ def house_ca_lock():
     """One house-ca mutation at a time, locked on the state directory itself (no new file)."""
     directory = state_path().parent
     directory.mkdir(parents=True, exist_ok=True)
-    fd = os.open(directory, os.O_RDONLY)
-    try:
+    with contextlib.ExitStack() as stack:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
+            stack.enter_context(held_dir("house-ca", path=directory, blocking=False))
+        except LockUnavailable as error:
+            cause = error.__context__
+            if isinstance(cause, OSError) and not isinstance(cause, BlockingIOError):
+                raise cause from None
             raise RuntimeError("agathodaimon-house-ca-busy") from error
         yield
-    finally:
-        os.close(fd)
 
 
 def _run(command: list[str], timeout=None) -> subprocess.CompletedProcess[str]:
     return nidus_run(command, check=True, timeout=timeout)
+
+
+def _reload_nginx() -> subprocess.CompletedProcess[str]:
+    def run_reload(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        # Keep PATH-based runners for this stop unless the shared override is set.
+        binary = argv[0] if os.environ.get("CADUCEUS_SYSTEMCTL_BIN") else Path(argv[0]).name
+        return _run([binary, *argv[1:]], timeout=30)
+
+    return unit.systemctl("reload", "nginx", runner=run_reload)
+
+
+def _profile_path() -> Path:
+    override = os.environ.get("CADUCEUS_APPLIANCE_PROFILE_PATH")
+    return Path(override) if override else appliance_runtime_path("profile")
 
 
 def _fingerprint(path: Path, encoding: str = "pem") -> str:
@@ -88,7 +104,7 @@ def _not_after(path: Path) -> str:
 
 def _profile() -> str:
     from agathodaimon.carapace import normalize_profile
-    path = _path("CADUCEUS_APPLIANCE_PROFILE_PATH", "/etc/appliance/profile.json")
+    path = _profile_path()
     try:
         profile = json.loads(path.read_text())
         if isinstance(profile, dict):
@@ -103,7 +119,7 @@ def _profile() -> str:
 def _csr_identity() -> tuple[str, list[str]]:
     """Read this body's CSR claim from its appliance declaration."""
     profile: dict[str, Any] = {}
-    path = _path("CADUCEUS_APPLIANCE_PROFILE_PATH", "/etc/appliance/profile.json")
+    path = _profile_path()
     if path.is_file():
         try:
             value = json.loads(path.read_text())
@@ -188,8 +204,8 @@ def _make_root(directory: Path, ca: Path, key: Path) -> None:
         _run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", str(temporary_key), "-out", str(temporary_ca), "-days", "3650", "-sha256", "-config", str(config)])
         temporary_key.chmod(0o600)
         temporary_ca.chmod(0o644)
-        os.replace(temporary_key, key)
-        os.replace(temporary_ca, ca)
+        nidus_write.atomic_replace(key, temporary_key.read_bytes(), 0o600)
+        nidus_write.atomic_replace(ca, temporary_ca.read_bytes(), 0o644)
     finally:
         config.unlink(missing_ok=True)
         temporary_key.unlink(missing_ok=True)
@@ -599,7 +615,7 @@ def _bridge_browser(module: Path) -> tuple[int | None, bool]:
             temporary = module.with_name(f".{module.name}.{os.urandom(16).hex()}.new")
             temporary.symlink_to("pkcs11/p11-kit-trust.so")
             try:
-                os.replace(temporary, module)
+                temporary.rename(module)  # Move a symlink inode, not its target's bytes.
             finally:
                 temporary.unlink(missing_ok=True)
             return 0, True
@@ -874,7 +890,7 @@ def trust_install(
                 temporary.chmod(0o644)
                 if _assert_ca_only(temporary) != root_fingerprint:
                     raise RuntimeError("agathodaimon-cert-bundle-fingerprint-mismatch")
-                os.replace(temporary, target)
+                nidus_write.atomic_replace(target, temporary.read_bytes(), 0o644)
                 anchor_changed = True
             finally:
                 temporary.unlink(missing_ok=True)
@@ -1081,7 +1097,6 @@ def _nginx_location(path: str, upstream: str, proxy_include: Path, read_timeout:
 
 
 def _hestia_seat() -> dict[str, Any] | None:
-    from agathodaimon._nidus.path import appliance_runtime_path
     seat_id = "hestia.portal.v1"
     try:
         data = json.loads((appliance_runtime_path("seats") / (seat_id + ".json")).read_text())
@@ -1310,8 +1325,6 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
             skipped_fields=skipped_fields,
         )
 
-    from agathodaimon._nidus import write as nidus_write
-
     central = [(directory / "00-hestia-http.conf", HESTIA_HTTP.encode()),
                (snippets / "tls.conf", HESTIA_TLS.encode()),
                (snippets / "proxy.conf", HESTIA_PROXY.encode())]
@@ -1344,7 +1357,7 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
                 return
             _run(["nginx", "-t"], timeout=30)
         try:
-            result = _run(["systemctl", "reload", "nginx"], timeout=30)
+            result = _reload_nginx()
             if rollback:
                 state["rollback_reloaded"] = True
             else:
@@ -1522,14 +1535,8 @@ def state_commit(transition: dict[str, Any], *, dry_run: bool = False) -> dict[s
 def _write_state(existing: dict[str, Any]) -> None:
     path = state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".state.")
-    try:
-        with os.fdopen(fd, "w") as stream:
-            json.dump(existing, stream, indent=2, sort_keys=True)
-            stream.write("\n")
-        os.replace(name, path)
-    finally:
-        Path(name).unlink(missing_ok=True)
+    data = (json.dumps(existing, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    nidus_write.atomic_replace(path, data, 0o600, prefix=".state.")
 
 
 def _portal_route_preflight(portal: str, upstream: str | None, tailnet_port: Any, locations: Any, max_body_size: Any = None, read_timeout: Any = None, notes: dict[str, Any] | None = None, aliases: Sequence[str] | None = None, require_tailnet_name: bool = True) -> tuple[dict[str, Any], str | None]:
@@ -1663,7 +1670,7 @@ def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict
             vhost_preimage = (vhost.read_bytes(), vhost.stat().st_mode & 0o777)
             os.replace(vhost, aside)
         _run(["nginx", "-t"], timeout=30)
-        _run(["systemctl", "reload", "nginx"], timeout=30)
+        _reload_nginx()
         children.append({"child": failed, "ok": True})
         failed = "dns_withdraw"
         for label in labels:
@@ -1709,8 +1716,7 @@ def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict
         rollback_errors = []
         for path, (payload, mode) in leaf_preimages.items():
             try:
-                path.write_bytes(payload)
-                path.chmod(mode)
+                nidus_write.atomic_replace(path, payload, mode)
             except OSError as rollback:
                 rollback_errors.append(str(rollback))
         for label in reversed(removed_labels):
@@ -1725,10 +1731,9 @@ def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict
                 if aside.exists():
                     os.replace(aside, vhost)
                 else:
-                    vhost.write_bytes(vhost_preimage[0])
-                    vhost.chmod(vhost_preimage[1])
+                    nidus_write.atomic_replace(vhost, *vhost_preimage)
                 _run(["nginx", "-t"], timeout=30)
-                _run(["systemctl", "reload", "nginx"], timeout=30)
+                _reload_nginx()
             except Exception as rollback:
                 rollback_errors.append(str(rollback))
         return _receipt("portal_retire", changed=bool(rollback_errors), ok=False, firstMissingSignal="agathodaimon-portal-retire-child-failed", portal=portal, failed_child=failed, child_signal=str(error), rollback_errors=rollback_errors, children=children)

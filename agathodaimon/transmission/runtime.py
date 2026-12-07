@@ -14,13 +14,16 @@ import stat
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator, Mapping, Sequence, cast
 
 from agathodaimon._envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
+from agathodaimon._nidus import unit as nidus_unit
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root as nidus_runtime_root
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.lib.keyman_export.index import (
     MISSING_KEY, PREFLIGHT_UNOBSERVABLE, KeymanExportError,
     _export as _keyman_export, export_credential,
@@ -35,7 +38,6 @@ NS_ADDRESS = "192.168.2.2/24"
 NS_GATEWAY = "192.168.2.1"
 NS_ADDRESS_ONLY = "192.168.2.2"
 DNS_PATH = "/etc/netns/vpn/resolv.conf"
-CONFIG_PATH = "/etc/appliance/config.json"
 HOLD_UNIT = "hold-port-forward@{}.service"
 NATIVE_UNIT = "transmissionVPN.service"
 STATE_DIR = "/run/agathodaimon/transmission"
@@ -46,6 +48,7 @@ KEYMAN = "/vault/keyman/keyman"
 _KEY_EXPORT_TIMEOUT = 15.0
 _KEY_EXPORT_POLL_INTERVAL = 0.05
 IP = "/usr/sbin/ip"
+# Kept for the existing down, rollback-stop and keys callers outside this lane.
 SYSTEMCTL = "/usr/bin/systemctl"
 SYSCTL = "/usr/sbin/sysctl"
 NFT = "/usr/sbin/nft"
@@ -63,6 +66,21 @@ class TransmissionError(Exception):
         self.signal_name = signal_name
         self.step = step
         self.detail = dict(detail or {})
+
+
+def _config_coordinate() -> str:
+    # Keep the appliance coordinate in receipts; read_regular pins it inside
+    # its selected root itself rather than mapping a rooted path twice.
+    try:
+        return str(Path("/") / appliance_runtime_path("config").relative_to(nidus_runtime_root()))
+    except ValueError:
+        raise TransmissionError("transmission-scratch-root-invalid", "scratch-root") from None
+
+
+def __getattr__(name: str) -> Any:
+    if name == "CONFIG_PATH":
+        return _config_coordinate()
+    raise AttributeError(name)
 
 
 def now_utc() -> str:
@@ -206,7 +224,7 @@ def run(argv: list[str] | tuple[str, ...], *, input_data: bytes | None = None,
         raise TransmissionError("transmission-command-unavailable", step) from None
 
 
-def _open_absolute_dir(path: str) -> int:
+def _open_absolute_dir(path: str, *, create: bool = False, trusted: bool = False) -> int:
     parts = Path(path).parts
     if not parts or parts[0] != "/" or any(part in {".", ".."} for part in parts):
         raise OSError("unsafe-directory")
@@ -218,13 +236,31 @@ def _open_absolute_dir(path: str) -> int:
     else:
         base = str(root)
         tail = Path(mapped).relative_to(root).parts
+        if create:
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
     flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+
+    def require_trusted(fd: int) -> None:
+        if trusted:
+            info = os.fstat(fd)
+            if info.st_uid not in {0, os.geteuid()} or info.st_mode & 0o022:
+                raise OSError("unsafe-directory")
+
     fd = os.open(base, flags)
     try:
+        require_trusted(fd)
         for part in tail:
-            child = os.open(part, flags, dir_fd=fd)
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                with suppress(FileExistsError):
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+            require_trusted(fd)
         return fd
     except BaseException:
         os.close(fd)
@@ -265,40 +301,45 @@ def read_regular(path: str, maximum: int = 1024 * 1024) -> tuple[bytes, os.stat_
         os.close(fd)
 
 
-def write_atomic(path: str, data: bytes, mode: int = 0o600) -> tuple[int, int]:
-    target = runtime_path(path)
-    parent_path = str(Path(path).parent)
-    parent = runtime_path(parent_path)
-    os.makedirs(parent, mode=0o755, exist_ok=True)
-    parent_fd = _open_absolute_dir(parent_path)
-    name = Path(path).name
-    temp = f".{name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
-    fd = None
+@contextmanager
+def _replacement_stage(parent_fd: int, name: str) -> Iterator[int]:
+    """Private, fd-pinned stage for callers that must inspect the inode before placing it."""
+    stage = f".{name}.{secrets.token_hex(12)}.tmp"
+    os.mkdir(stage, 0o700, dir_fd=parent_fd)
+    fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
     try:
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                     | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
-                     mode, dir_fd=parent_fd)
-        os.fchmod(fd, mode)
-        if _scratch_root() is None and os.geteuid() == 0:
-            os.fchown(fd, 0, 0)
-        view = memoryview(data)
-        while view:
-            written = os.write(fd, view)
-            view = view[written:]
-        os.fsync(fd)
-        identity = os.fstat(fd)
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise OSError("unsafe-replacement-stage")
+        try:
+            yield fd
+        finally:
+            with suppress(OSError):
+                os.unlink(name, dir_fd=fd)
+            with suppress(OSError):
+                current = os.stat(stage, dir_fd=parent_fd, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
+                    os.rmdir(stage, dir_fd=parent_fd)
+    finally:
         os.close(fd)
-        fd = None
-        os.replace(temp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+
+
+def write_atomic(path: str, data: bytes, mode: int = 0o600) -> tuple[int, int]:
+    runtime_path(path)
+    parent_path = str(Path(path).parent)
+    parent_fd = _open_absolute_dir(parent_path, create=True)
+    name = Path(path).name
+    try:
+        owner = (0, 0) if _scratch_root() is None and os.geteuid() == 0 else None
+        with _replacement_stage(parent_fd, name) as stage_fd:
+            atomic_replace_at(stage_fd, name, data, mode, owner)
+            identity = os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
+            # safe_unlink consumes this inode identity, not an observation of
+            # whichever file happens to occupy the live name after placement.
+            os.rename(name, name, src_dir_fd=stage_fd, dst_dir_fd=parent_fd)
         os.fsync(parent_fd)
         return identity.st_dev, identity.st_ino
     finally:
-        if fd is not None:
-            os.close(fd)
-        try:
-            os.unlink(temp, dir_fd=parent_fd)
-        except FileNotFoundError:
-            pass
         os.close(parent_fd)
 
 
@@ -375,7 +416,7 @@ def _provider_band_metadata(provider: str) -> dict[str, Any]:
 
 def _read_appliance_config() -> dict[str, Any]:
     try:
-        raw, _metadata = read_regular(CONFIG_PATH, 4 * 1024 * 1024)
+        raw, _metadata = read_regular(_config_coordinate(), 4 * 1024 * 1024)
         value = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         raise TransmissionError("transmission-portal-config-read-failed", "portal-row") from None
@@ -1629,9 +1670,20 @@ def portal_port() -> int:
     return port
 
 
+def _unit_command(action: str, name: str, *, timeout: float, step: str) -> subprocess.CompletedProcess[bytes]:
+    # Preserve the scratch command mapping, byte output and step-specific
+    # failures. Nidus supplies argv and returns the runner's result unchanged.
+    def invoke(argv: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
+        return run(list(argv), timeout=timeout, step=step)
+
+    return cast(subprocess.CompletedProcess[bytes], nidus_unit.systemctl(
+        action, name, text=False, timeout=timeout, runner=cast(nidus_unit.CommandRunner, invoke),
+    ))
+
+
 def unit_state(unit: str, *, step: str = "unit-state-readback") -> str:
     try:
-        result = run([SYSTEMCTL, "is-active", unit], timeout=30, step=step)
+        result = _unit_command("is-active", unit, timeout=30, step=step)
     except TransmissionError:
         raise TransmissionError("transmission-unit-state-unreadable", step) from None
     try:
@@ -1652,7 +1704,7 @@ def unit_active(unit: str, *, step: str = "unit-state-readback") -> bool:
 
 
 def start_unit(unit: str, step: str) -> None:
-    result = run([SYSTEMCTL, "start", unit], timeout=180, step=step)
+    result = _unit_command("start", unit, timeout=180, step=step)
     if result.returncode != 0:
         raise TransmissionError("transmission-unit-start-failed", step)
     if not unit_active(unit, step=step + "-readback"):
@@ -1662,7 +1714,7 @@ def start_unit(unit: str, step: str) -> None:
 def stop_unit(unit: str, step: str) -> None:
     if not unit_active(unit, step=step + "-preflight"):
         return
-    result = run([SYSTEMCTL, "stop", unit], timeout=180, step=step)
+    result = _unit_command("stop", unit, timeout=180, step=step)
     if result.returncode != 0:
         raise TransmissionError("transmission-unit-stop-failed", step)
     if unit_active(unit, step=step + "-readback"):
