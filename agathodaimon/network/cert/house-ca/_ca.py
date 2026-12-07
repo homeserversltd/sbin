@@ -401,7 +401,9 @@ def sign_csr(csr_pem: Any) -> dict[str, Any]:
 
 
 _CHILD_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+_CHILD_DNS_SUFFIX = ".home.arpa"
 _CHILD_ROLES = {"homesi", "hometv", "homeconsole", "specula"}
+_CHILD_RSA_BITS = 3072
 _CHILD_CA_DN = "/O=HomeServer/OU=Child CA"
 _CHILD_SUB_CA_EXTENSIONS = (
     "basicConstraints=critical,CA:TRUE,pathlen:0\n"
@@ -431,7 +433,7 @@ def _child_dns(value: Any) -> str:
 
 def _child_bounds(fqdn: Any, lan_ip: Any, aliases: Any) -> tuple[list[str], str]:
     name = _child_dns(fqdn)
-    if not name.endswith(".home.arpa"):
+    if not name.endswith(_CHILD_DNS_SUFFIX):
         raise Refusal("child-fqdn-outside-home-arpa")
     if not isinstance(lan_ip, str):
         raise Refusal("child-lan-ipv4-invalid")
@@ -443,7 +445,10 @@ def _child_bounds(fqdn: Any, lan_ip: Any, aliases: Any) -> tuple[list[str], str]
         aliases = ()
     if not isinstance(aliases, (tuple, list)):
         raise Refusal("child-aliases-invalid")
-    return list(dict.fromkeys([name, *(_child_dns(alias) for alias in aliases)])), address
+    alias_names = [_child_dns(alias) for alias in aliases]
+    if any(not alias.endswith(_CHILD_DNS_SUFFIX) for alias in alias_names):
+        raise Refusal("child-alias-outside-home-arpa")
+    return list(dict.fromkeys([name, *alias_names])), address
 
 
 def _public_pem(value: Any, *labels: str) -> str:
@@ -498,19 +503,32 @@ def _child_issue(csr: str, issuer: Path, key: Path, output: Path, extensions: st
                "-extfile", config, "-extensions", "ext", "-out", output, input=csr)
 
 
-def _child_key_present(path: Path) -> bool:
+def _require_child_rsa3072(public_key: str) -> None:
+    # Inspect only the public modulus; the RSA reader also rejects other key types.
+    try:
+        info = _child_ssl("rsa", "-pubin", "-noout", "-modulus", input=public_key)
+    except subprocess.CalledProcessError:
+        raise Refusal("child-sub-ca-key-not-rsa-3072") from None
+    modulus = re.fullmatch(r"Modulus=([0-9A-Fa-f]+)", info.strip())
+    if modulus is None or int(modulus[1], 16).bit_length() != _CHILD_RSA_BITS:
+        raise Refusal("child-sub-ca-key-not-rsa-3072")
+
+
+def _child_existing_public_key(path: Path) -> str | None:
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
-        return False
+        return None
     if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
         raise Refusal("local-sub-ca-key-not-private-regular-file")
-    return True
+    public_key = _child_ssl("pkey", "-in", path, "-pubout")
+    _require_child_rsa3072(public_key)
+    return public_key
 
 
 def _child_generate_key(path: Path) -> None:
     # OpenSSL only writes to a private staging directory, never to stdout.
-    _child_ssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072", "-out", path)
+    _child_ssl("genpkey", "-algorithm", "RSA", "-pkeyopt", f"rsa_keygen_bits:{_CHILD_RSA_BITS}", "-out", path)
 
 
 def _child_request(key: Path, subject: str, names: list[str], address: str) -> str:
@@ -537,6 +555,7 @@ def sign_child_sub_ca(csr_pem: str, fqdn: str, lan_ip: str, aliases: Sequence[st
     if owner_mac is not None and (not isinstance(owner_mac, str) or not re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", owner_mac)):
         raise Refusal("child-owner-mac-invalid")
     _child_ssl("req", "-noout", "-verify", input=csr)
+    _require_child_rsa3072(_child_ssl("req", "-noout", "-pubkey", input=csr))
     with contextlib.nullcontext() if dry_run else house_ca_lock():
         directory = cert_dir()
         root_ca, root_key = directory / "ca.pem", directory / "ca.key.pem"
@@ -576,7 +595,7 @@ def prepare_child_sub_ca_csr(fqdn: str, lan_ip: str, aliases: Sequence[str] | No
         raise Refusal("child-sub-ca-prepare-requires-child")
     with contextlib.nullcontext() if dry_run else house_ca_lock():
         key = cert_dir() / "sub-ca.key.pem"
-        present = _child_key_present(key)
+        present = _child_existing_public_key(key) is not None
         if dry_run:
             return _child_receipt("prepare_child_sub_ca_csr", dry_run=True, fqdn=names[0], lan_ip=address,
                                   csr_pem="", key_present=present, proof="child-sub-ca-csr-plan")
@@ -593,11 +612,11 @@ def prepare_child_sub_ca_csr(fqdn: str, lan_ip: str, aliases: Sequence[str] | No
                               csr_pem=csr, key_present=True, proof="child-sub-ca-csr-verified")
 
 
-def _validate_child_sub_ca(sub_ca: Path, root_ca: Path, key: Path, names: list[str], address: str) -> None:
+def _validate_child_sub_ca(sub_ca: Path, root_ca: Path, public_key: str, names: list[str], address: str) -> None:
     if _child_ca_pathlen(root_ca) == 0 or _child_ca_pathlen(sub_ca) != 0:
         raise Refusal("child-sub-ca-pathlen-invalid")
     _verify_child_chain(root_ca, sub_ca)
-    if _child_ssl("x509", "-in", sub_ca, "-noout", "-pubkey") != _child_ssl("pkey", "-in", key, "-pubout"):
+    if _child_ssl("x509", "-in", sub_ca, "-noout", "-pubkey") != public_key:
         raise Refusal("local-sub-ca-key-mismatch")
     raw = _child_ssl("x509", "-in", sub_ca, "-noout", "-ext", "nameConstraints")
     lines = [line.strip() for line in raw.splitlines()]
@@ -606,7 +625,8 @@ def _validate_child_sub_ca(sub_ca: Path, root_ca: Path, key: Path, names: list[s
     other = [item for item in bounds if not item.startswith("DNS:")]
     if (lines[:2] != ["X509v3 Name Constraints: critical", "Permitted:"]
             or other != [f"IP:{address}/255.255.255.255"]
-            or any(_child_dns(name) != name for name in dns) or not set(names).issubset(dns)):
+            or any(_child_dns(name) != name or not name.endswith(_CHILD_DNS_SUFFIX) for name in dns)
+            or not set(names).issubset(dns)):
         raise Refusal("child-sub-ca-name-bounds-mismatch")
 
 
@@ -618,10 +638,11 @@ _CHILD_SITE_HEADER = re.compile(
 _CHILD_SITE_BODY = "    # Hestia child HTTPS: retained site directives follow\n"
 
 
-def _child_site(names: list[str], address: str, fullchain: Path, key: Path) -> tuple[Path, bytes] | None:
+def _child_site(names: list[str], address: str, fullchain: Path, key: Path, *, role: str) -> tuple[Path, bytes] | None:
     root = runtime_root().resolve()
     nginx = root / "etc/nginx"
-    site = (nginx / "sites-enabled/homesi-face").resolve()
+    named_site = nginx / "sites-enabled/homesi-face"
+    site = named_site.resolve()
     if not site.is_relative_to(nginx) or not site.is_relative_to(root):
         raise Refusal("child-nginx-site-outside-root")
     try:
@@ -629,8 +650,13 @@ def _child_site(names: list[str], address: str, fullchain: Path, key: Path) -> t
             raise Refusal("child-nginx-site-not-regular")
         source = site.read_bytes().decode("utf-8")
     except FileNotFoundError:
+        if named_site.is_symlink():
+            raise Refusal("child-nginx-site-unseated") from None
         if root != Path("/") or not shutil.which("nginx"):
             return None
+        if role != "homesi":
+            # No authority to choose or replace a different profile's nginx site.
+            raise Refusal("child-nginx-site-unseated") from None
         # A HomeSI nginx without a standing site still has the Noesis loopback face.
         source = ("server {\n    listen 80;\n    server_name _;\n"
                   "    location / {\n        proxy_pass http://127.0.0.1:3015;\n"
@@ -678,7 +704,8 @@ def install_child_sub_ca_and_leaf(fqdn: str, lan_ip: str, sub_ca_pem: str, ca_pe
     names, address = _child_bounds(fqdn, lan_ip, aliases)
     sub_pem = _public_pem(sub_ca_pem, "CERTIFICATE")
     root_pem = _public_pem(ca_pem, "CERTIFICATE")
-    if _profile() not in _CHILD_ROLES:
+    role = _profile()
+    if role not in _CHILD_ROLES:
         raise Refusal("child-sub-ca-install-requires-child")
     primitive = "install_child_sub_ca_and_leaf"
     with contextlib.nullcontext() if dry_run else house_ca_lock(), tempfile.TemporaryDirectory() as staging:
@@ -686,18 +713,19 @@ def install_child_sub_ca_and_leaf(fqdn: str, lan_ip: str, sub_ca_pem: str, ca_pe
         if os.path.lexists(directory / "ca.key.pem"):
             raise Refusal("child-install-would-overwrite-signing-root")
         sub_key = directory / "sub-ca.key.pem"
-        if not _child_key_present(sub_key):
+        public_key = _child_existing_public_key(sub_key)
+        if public_key is None:
             raise Refusal("local-sub-ca-key-missing")
         scratch = Path(staging)
         sub_ca, root_ca = scratch / "sub-ca.pem", scratch / "ca.pem"
         for path, pem in ((sub_ca, sub_pem), (root_ca, root_pem)):
             nidus_write.atomic_replace(path, pem.encode(), 0o600)
-        _validate_child_sub_ca(sub_ca, root_ca, sub_key, names, address)
+        _validate_child_sub_ca(sub_ca, root_ca, public_key, names, address)
         fields: dict[str, Any] = dict(fqdn=names[0], lan_ip=address, sub_ca_fingerprint=_fingerprint(sub_ca),
                                       leaf_fingerprint="", leaf_not_after="", nginx_reloaded=False)
         leaves = directory / "leaves"
         leaf, key, fullchain = (leaves / (names[0] + suffix) for suffix in (".pem", ".key.pem", ".fullchain.pem"))
-        site = _child_site(names, address, fullchain, key)
+        site = _child_site(names, address, fullchain, key, role=role)
         if dry_run:
             return _child_receipt(primitive, dry_run=True, proof="child-sub-ca-install-plan", **fields)
         check_nginx = _child_nginx_validation() if site is not None else None
