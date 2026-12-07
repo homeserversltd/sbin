@@ -131,7 +131,7 @@ def main(argv=None):
         request = None
         result = _refusal(_FAILED)
     else:
-        result = _link(_inlet_pin(request))
+        result = _link(_inlet_pin(request)) if request.envelope else _refusal(_FAILED)
     signal = result["firstMissingSignal"]
     outcome = "ok" if result["ok"] else "failed" if signal == _FAILED else "refused"
     send("box-sync", "link", result["ok"], target="nas", outcome=outcome, signal=signal,
