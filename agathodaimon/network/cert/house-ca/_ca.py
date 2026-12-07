@@ -17,10 +17,11 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import stat
 import subprocess
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -489,18 +490,29 @@ def _child_sans(names: list[str], address: str) -> str:
     return ",".join([*(f"DNS:{name}" for name in names), f"IP:{address}"])
 
 
+def _child_expiry(certificate: Path) -> datetime:
+    deadline = _child_ssl("x509", "-in", certificate, "-noout", "-enddate").strip()
+    timestamp = deadline.removeprefix("notAfter=").strip()
+    return datetime.fromtimestamp(ssl.cert_time_to_seconds(timestamp), timezone.utc)
+
+
 def _child_issue(csr: str, issuer: Path, key: Path, output: Path, extensions: str, days: int,
                  *, subject: str) -> None:
-    deadline = _child_ssl("x509", "-in", issuer, "-noout", "-enddate", "-dateopt", "iso_8601").strip()
-    issuer_expiry = datetime.strptime(deadline, "notAfter=%Y-%m-%d %H:%M:%SZ").replace(tzinfo=timezone.utc)
-    expiry = min(issuer_expiry, datetime.now(timezone.utc) + timedelta(days=days))
+    issuer_expiry = _child_expiry(issuer)
+    remaining_days = int((issuer_expiry - datetime.now(timezone.utc)).total_seconds() // 86400)
+    if remaining_days < 1:
+        raise Refusal("issuer-certificate-expired")
+    effective_days = min(days, remaining_days)
     config = output.with_suffix(".cnf")
     nidus_write.atomic_replace(config, ("[ext]\n" + extensions).encode(), 0o600)
     # Own the serial instead of reading or changing the legacy CA's .srl file.
     _child_ssl("x509", "-req", "-sha256", "-copy_extensions", "none", "-subj", subject,
                "-CA", issuer, "-CAkey", key, "-set_serial",
-               f"0x{secrets.randbits(159) or 1:x}", "-not_after", expiry.strftime("%Y%m%d%H%M%SZ"),
+               f"0x{secrets.randbits(159) or 1:x}", "-days", str(effective_days),
                "-extfile", config, "-extensions", "ext", "-out", output, input=csr)
+    # OpenSSL starts its -days clock at signing, which can cross our rounded bound.
+    if _child_expiry(output) > issuer_expiry:
+        raise Refusal("child-certificate-exceeds-issuer-expiry")
 
 
 def _require_child_rsa3072(public_key: str) -> None:
