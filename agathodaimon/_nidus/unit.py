@@ -12,32 +12,36 @@ CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
 @overload
 def systemctl(
-    *args: str, runner: CommandRunner | None = None, text: Literal[True] = True
+    *args: str, runner: CommandRunner | None = None, text: Literal[True] = True,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]: ...
 
 
 @overload
 def systemctl(
-    *args: str, runner: None = None, text: Literal[False]
+    *args: str, runner: None = None, text: Literal[False],
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[bytes]: ...
 
 
 @overload
 def systemctl(
-    *args: str, runner: CommandRunner | None = None, text: bool
+    *args: str, runner: CommandRunner | None = None, text: bool,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]: ...
 
 
 def systemctl(
-    *args: str, runner: CommandRunner | None = None, text: bool = True
+    *args: str, runner: CommandRunner | None = None, text: bool = True,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
-    """Capture text by default; an injected runner supplies its own result."""
+    """Capture text by default; an injected runner handles its own timeout."""
     command = [os.environ.get("CADUCEUS_SYSTEMCTL_BIN") or "/usr/bin/systemctl", *args]
     if runner is not None:
         return runner(command)
     if not text:
-        return subprocess.run(command, capture_output=True, check=False)
-    return run(command, timeout=None)
+        return subprocess.run(command, capture_output=True, check=False, timeout=timeout)
+    return run(command, timeout=timeout)
 
 
 def restart(unit: str, *, runner: CommandRunner | None = None) -> subprocess.CompletedProcess[str]:

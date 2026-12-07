@@ -1,6 +1,7 @@
 """Named household locks shared by composing staff writers."""
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import fcntl
 from functools import wraps
@@ -13,7 +14,8 @@ from agathodaimon._nidus.path import appliance_runtime_path
 _guard = threading.Lock()
 _locks: dict[str, threading.RLock] = {}
 _depth: dict[str, int] = {}
-_paths: dict[str, Path] = {}
+_paths: dict[str, tuple[Path, bool]] = {}
+_fds: dict[str, tuple[int, bool]] = {}
 IDENTITY_LOCK = "network-identity-claim"
 HOUSEHOLD_CONFIG_LOCK = "household-config"
 
@@ -22,11 +24,15 @@ def identity_lock_path(path: str | Path | None = None) -> Path:
     return Path(path or os.environ.get("CADUCEUS_IDENTITY_LOCK") or appliance_runtime_path("identity-lock")).resolve()
 
 
-class IdentityLockUnavailable(OSError):
+class LockUnavailable(OSError):
+    """A named lock could not be acquired or released."""
+
+
+class IdentityLockUnavailable(LockUnavailable):
     """The named household lock could not be acquired or released."""
 
 
-class HouseholdConfigLockUnavailable(OSError):
+class HouseholdConfigLockUnavailable(LockUnavailable):
     """The household config directory lock could not be acquired or released."""
 
 
@@ -35,54 +41,14 @@ def household_config_lock_path() -> Path:
 
 
 @contextmanager
-def household_config_held(*, blocking: bool = True):
+def household_config_held(*, blocking: bool = True) -> Iterator[None]:
     """Hold the config directory inode, re-entering by name in this thread."""
-    name = HOUSEHOLD_CONFIG_LOCK
-    with _guard:
-        mutex = _locks.setdefault(name, threading.RLock())
-    if not mutex.acquire(blocking=blocking):
-        raise HouseholdConfigLockUnavailable("household-config-lock-unavailable")
-    try:
-        owner_pid = os.getpid()
-        try:
-            target = household_config_lock_path()
-        except Exception:
-            raise HouseholdConfigLockUnavailable("household-config-lock-unavailable") from None
-        if _depth.get(name, 0):
-            if target != _paths[name]:
-                raise RuntimeError(f"lock-path-mismatch:{name}")
-            _depth[name] += 1
-            try:
-                yield
-            finally:
-                if os.getpid() == owner_pid:
-                    _depth[name] -= 1
-            return
-        try:
-            fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
-        except OSError:
-            raise HouseholdConfigLockUnavailable("household-config-lock-unavailable") from None
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-            except OSError:
-                raise HouseholdConfigLockUnavailable("household-config-lock-unavailable") from None
-            _depth[name] = 1
-            _paths[name] = target
-            try:
-                yield
-            finally:
-                if os.getpid() == owner_pid:
-                    del _depth[name]
-                    del _paths[name]
-                    try:
-                        fcntl.flock(fd, fcntl.LOCK_UN)
-                    except OSError:
-                        raise HouseholdConfigLockUnavailable("household-config-lock-unavailable") from None
-        finally:
-            os.close(fd)
-    finally:
-        mutex.release()
+    with _held(
+        HOUSEHOLD_CONFIG_LOCK, household_config_lock_path, directory=True,
+        blocking=blocking, shared=False,
+        unavailable=HouseholdConfigLockUnavailable("household-config-lock-unavailable"),
+    ):
+        yield
 
 
 def identity_locked(method):
@@ -95,56 +61,110 @@ def identity_locked(method):
 
 
 def _after_fork() -> None:
-    global _guard, _locks, _depth, _paths
+    global _guard, _locks, _depth, _paths, _fds
     _guard = threading.Lock()
     _locks = {}
     _depth = {}
     _paths = {}
+    _fds = {}
 
 
 os.register_at_fork(after_in_child=_after_fork)
 
 
 @contextmanager
-def held(name: str, *, path: str | Path):
-    """Hold one blocking exclusive lock; same-thread composition re-enters."""
+def held(
+    name: str, *, path: str | Path, blocking: bool = True, shared: bool = False,
+) -> Iterator[None]:
+    """Hold a lock file, exclusive by default; re-enter without upgrading."""
+    with _held(
+        name, lambda: Path(path).resolve(), directory=False, blocking=blocking,
+        shared=shared, unavailable=IdentityLockUnavailable(f"identity-lock-unavailable:{name}"),
+    ):
+        yield
+
+
+@contextmanager
+def held_dir(
+    name: str, *, path: str | Path, blocking: bool = True, shared: bool = False,
+) -> Iterator[int]:
+    """Lock an existing directory and yield its borrowed descriptor."""
+    # Keep the final component unresolved so O_NOFOLLOW can refuse a symlink.
+    with _held(
+        name, lambda: Path(path).absolute(), directory=True, blocking=blocking,
+        shared=shared, unavailable=LockUnavailable(f"lock-unavailable:{name}"),
+    ) as fd:
+        yield fd
+
+
+@contextmanager
+def _held(
+    name: str,
+    locate: Callable[[], Path],
+    *,
+    directory: bool,
+    blocking: bool,
+    shared: bool,
+    unavailable: LockUnavailable,
+) -> Iterator[int]:
     with _guard:
         mutex = _locks.setdefault(name, threading.RLock())
-    with mutex:
+    if not mutex.acquire(blocking=blocking):
+        raise unavailable
+    try:
         owner_pid = os.getpid()
-        target = Path(path).resolve()
+        try:
+            target = locate()
+        except Exception:
+            if not directory:
+                raise
+            raise unavailable from None
+        lock_path = (target, directory)
         if _depth.get(name, 0):
-            if target != _paths[name]:
+            if lock_path != _paths[name]:
                 raise RuntimeError(f"lock-path-mismatch:{name}")
+            fd, outer_shared = _fds[name]
+            if outer_shared and not shared:
+                # A nested call must not claim an exclusive lock or drop the outer one.
+                raise unavailable
             _depth[name] += 1
             try:
-                yield
+                yield fd
             finally:
                 if os.getpid() == owner_pid:
                     _depth[name] -= 1
             return
         try:
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            fd = os.open(target, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+            if directory:
+                fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+            else:
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                fd = os.open(target, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
         except OSError:
-            raise IdentityLockUnavailable(f"identity-lock-unavailable:{name}") from None
+            raise unavailable from None
         try:
             try:
-                os.fchmod(fd, 0o600)
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                if not directory:
+                    os.fchmod(fd, 0o600)
+                operation = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+                fcntl.flock(fd, operation | (0 if blocking else fcntl.LOCK_NB))
             except OSError:
-                raise IdentityLockUnavailable(f"identity-lock-unavailable:{name}") from None
+                raise unavailable from None
             _depth[name] = 1
-            _paths[name] = target
+            _paths[name] = lock_path
+            _fds[name] = fd, shared
             try:
-                yield
+                yield fd
             finally:
                 if os.getpid() == owner_pid:
                     del _depth[name]
                     del _paths[name]
+                    del _fds[name]
                     try:
                         fcntl.flock(fd, fcntl.LOCK_UN)
                     except OSError:
-                        raise IdentityLockUnavailable(f"identity-lock-unavailable:{name}") from None
+                        raise unavailable from None
         finally:
             os.close(fd)
+    finally:
+        mutex.release()

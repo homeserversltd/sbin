@@ -10,8 +10,10 @@ import grp
 import hashlib
 import os
 import pwd
+import secrets
 import stat
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +63,54 @@ def atomic_replace(
     finally:
         if name is not None:
             Path(name).unlink(missing_ok=True)
+
+
+def atomic_replace_at(
+    dir_fd: int,
+    name: str,
+    data: bytes,
+    mode: int,
+    owner: tuple[int, int] | None = None,
+    *,
+    prefix: str | None = None,
+    fsync_dir: bool = False,
+) -> None:
+    """Replace a basename in an already-open directory without resolving its path."""
+    if not name or name in (".", "..") or "/" in name or "\x00" in name:
+        raise ValueError("name must be a single filename")
+    temp_prefix = prefix or ".nidus-"
+    if "/" in temp_prefix or "\x00" in temp_prefix:
+        raise ValueError("prefix must not contain a slash or NUL")
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW
+    while True:
+        tmp_name = f"{temp_prefix}{secrets.token_hex(16)}"
+        if tmp_name == name:
+            continue
+        try:
+            fd = os.open(tmp_name, flags, mode, dir_fd=dir_fd)
+        except FileExistsError:
+            continue
+        break
+
+    try:
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as handle:
+                handle.write(data)
+                handle.flush()
+                if owner is not None:
+                    os.fchown(fd, *owner)
+                os.fchmod(fd, mode)
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        with suppress(FileNotFoundError):
+            os.unlink(tmp_name, dir_fd=dir_fd)
+        raise
+    if fsync_dir:
+        os.fsync(dir_fd)
 
 
 def _put(path: Path, data: bytes | None, mode: int, owner: tuple[int, int] | None, on_changed=None) -> None:

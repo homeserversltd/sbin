@@ -10,9 +10,11 @@ _RUNTIME_PATHS = {
     "factory": (Path("/etc/appliance/config.factory"), ("etc", "appliance", "config.factory")),
     "identity-lock": (Path("/var/lib/caduceus/network-identity-claim.lock"), ("var", "lib", "caduceus", "network-identity-claim.lock")),
     "profile": (Path("/etc/appliance/profile.json"), ("etc", "appliance", "profile.json")),
+    "ruyi": (Path("/etc/appliance/ruyi.json"), ("etc", "appliance", "ruyi.json")),
     "seats": (Path("/opt/caduceus/source/schema"), ("opt", "caduceus", "source", "schema")),
     "model-engine": (Path("/usr/local/bin/llama-server"), ("usr", "local", "bin", "llama-server")),
     "skeleton": (Path("/root/key/skeleton.key"), ("root", "key", "skeleton.key")),
+    "xenia": (Path("/etc/appliance/xenia.json"), ("etc", "appliance", "xenia.json")),
 }
 
 
