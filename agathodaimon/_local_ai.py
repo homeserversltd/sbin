@@ -8,11 +8,13 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import fcntl
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
 import re
 import selectors
+import stat
 import struct
 import subprocess
 import sys
@@ -24,16 +26,30 @@ GIB = 1024 ** 3
 ROLES = {"brain": "text-to-text", "embed": "embedding", "ear": "speech-to-text", "rerank": "reranking"}
 DEFAULT_CTX = {"brain": 24576, "embed": 4096, "ear": 4608, "rerank": 8192}
 DEFAULT_PORT = {"brain": 8100, "embed": 8101, "ear": 8090, "rerank": 8103}
-FORMULA = "blocks(model) = ceil((file_bytes + kv_bytes(ctx)) / GiB); GiB = 1073741824; file_bytes includes paired mmproj; kv_bytes(ctx) = ctx * kv_bytes_per_ctx"
+FORMULA = ("blocks(model) = ceil((file_bytes + kv_bytes(ctx)) / GiB); GiB = 1073741824; "
+           "file_bytes includes paired mmproj; kv_bytes(ctx) = ceil(ctx * kv_bytes_per_ctx * (k + v) / 64); "
+           "k/v sixteenths per element: f16 (default) = 32, q8_0 = 17, q4_0 = 9")
 KV_ESTIMATE = "f16 K+V: 2 * layers * kv_heads * (key_length + value_length) bytes per ctx token; missing dimensions estimated as 32 layers, 8 KV heads, 128 key/value dimensions"
 MAX_HEADER = 128 * 1024 * 1024
+MAX_SIDECAR = 65_536
+SIDECAR_SCHEMA = "appliance.local_ai.model_sidecar.v1"
+_CACHE_SIXTEENTHS = {"f16": 32, "q8_0": 17, "q4_0": 9}
+_GGUF_POOLING = {0: "none", 1: "mean", 2: "cls", 3: "last", 4: "rank"}
+_SWITCH = ("on", "off", "auto")
+_FLAG_CHOICES = {"flash_attn": _SWITCH, "cache_type_k": tuple(_CACHE_SIXTEENTHS),
+                 "cache_type_v": tuple(_CACHE_SIXTEENTHS), "pooling": tuple(_GGUF_POOLING.values()),
+                 "reasoning": _SWITCH}
+_FLAG_MIN = {"batch": 1, "ubatch": 1, "parallel": 1, "reasoning_budget": -1, "cache_ram": 0}
+_ENGINE_FLAGS = (*_FLAG_CHOICES, *_FLAG_MIN, "alias", "ui", "host")
+_REASONING_MARKERS = (b"<think>", b"</think>", b"enable_thinking", b"reasoning_content", b"<|thought|>")
 _SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
 _METADATA = re.compile(
     r"^(general\.(architecture|type|kind|name|basename|license|size_label|file_type)"
     r"|[^.]+\.(pooling_type|block_count|embedding_length|attention\.(head_count|head_count_kv|key_length|value_length))"
     r"|.+\.context_length|clip\.has_audio_encoder)$"
 )
-_SHEET_TYPES = {"name": str, "size_label": str, "file_type": int, "context_length": int, "licence": str}
+_SHEET_TYPES = {"name": str, "size_label": str, "file_type": int, "context_length": int, "licence": str,
+                "embedding_length": int, "pooling_type": (int, str), "reasoning_capable": bool}
 
 
 class LocalAIError(ValueError):
@@ -65,6 +81,25 @@ def _config() -> dict:
     return local
 
 
+def _valid_engine_flag(key: str, value) -> bool:
+    if key in _FLAG_CHOICES:
+        return type(value) is str and value in _FLAG_CHOICES[key]
+    if key in _FLAG_MIN:
+        return type(value) is int and value >= _FLAG_MIN[key]
+    if key == "alias":
+        return (type(value) is str and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value) is not None
+                and not value.startswith("-") and value not in {".", ".."})
+    if key == "ui":
+        return type(value) is bool
+    if key == "host" and type(value) is str:
+        try:
+            IPv4Address(value)
+        except ValueError:
+            return False
+        return True
+    return False
+
+
 def _slot(local: dict, name: str) -> dict:
     if name not in ROLES:
         raise LocalAIError("local-ai-slot-unknown")
@@ -92,6 +127,10 @@ def _slot(local: dict, name: str) -> dict:
                 or filename in {".", ".."} or "/" in filename or "\\" in filename
                 or any(ord(char) < 32 for char in filename) or not filename.lower().endswith(".gguf")):
             raise LocalAIError("local-ai-slot-file-invalid")
+    for field in _ENGINE_FLAGS:
+        setting = value.setdefault(field, None)
+        if setting is not None and not _valid_engine_flag(field, setting):
+            raise LocalAIError("local-ai-slot-" + field.replace("_", "-") + "-invalid")
     return value
 
 
@@ -142,6 +181,12 @@ def gguf_metadata(path: Path) -> dict:
                 skip(length)
             return None
 
+        def template_reasoning() -> bool:
+            length = number("Q")
+            prefix = take(min(length, 65_536))
+            skip(length - len(prefix))
+            return any(marker in prefix for marker in _REASONING_MARKERS)
+
         def value(kind: int, keep: bool = False):
             if kind in _SCALARS:
                 fmt = _SCALARS[kind]
@@ -173,16 +218,20 @@ def gguf_metadata(path: Path) -> dict:
             raise LocalAIError("local-ai-gguf-metadata-limit")
         metadata = {}
         audio = False
+        reasoning_capable = False
         for _ in range(count):
             key = string(True)
             if not isinstance(key, str):
                 raise LocalAIError("local-ai-gguf-key-invalid")
             kind = number("I")
+            if key == "tokenizer.chat_template" and kind == 8:
+                reasoning_capable = template_reasoning() or reasoning_capable
+                continue
             selected = bool(_METADATA.fullmatch(key))
-            if key in ("general.license", "general.size_label"):
+            if key in ("general.license", "general.size_label") or (selected and key.endswith(".pooling_type") and kind == 8):
                 # Optional sheet text is header-bounded and must not make a readable save fail.
                 item = string(True, optional=True) if kind == 8 else value(kind)
-            elif key == "general.file_type" or key.endswith(".context_length"):
+            elif key == "general.file_type" or key.endswith((".context_length", ".embedding_length")):
                 item = value(kind, selected and kind in (0, 1, 2, 3, 4, 5, 10, 11))
             else:
                 item = value(kind, selected)
@@ -197,7 +246,8 @@ def gguf_metadata(path: Path) -> dict:
                 raise LocalAIError("local-ai-gguf-tensor-dimensions")
             skip(8 * dimensions + 4 + 8)  # dimensions, type, offset; no tensor data
             classifier = classifier or name == "cls.output.weight"
-        return {"values": metadata, "audio": audio, "classifier": classifier, "header_bytes": source.tell()}
+        return {"values": metadata, "audio": audio, "classifier": classifier,
+                "header_bytes": source.tell(), "reasoning_capable": reasoning_capable}
 
 
 def _role(header: dict) -> str | None:
@@ -218,6 +268,7 @@ def _role(header: dict) -> str | None:
 
 
 def _kv(header: dict) -> int:
+    """Return the unscaled f16 K+V baseline per context token."""
     values = header["values"]
     prefix = str(values.get("general.architecture", "")) + "."
 
@@ -233,52 +284,176 @@ def _kv(header: dict) -> int:
 
 def _valid_sheet_field(key: str, value) -> bool:
     expected = _SHEET_TYPES.get(key)
-    return type(value) is expected and (expected is not str or bool(value))
+    if type(value) not in (expected if isinstance(expected, tuple) else (expected,)):
+        return False
+    if key == "embedding_length":
+        return value > 0
+    if key == "pooling_type" and type(value) is int:
+        return value in _GGUF_POOLING
+    return type(value) is not str or bool(value)
 
 
-def _sheet(values: dict) -> dict:
+def _sheet(values: dict, reasoning_capable: bool) -> dict:
     architecture = values.get("general.architecture")
+    prefix = architecture + "." if isinstance(architecture, str) and architecture else ""
+    pooling = values.get(prefix + "pooling_type") if prefix else None
     fields = {
         "name": values.get("general.name"),
         "size_label": values.get("general.size_label"),
         "file_type": values.get("general.file_type"),
-        "context_length": values.get(architecture + ".context_length") if isinstance(architecture, str) and architecture else None,
+        "context_length": values.get(prefix + "context_length") if prefix else None,
         "licence": values.get("general.license"),
+        "embedding_length": values.get(prefix + "embedding_length") if prefix else None,
+        "pooling_type": _GGUF_POOLING.get(pooling) if type(pooling) is int else pooling,
+        "reasoning_capable": True if reasoning_capable else None,
     }
     return {key: value for key, value in fields.items() if _valid_sheet_field(key, value)}
 
 
-def _file_facts(path: Path, known=None) -> dict:
-    stat = path.stat()
-    if (isinstance(known, dict) and type(known.get("bytes")) is int
-            and known["bytes"] == stat.st_size and type(known.get("mtime")) is int
-            and known["mtime"] == int(stat.st_mtime)
+def _sidecar_text(value, limit: int = MAX_SIDECAR) -> bool:
+    # JSON escapes can produce lone surrogates that the Rust reader cannot decode.
+    return type(value) is str and len(value) <= limit and not re.search(r"[\ud800-\udfff]", value)
+
+
+def _sidecar_projection(value) -> dict | None:
+    if not isinstance(value, dict) or value.get("schema") != SIDECAR_SCHEMA:
+        return None
+    result = {"schema": SIDECAR_SCHEMA}
+    for key, limit in (("summary", 512), ("notes", 2048)):
+        if _sidecar_text(value.get(key), limit):
+            result[key] = value[key]
+    recommended = value.get("recommended")
+    if isinstance(recommended, dict):
+        defaults = {}
+        ctx = recommended.get("ctx")
+        if type(ctx) is int and ctx > 0:
+            defaults["ctx"] = ctx
+        for key in (*_FLAG_CHOICES, *_FLAG_MIN):
+            if key in recommended:
+                setting = recommended[key]
+                if (_valid_engine_flag(key, setting) or (setting is None and
+                        (key in _FLAG_CHOICES or key in {"reasoning_budget", "cache_ram"}))):
+                    defaults[key] = setting
+        result["recommended"] = defaults
+    source = value.get("source")
+    if isinstance(source, dict):
+        result["source"] = {key: source[key] for key in ("repo", "revision", "licence")
+                            if _sidecar_text(source.get(key))}
+    return result
+
+
+def _sidecar_fd(shelf: Path, relative: Path) -> int:
+    # Walk the already-resolved path from the shelf fd without following a link
+    # substituted between resolution and open. NONBLOCK also fences a replaced FIFO.
+    directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(shelf, directory)
+    try:
+        for part in relative.parts[:-1]:
+            child = os.open(part, directory, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def _check_sidecar_file(info: os.stat_result) -> None:
+    if not stat.S_ISREG(info.st_mode):
+        raise LocalAIError("local-ai-sidecar-not-regular")
+    if info.st_size > MAX_SIDECAR:
+        raise LocalAIError("local-ai-sidecar-size-limit")
+
+
+def _reject_json_constant(_value: str):
+    raise ValueError("not a JSON constant")
+
+
+def _sidecar_facts(path: Path, known: dict) -> dict:
+    facts = {"sidecar_mtime": None}
+    try:
+        try:
+            path.lstat()  # A dangling link is present but unreadable, not absent.
+        except FileNotFoundError:
+            return facts
+        target = path.resolve(strict=True)
+        if not target.is_relative_to(path.parent):
+            raise LocalAIError("local-ai-sidecar-outside-shelf")
+        info = target.stat(follow_symlinks=False)
+        facts["sidecar_mtime"] = info.st_mtime_ns
+        _check_sidecar_file(info)
+        stamp = known.get("sidecar_mtime")
+        if type(stamp) is int and stamp == info.st_mtime_ns:
+            cached = known.get("sidecar")
+            projection = _sidecar_projection(cached)
+            if projection is not None and projection == cached:
+                return {**facts, "sidecar": projection}
+            signal = known.get("sidecar_signal")
+            if cached is None and signal in ("local-ai-sidecar-invalid-json", "local-ai-sidecar-foreign-schema"):
+                return {**facts, "sidecar_signal": signal}
+        with os.fdopen(_sidecar_fd(path.parent, target.relative_to(path.parent)), "rb") as source:
+            info = os.fstat(source.fileno())
+            facts["sidecar_mtime"] = info.st_mtime_ns
+            _check_sidecar_file(info)
+            raw = source.read(MAX_SIDECAR + 1)
+        if len(raw) > MAX_SIDECAR:
+            raise LocalAIError("local-ai-sidecar-size-limit")
+    except LocalAIError as error:
+        return {**facts, "sidecar_signal": str(error)}
+    except (OSError, RuntimeError):
+        return {**facts, "sidecar_signal": "local-ai-sidecar-unreadable"}
+    try:
+        value = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError):
+        return {**facts, "sidecar_signal": "local-ai-sidecar-invalid-json"}
+    projection = _sidecar_projection(value)
+    if projection is None:
+        return {**facts, "sidecar_signal": "local-ai-sidecar-foreign-schema"}
+    return {**facts, "sidecar": projection}
+
+
+def _header_facts(header: dict) -> dict:
+    return {"role": _role(header), "kv_bytes_per_ctx": _kv(header),
+            "architecture": header["values"].get("general.architecture"),
+            "header_bytes": header["header_bytes"],
+            "sheet": _sheet(header["values"], header["reasoning_capable"])}
+
+
+def _file_facts(path: Path, known=None, *, sidecar_path: Path | None = None) -> dict:
+    info = path.stat()
+    known = known if isinstance(known, dict) else {}
+    # Old facts have no sidecar stamp and need one read to discover the new sheet fields.
+    if ("sidecar_mtime" in known and type(known.get("bytes")) is int
+            and known["bytes"] == info.st_size and type(known.get("mtime")) is int
+            and known["mtime"] == int(info.st_mtime)
             and "role" in known and (known["role"] is None or isinstance(known["role"], str))
             and type(known.get("kv_bytes_per_ctx")) is int and known["kv_bytes_per_ctx"] > 0
             and type(known.get("header_bytes")) is int and "architecture" in known
             and isinstance(known.get("sheet"), dict)
             and all(_valid_sheet_field(key, value) for key, value in known["sheet"].items())):
-        return {key: known[key] for key in ("bytes", "mtime", "role", "kv_bytes_per_ctx", "architecture", "header_bytes", "sheet")}
-    header = gguf_metadata(path)
-    return {"bytes": stat.st_size, "mtime": int(stat.st_mtime), "role": _role(header),
-            "kv_bytes_per_ctx": _kv(header), "architecture": header["values"].get("general.architecture"),
-            "header_bytes": header["header_bytes"], "sheet": _sheet(header["values"])}
+        header = {key: known[key] for key in ("role", "kv_bytes_per_ctx", "architecture", "header_bytes")}
+        sheet = dict(known["sheet"])
+        if type(sheet.get("pooling_type")) is int:
+            sheet["pooling_type"] = _GGUF_POOLING[sheet["pooling_type"]]
+        header["sheet"] = sheet
+    else:
+        header = _header_facts(gguf_metadata(path))
+    sibling = sidecar_path if sidecar_path is not None else path.with_suffix(".json")
+    return {"bytes": info.st_size, "mtime": int(info.st_mtime), **header, **_sidecar_facts(sibling, known)}
 
 
 def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: list[str] | None = None, allow_unpaired: bool = False, facts=None, get_facts=None) -> dict:
     path = _model_path(local["shelf"], filename)
     if facts is None:
-        header = gguf_metadata(path)
-        role = _role(header)
-    else:
-        role = facts["role"]
+        facts = _header_facts(gguf_metadata(path))
+    role = facts["role"]
     if role is None or filename.lower().startswith("mmproj"):
         raise LocalAIError("local-ai-projector-is-not-a-save")
     name = next((name for name, expected in ROLES.items() if expected == role), None)
     if name is None:
         raise LocalAIError("local-ai-model-role-invalid")
     configured = {"ctx": DEFAULT_CTX[name]} if name == "rerank" and name not in local["slots"] else _slot(local, name)
-    ctx = (slot or configured)["ctx"]
+    effective = slot if slot is not None else configured
+    ctx = effective["ctx"]
     mmproj = None
     mmproj_bytes = 0
     if role == "speech-to-text":
@@ -299,15 +474,18 @@ def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: l
             if projector_role is not None and not mmproj.lower().startswith("mmproj"):
                 raise LocalAIError("local-ai-speech-projector-invalid")
             mmproj_bytes = projector.stat().st_size
-    file_bytes = path.stat().st_size + mmproj_bytes
-    per_ctx = _kv(header) if facts is None else facts["kv_bytes_per_ctx"]
-    kv_bytes = ctx * per_ctx
-    return {"file": filename, "role": role, "bytes": path.stat().st_size,
+    model_bytes = path.stat().st_size
+    file_bytes = model_bytes + mmproj_bytes
+    per_ctx = facts["kv_bytes_per_ctx"]
+    k = _CACHE_SIXTEENTHS.get(effective.get("cache_type_k"), _CACHE_SIXTEENTHS["f16"])
+    v = _CACHE_SIXTEENTHS.get(effective.get("cache_type_v"), _CACHE_SIXTEENTHS["f16"])
+    kv_bytes = (ctx * per_ctx * (k + v) + 63) // 64
+    return {"file": filename, "role": role, "bytes": model_bytes,
             "mmproj": mmproj, "mmproj_bytes": mmproj_bytes, "file_bytes": file_bytes,
             "ctx": ctx, "kv_bytes_per_ctx": per_ctx, "kv_bytes": kv_bytes,
             "blocks": (file_bytes + kv_bytes + GIB - 1) // GIB,
-            "architecture": header["values"].get("general.architecture") if facts is None else facts["architecture"],
-            "header_bytes": header["header_bytes"] if facts is None else facts["header_bytes"],
+            "architecture": facts["architecture"], "header_bytes": facts["header_bytes"], "sheet": facts["sheet"],
+            **{key: facts[key] for key in ("sidecar", "sidecar_signal") if key in facts},
             "selectable": role != "speech-to-text" or mmproj is not None,
             "firstMissingSignal": "local-ai-speech-projector-ambiguous-or-missing" if role == "speech-to-text" and mmproj is None else "none"}
 
@@ -325,7 +503,10 @@ def library(local: dict, known=None) -> dict:
             raise failures[name]
         if name not in facts:
             try:
-                facts[name] = _file_facts(_model_path(local["shelf"], name), known.get(name))
+                path = _model_path(local["shelf"], name)
+                # A shelf alias has its own sibling, not the target model's sibling.
+                sibling = path.parent / Path(name).with_suffix(".json")
+                facts[name] = _file_facts(path, known.get(name), sidecar_path=sibling)
             except (LocalAIError, OSError, ValueError, UnicodeError) as error:
                 failures[name] = error
                 raise
@@ -350,7 +531,6 @@ def library(local: dict, known=None) -> dict:
                 raise LocalAIError(str(error) if isinstance(error, LocalAIError) else "local-ai-gguf-unreadable")
             save = _save(local, name, projectors=projectors, allow_unpaired=True,
                          facts=facts[name], get_facts=get_facts)
-            save["sheet"] = facts[name]["sheet"]
             saves.append(save)
         except (LocalAIError, OSError, ValueError, UnicodeError) as error:
             # A broken save remains visible; never hide the rest of the shelf.
@@ -363,8 +543,8 @@ def library(local: dict, known=None) -> dict:
                           "bytes": size, "blocks": None, "selectable": False,
                           "firstMissingSignal": str(error) if isinstance(error, LocalAIError) else "local-ai-save-unreadable"})
     try:
-        card_info = card(local)
-    except LocalAIError:
+        card_info = card(local, get_facts=get_facts)
+    except (OSError, ValueError):
         card_info = None
     role_slots = {role: slot for slot, role in ROLES.items()}
     for entry in saves:
@@ -515,19 +695,23 @@ def _gpu_memory() -> dict:
     raise LocalAIError("local-ai-no-gpu")
 
 
-def card(local: dict) -> dict:
+def card(local: dict, *, get_facts=None) -> dict:
     gpu = _gpu_memory()
     slots = {}
     for name in ROLES:
         if name == "rerank" and name not in local["slots"]:
             continue
         slot = _slot(local, name)
-        save = _save(local, slot["model"], slot=slot) if slot["model"] is not None else None
+        model = slot["model"]
+        facts = get_facts(model) if model is not None and get_facts is not None else None
+        save = _save(local, model, slot=slot, facts=facts, get_facts=get_facts) if model is not None else None
         if save is not None and save["role"] != slot["role"]:
             raise LocalAIError("local-ai-slot-model-role-mismatch")
         slots[name] = {"role": slot["role"], "model": slot["model"], "blocks": save["blocks"] if save else 0,
                        "held_gib": (save["file_bytes"] + save["kv_bytes"]) / GIB if save is not None else None,
-                       "ctx": slot["ctx"], "kv_bytes_per_ctx": save["kv_bytes_per_ctx"] if save else 0}
+                       "ctx": slot["ctx"], "kv_bytes_per_ctx": save["kv_bytes_per_ctx"] if save else 0,
+                       "embedding_length": save["sheet"].get("embedding_length") if save else None,
+                       **{key: slot[key] for key in _ENGINE_FLAGS if slot[key] is not None}}
     total = gpu["bytes"] // GIB
     used = sum(slot["blocks"] for slot in slots.values())
     return {"ok": True, "gpu": gpu, "total_blocks": total, "slots": slots,
@@ -595,19 +779,43 @@ def apply(local: dict, name: str) -> dict:
 
 def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str]:
     server = str(appliance_runtime_path("model-engine"))
+    host = slot.get("host") or ("0.0.0.0" if slot["lan"] else "127.0.0.1")
+    parallel = slot.get("parallel") or 1
     argv = [server, "-m", str(_model_path(local["shelf"], slot["model"])),
             "-c", str(slot["ctx"]), "--port", str(slot["port"]),
-            "--host", "0.0.0.0" if slot["lan"] else "127.0.0.1", "-ngl", "99",
-            "--device", selected, "--fit", "off", "--parallel", "1"]
-    if slot["role"] == "speech-to-text":
+            "--host", host, "-ngl", "99",
+            "--device", selected, "--fit", "off", "--parallel", str(parallel)]
+    role = slot["role"]
+    if role == "speech-to-text":
         argv.extend(["-mm", str(_model_path(local["shelf"], save["mmproj"]))])
-    if slot["role"] == "embedding":
-        argv.append("--embedding")  # pooling comes from this model's metadata.
-    if slot["role"] == "reranking":
+    if role == "embedding":
+        argv.append("--embedding")
+    if role == "reranking":
         argv.append("--reranking")
-    if slot["role"] in {"embedding", "reranking"}:
-        # One input is one physical batch; the engine's 512 default refuses longer ones.
-        argv.extend(["-b", str(slot["ctx"]), "-ub", str(slot["ctx"])])
+
+    def emit(field: str, flag: str, default=None) -> None:
+        setting = slot.get(field)
+        if setting is None:
+            setting = default
+        if setting is not None:
+            argv.extend([flag, str(setting)])
+
+    for field, flag in (("flash_attn", "-fa"), ("cache_type_k", "-ctk"),
+                        ("cache_type_v", "-ctv"), ("alias", "-a")):
+        emit(field, flag)
+    batched = role in {"embedding", "reranking"}
+    if batched:
+        emit("pooling", "--pooling")
+    if role == "text-to-text":
+        emit("reasoning", "--reasoning")
+        emit("reasoning_budget", "--reasoning-budget")
+    emit("cache_ram", "--cache-ram")
+    if slot.get("ui") is False:
+        argv.append("--no-ui")
+    # One input is one physical batch; the engine's 512 default refuses longer ones.
+    default_batch = slot["ctx"] if batched else None
+    emit("batch", "-b", default_batch)
+    emit("ubatch", "-ub", default_batch)
     return argv
 
 
