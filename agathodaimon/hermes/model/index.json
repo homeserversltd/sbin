@@ -1,0 +1,3 @@
+{
+  "children": ["read-hermes-local-brain", "set-hermes-local-brain"]
+}
