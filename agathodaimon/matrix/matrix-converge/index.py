@@ -8,12 +8,12 @@ import pwd
 import grp
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Sequence
 
 from agathodaimon.reload import FingerprintGate, reload_services
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import atomic_replace
 
 FLOOR = ("matrix-synapse-py3", "nginx", "postgresql-client", "logrotate", "openssl", "unbound", "ca-certificates", "curl", "tar", "python3")
 
@@ -34,9 +34,7 @@ def require_floor() -> None:
 
 def atomic_text(path: Path, text: str, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as out:
-        out.write(text); out.flush(); os.fsync(out.fileno()); temporary = Path(out.name)
-    os.chmod(temporary, mode); os.replace(temporary, path)
+    atomic_replace(path, text.encode("utf-8"), mode)
 
 
 def reload_if_material_changed(service: str, paths: Sequence[Path], state_root: Path, plan: bool) -> dict:

@@ -4,13 +4,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from agathodaimon.lib.crossing_daemon.index import CrossingDaemon
-from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.write import atomic_replace
 
 UNIT_NAME = "agathodaimon-crossing-daemon.service"
 UNIT = """[Unit]
@@ -32,26 +31,18 @@ def unit_change(directory: Path, remove: bool, plan: bool) -> dict:
     target = directory / UNIT_NAME
     # Installing the declaration never starts or enables the service; that
     # separate live-body decision belongs to the operator.
-    commands = [['systemctl', 'daemon-reload']]
+    command = ['systemctl', 'daemon-reload']
     result = {'ok': True, 'operation': 'remove' if remove else 'install',
-              'unit': str(target), 'planned': plan, 'commands': commands}
+              'unit': str(target), 'planned': plan, 'commands': [command]}
     if plan:
         return result
     directory.mkdir(parents=True, exist_ok=True)
     if remove:
         target.unlink(missing_ok=True)
     else:
-        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=directory, delete=False) as out:
-            temporary = out.name
-            out.write(UNIT)
-            out.flush()
-            os.fsync(out.fileno())
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, target)
-    for command in commands:
-        step = nidus_run(command, timeout=None)
-        if step.returncode:
-            return {**result, 'ok': False, 'error': 'unit-command-failed', 'command': command}
+        atomic_replace(target, UNIT.encode('utf-8'), 0o644)
+    if systemctl(*command[1:]).returncode:
+        return {**result, 'ok': False, 'error': 'unit-command-failed', 'command': command}
     return result
 
 

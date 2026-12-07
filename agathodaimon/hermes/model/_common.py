@@ -1,9 +1,8 @@
 """Config and keyed prior-state custody for the default Hermes profile."""
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
-import fcntl
 import grp
 import json
 import os
@@ -17,8 +16,10 @@ from urllib.parse import parse_qsl, urlsplit
 import yaml
 
 from agathodaimon._envelope import appliance_runtime_path
+from agathodaimon._nidus.lock import LockUnavailable, held_dir
 from agathodaimon._nidus.run import run
-from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.write import atomic_replace_at
 
 LOCAL_BRAIN_BASE_URL = "http://127.0.0.1:8100/v1"
 LOCAL_BRAIN_PROVIDER = "custom"
@@ -41,13 +42,13 @@ def root() -> Path:
 
 
 @contextmanager
-def _hermes_home(target_root: Path, lock: int):
+def _hermes_home(target_root: Path, *, shared: bool):
     # Anchor both the read and replacement to the same directory inode. The
     # directory lock serializes these stops without a new lockfile or store.
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open("/", flags)
     try:
-        for name in (target_root / "home/hermes/.hermes").parts[1:]:
+        for name in (target_root / "home/hermes").parts[1:]:
             try:
                 child_fd = os.open(name, flags, dir_fd=fd)
             except FileNotFoundError:
@@ -55,8 +56,23 @@ def _hermes_home(target_root: Path, lock: int):
                 return
             os.close(fd)
             fd = child_fd
-        fcntl.flock(fd, lock | fcntl.LOCK_NB)
-        yield fd
+        # held_dir must open the final component with O_NOFOLLOW, relative to
+        # the same verified parent, not walk an unpinned absolute name again.
+        entry = Path(f"/proc/self/fd/{fd}") / ".hermes"
+        # Independent opens contend on the kernel inode; shared readers must
+        # not contend on a process-local exclusive mutex.
+        lock_name = f"hermes-model-home:{fd}"
+        with ExitStack() as locks:
+            try:
+                home = locks.enter_context(held_dir(lock_name, path=entry, shared=shared, blocking=False))
+            except LockUnavailable:
+                try:
+                    entry.lstat()
+                except FileNotFoundError:
+                    home = None
+                else:
+                    raise
+            yield home
     finally:
         os.close(fd)
 
@@ -167,7 +183,7 @@ def _saved_config_present(path: Path) -> bool:
 
 
 def read_state(target_root: Path) -> dict:
-    with _hermes_home(target_root, fcntl.LOCK_SH) as home:
+    with _hermes_home(target_root, shared=True) as home:
         config, _ = _read_config(home)
         return dict(model_facts(config),
                     auth_present=home is not None and _lstat(home, "auth.json") is not None,
@@ -238,7 +254,7 @@ def _replace_config(target_root: Path, home: int, before: os.stat_result | None,
     data = yaml.safe_dump(config, sort_keys=False, allow_unicode=True).encode("utf-8")
     if _file_version(before) != _file_version(_lstat(home, _CONFIG)):
         raise OSError("Hermes config changed during toggle")
-    atomic_replace(Path(f"/proc/self/fd/{home}") / _CONFIG, data, 0o600, owner)
+    atomic_replace_at(home, _CONFIG, data, 0o600, owner, prefix=f".{_CONFIG}.")
     receipt.update(facts, mutationPerformed=True)
     os.fsync(home)
 
@@ -272,14 +288,18 @@ def _restore_config(path: Path, target_root: Path, home: int, before: os.stat_re
 
 def _restart_gateway() -> None:
     uid = pwd.getpwnam("hermes").pw_uid
-    run(["/usr/sbin/runuser", "-u", "hermes", "--", "/usr/bin/env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
-         "/usr/bin/systemctl", "--user", "restart", "hermes-gateway.service"],
-        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}, stdin=subprocess.DEVNULL,
-        timeout=15, discard_stdout=True, discard_stderr=True, kill_group=True, check=True)
+
+    def runner(command):
+        return run(["/usr/sbin/runuser", "-u", "hermes", "--", "/usr/bin/env",
+                    f"XDG_RUNTIME_DIR=/run/user/{uid}", *command],
+                   env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}, stdin=subprocess.DEVNULL,
+                   timeout=15, discard_stdout=True, discard_stderr=True, kill_group=True, check=True)
+
+    systemctl("--user", "restart", "hermes-gateway.service", runner=runner)
 
 
 def set_state(target_root: Path, use_local_brain: bool, restart_gateway: bool, receipt: dict) -> str:
-    with _hermes_home(target_root, fcntl.LOCK_EX) as home:
+    with _hermes_home(target_root, shared=False) as home:
         config, before = _read_config(home)
         receipt.update(model_facts(config))
         if use_local_brain and not _brain_slot_model(target_root):

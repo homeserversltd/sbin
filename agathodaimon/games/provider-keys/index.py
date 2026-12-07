@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shlex
 import stat
-import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.write import atomic_replace
 
 SUPPORTED_KEYS = ("THEGAMESDB_API_KEY", "SCREENSCRAPER_API_KEY")
 DEFAULT_PATH = Path("/etc/arch-game-sync/providers.env")
@@ -98,22 +97,7 @@ def _save(values: Mapping[str, Any]) -> dict[str, Any]:
     lines.extend(f"{key}={shlex.quote(merged[key])}" for key in SUPPORTED_KEYS if merged.get(key))
     content = "\n".join(lines) + "\n"
     old = target.read_text(encoding="utf-8") if target.exists() else None
-    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent), text=True)
-    temp = Path(temporary)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp, target)
-        dirfd = os.open(target.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(dirfd)
-        finally:
-            os.close(dirfd)
-    finally:
-        temp.unlink(missing_ok=True)
+    atomic_replace(target, content.encode("utf-8"), 0o600, fsync_dir=True)
     return {"ok":True,"path":str(target),"changed":old != content,"preserved_existing":True,"configured_names":[key for key in SUPPORTED_KEYS if merged.get(key)],"mode":"0600","mutationPerformed":True}
 
 

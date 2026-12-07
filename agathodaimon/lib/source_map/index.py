@@ -14,14 +14,18 @@ import json
 import os
 import re
 import sys
-import tempfile
 from io import StringIO
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
+from agathodaimon._nidus.path import _RUNTIME_PATHS, appliance_runtime_path, runtime_root
+from agathodaimon._nidus.write import atomic_replace
+
 SCHEMA = "homeserver.device-profile.v1"
-CERTIFICATE_PATH = "/etc/appliance/profile.json"
+# The wire names the production coordinate even when a scratch root is active
+# or the shared path resolver refuses an invalid root.
+CERTIFICATE_PATH = str(_RUNTIME_PATHS["profile"][0])
 SOURCE_MAP_PATH = "/var/lib/caduceus/source-map.json"
 COMPONENT = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 CREDENTIAL_MARKERS = ("password", "passwd", "secret", "token", "private-key", "private_key")
@@ -32,20 +36,12 @@ class SourceMapError(ValueError):
     pass
 
 
-def _root() -> Path:
-    return Path(os.environ.get("CADUCEUS_ROOT", "/"))
-
-
-def _path(absolute: str) -> Path:
-    return _root() / absolute.lstrip("/")
-
-
 def certificate_path() -> Path:
-    return _path(CERTIFICATE_PATH)
+    return appliance_runtime_path("profile")
 
 
 def source_map_path() -> Path:
-    return _path(SOURCE_MAP_PATH)
+    return runtime_root() / SOURCE_MAP_PATH.lstrip("/")
 
 
 def _reject_credentials(value: Any, *, field: str = "sources") -> None:
@@ -244,8 +240,11 @@ def _receipt(*, ok: bool, changed: bool, signal: str, **fields: Any) -> dict[str
 
 
 def reseed() -> dict[str, Any]:
-    certificate = certificate_path()
-    source_map = source_map_path()
+    try:
+        certificate = certificate_path()
+        source_map = source_map_path()
+    except ValueError as exc:
+        return _receipt(ok=False, changed=False, signal="agathodaimon-source-map-reseed-failed", detail=str(exc))
     try:
         raw_map = source_map.read_text(encoding="utf-8")
         sources = validate_source_map(json.loads(raw_map))
@@ -272,30 +271,11 @@ def reseed() -> dict[str, Any]:
     if not changed:
         return _receipt(ok=True, changed=False, signal="none", **common)
 
-    temporary: str | None = None
     try:
-        fd, temporary = tempfile.mkstemp(prefix=".profile.json.", dir=certificate.parent)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(updated)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temporary, 0o444)
-        if os.geteuid() == 0:
-            os.chown(temporary, 0, 0)
-        os.replace(temporary, certificate)
-        directory_fd = os.open(certificate.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        owner = (0, 0) if os.geteuid() == 0 else None
+        atomic_replace(certificate, updated.encode("utf-8"), 0o444, owner, fsync_dir=True)
     except OSError as exc:
         return _receipt(ok=False, changed=False, signal="agathodaimon-source-map-reseed-failed", detail=str(exc), **common)
-    finally:
-        if temporary is not None:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
     return _receipt(ok=True, changed=True, signal="none", **common)
 
 

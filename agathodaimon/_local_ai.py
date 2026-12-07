@@ -21,6 +21,7 @@ import sys
 import time
 
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
+from agathodaimon._nidus.unit import systemctl
 
 GIB = 1024 ** 3
 ROLES = {"brain": "text-to-text", "embed": "embedding", "ear": "speech-to-text", "rerank": "reranking"}
@@ -764,15 +765,20 @@ def apply(local: dict, name: str) -> dict:
     slot = _slot(local, name)
     operation = "stop" if slot["model"] is None else "restart"
     unit = f"model-slot@{name}.service"
-    argv = ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", operation, unit]
-    code, _output = _command(argv, timeout=60)
-    state_code, output = _command(["/usr/bin/systemctl", "show", unit,
-                                   "--property=LoadState,ActiveState,SubState,MainPID,ExecMainStatus"])
-    state = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+
+    def run_unit(command, *, sudo=False):
+        argv = ["/usr/bin/sudo", "-n", *command] if sudo else command
+        code, output = _command(argv, timeout=60 if sudo else 15)
+        return subprocess.CompletedProcess(argv, code, output)
+
+    changed = systemctl(operation, unit, runner=lambda command: run_unit(command, sudo=True))
+    observed = systemctl("show", unit, "--property=LoadState,ActiveState,SubState,MainPID,ExecMainStatus",
+                         runner=run_unit)
+    state = dict(line.split("=", 1) for line in observed.stdout.splitlines() if "=" in line)
     expected = "inactive" if operation == "stop" else "active"
-    ok = code == 0 and state_code == 0 and state.get("ActiveState") == expected
-    return {"ok": ok, "slot": name, "unit": unit, "operation": operation, "argv": argv,
-            "state": state, "exit_code": code, "state_exit_code": state_code,
+    ok = changed.returncode == 0 and observed.returncode == 0 and state.get("ActiveState") == expected
+    return {"ok": ok, "slot": name, "unit": unit, "operation": operation, "argv": changed.args,
+            "state": state, "exit_code": changed.returncode, "state_exit_code": observed.returncode,
             "firstMissingSignal": "none" if ok else "local-ai-slot-apply-state-refused",
             "mutationPerformed": True}
 

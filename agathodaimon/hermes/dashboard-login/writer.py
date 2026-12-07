@@ -1,12 +1,13 @@
 """Update one Hermes dashboard config using its round-trip YAML editor."""
+from io import StringIO
 import json
-import os
 from pathlib import Path
 import sys
-import tempfile
 
-# Isolated Python omits the agent source tree; this is the installed source seat.
+# Isolated Python omits both the installed agent and the staff source trees.
 sys.path.insert(0, "/opt/hermes/hermes-agent")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from agathodaimon._nidus.write import atomic_replace
 from hermes_yaml import roundtrip_yaml
 
 
@@ -31,16 +32,9 @@ def main():
     auth["password"] = data["password"]
     auth["secret"] = data["secret"]
     auth.pop("password_hash", None)
-    fd, temporary = tempfile.mkstemp(prefix=".dashboard-login-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            yaml.dump(config, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    with StringIO() as stream:
+        yaml.dump(config, stream)
+        atomic_replace(path, stream.getvalue().encode("utf-8"), 0o600, prefix=".dashboard-login-")
     return 0
 
 

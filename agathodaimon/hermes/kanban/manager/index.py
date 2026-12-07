@@ -13,6 +13,8 @@ from urllib.request import ProxyHandler, build_opener
 
 from agathodaimon import _envelope
 from agathodaimon._deed import send
+from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.hermes.kanban import decision
 from agathodaimon.lib.receipts.index import emit
 
@@ -33,7 +35,7 @@ def _run_cli(user, home, cli, *args):
         argv = ["sudo", "-n", "-u", user, "env", "-i",
                 *(f"{key}={value}" for key, value in env.items()), *argv]
     try:
-        return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        return nidus_run(argv, env=env, timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
         raise Refusal("hermes-kanban-config-read-failed" if args[1] == "get"
                       else "hermes-kanban-config-write-failed") from error
@@ -104,12 +106,17 @@ def _observe(receipt, user, home, cli):
 
 def _restart(user):
     override = os.environ.get("CADUCEUS_HERMES_GATEWAY_RESTART")
-    prefix = [override or "systemctl", "--user", "-M", f"{user}@.host"]
     unit = "hermes-gateway.service"
 
+    def invoke(*args, text=True):
+        def runner(command):
+            argv = [override, *command[1:]] if override else command
+            return nidus_run(argv, timeout=30, text=text)
+
+        return systemctl("--user", "-M", f"{user}@.host", *args, runner=runner)
+
     def identity():
-        result = subprocess.run([*prefix, "show", unit, "--property=ActiveState,InvocationID"],
-                                capture_output=True, text=True, timeout=30)
+        result = invoke("show", unit, "--property=ActiveState,InvocationID")
         if result.returncode != 0:
             return None
         values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
@@ -121,7 +128,7 @@ def _restart(user):
         before = identity()
         if before is None:
             return None
-        result = subprocess.run([*prefix, "try-restart", unit], capture_output=True, timeout=30)
+        result = invoke("try-restart", unit, text=False)
         if result.returncode != 0:
             return None
         after = identity()
