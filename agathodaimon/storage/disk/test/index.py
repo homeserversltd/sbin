@@ -89,7 +89,7 @@ def _mode(value: Any) -> str:
 
 def _holder() -> tuple[str, str]:
     try:
-        result = unit.systemctl("show", _UNIT, "--property=ActiveState", "--property=Description", timeout=30)
+        result = unit.systemctl("show", _UNIT, "--property=ActiveState", "--property=Description")
         fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
         if result.returncode or not fields.get("ActiveState") or "Description" not in fields:
             raise ValueError("unobservable unit")
