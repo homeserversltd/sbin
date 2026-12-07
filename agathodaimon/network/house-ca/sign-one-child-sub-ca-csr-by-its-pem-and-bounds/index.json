@@ -1,0 +1,14 @@
+{
+  "children": [],
+  "hand": "envelope",
+  "dry-run": "seat",
+  "sclerite": {
+    "name": "gateway",
+    "features": {
+      "gateway": {
+        "band": true,
+        "administrative": {"band": true}
+      }
+    }
+  }
+}

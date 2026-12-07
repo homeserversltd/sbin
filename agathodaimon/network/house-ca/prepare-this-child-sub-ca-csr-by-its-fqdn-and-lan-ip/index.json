@@ -1,0 +1,13 @@
+{
+  "children": [],
+  "hand": "envelope",
+  "dry-run": "seat",
+  "sclerite": {
+    "name": "all",
+    "features": {
+      "all": {
+        "band": true
+      }
+    }
+  }
+}
