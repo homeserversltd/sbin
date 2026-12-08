@@ -18,7 +18,6 @@ _INVALID_REQUEST = "agathodaimon-vault-open-request-invalid"
 _SECRET_PLACEMENT_INVALID = "agathodaimon-envelope-secret-field-placement-invalid"
 _SERVICE = "homeconsole-vault"
 _CRYPTSETUP = "/usr/sbin/cryptsetup"
-_BASH = "/usr/bin/bash"
 _DEVICE = re.compile(r"^/dev/[A-Za-z0-9._-]+$")
 _MAPPER = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
@@ -30,24 +29,15 @@ def _command_argv(argv: Sequence[str]) -> list[str]:
     return command_argv(argv)
 
 
-def _runtime_path(path: str) -> str:
-    from agathodaimon.storage.nas.runtime import runtime_path
-
-    return str(runtime_path(path))
-
-
 def _receipt(
     ok: bool,
     present: bool,
     signal: str,
-    *,
-    nas_first_missing_signal: str | None = None,
 ) -> dict[str, Any]:
     return {
         "ok": ok,
         "present": present,
         "firstMissingSignal": signal,
-        "nasFirstMissingSignal": nas_first_missing_signal,
     }
 
 
@@ -59,21 +49,15 @@ def _unlock_receipt(
     already_open: bool = False,
     mounted: bool | None = False,
     mapper_closed: bool = False,
-    rite: dict[str, Any] | None = None,
-    nas_first_missing_signal: str | None = None,
 ) -> dict[str, Any]:
-    receipt = {
+    return {
         "ok": ok,
         "present": present,
         "already_open": already_open,
         "mounted": mounted,
         "mapper_closed": mapper_closed,
         "firstMissingSignal": signal,
-        "nasFirstMissingSignal": nas_first_missing_signal,
     }
-    if rite is not None:
-        receipt["rite"] = rite
-    return receipt
 
 
 def _wipe(value: bytearray) -> None:
@@ -326,88 +310,6 @@ def _mounted_source_state(parts: tuple[str, ...], mapper: str) -> bool | None:
     return True
 
 
-def _run_vault_init_rite() -> dict[str, Any]:
-    init_script = _runtime_path("/vault/scripts/init.sh")
-    try:
-        os.lstat(init_script)
-    except FileNotFoundError:
-        return {"result": "absent"}
-    except OSError:
-        return {"result": "failed", "exit_code": None}
-
-    try:
-        argv = _command_argv([_BASH, init_script])
-        path = (os.path.dirname(argv[0]) if os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-                else "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-        result = nidus_run(
-            argv,
-            stdin=subprocess.DEVNULL,
-            discard_stdout=True,
-            discard_stderr=True,
-            env={"PATH": path},
-            timeout=None,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {"result": "failed", "exit_code": None}
-    if result.returncode != 0:
-        return {"result": "failed", "exit_code": result.returncode}
-    return {"result": "ran"}
-
-
-def _partlabel_is_absent(failure: Exception) -> bool:
-    return getattr(failure, "signal_name", None) == "agathodaimon-nas-partlabel-absent"
-
-
-def _failed_role_receipt(role: str, failure: Exception) -> dict[str, Any]:
-    failed: dict[str, Any] = {
-        "role": role,
-        "result": "failed",
-        "signal": getattr(failure, "signal_name", "agathodaimon-nas-attach-failed"),
-        "step": getattr(failure, "step", None),
-        "returnCode": getattr(failure, "return_code", None),
-    }
-    partial = getattr(failure, "receipt", None)
-    if partial is None:
-        partial = getattr(failure, "partial_receipt", None)
-    if partial is not None:
-        failed["receipt"] = partial
-    return failed
-
-
-def _attach_nas_roles() -> tuple[dict[str, Any], Exception | None]:
-    from agathodaimon.storage.nas.runtime import ROLE, attach_role, role_partition
-
-    roles: list[dict[str, Any]] = []
-    first_failure: Exception | None = None
-    for role in ROLE:
-        try:
-            role_partition(role)
-        except Exception as failure:
-            if _partlabel_is_absent(failure):
-                roles.append({"role": role, "result": "skipped", "reason": "partlabel-absent",
-                              "signal": getattr(failure, "signal_name", None)})
-                continue
-            roles.append(_failed_role_receipt(role, failure))
-            if first_failure is None:
-                first_failure = failure
-            continue
-        try:
-            receipt = attach_role(role)
-        except Exception as failure:
-            if _partlabel_is_absent(failure):
-                roles.append({"role": role, "result": "skipped", "reason": "partlabel-absent",
-                              "signal": getattr(failure, "signal_name", None)})
-                continue
-            roles.append(_failed_role_receipt(role, failure))
-            if first_failure is None:
-                first_failure = failure
-            continue
-        roles.append({"role": role, "result": "attached", "receipt": receipt})
-    if first_failure is not None:
-        return {"result": "failed", "roles": roles}, first_failure
-    return {"result": "complete", "roles": roles}, None
-
-
 def _close_mapper(mapper: str) -> bool:
     try:
         result = nidus_run(
@@ -524,19 +426,7 @@ def _unlock(
         if mount_state is None:
             return refuse("agathodaimon-vault-mount-refused")
         if mount_state:
-            rite = (
-                {"result": "skipped", "reason": "already-mounted"}
-                if mountpoint == "/vault"
-                else {"result": "not_applicable", "reason": "mountpoint-not-vault"}
-            )
-            return _unlock_receipt(
-                True,
-                present,
-                "none",
-                already_open=already_open,
-                mounted=True,
-                rite=rite,
-            )
+            return _unlock_receipt(True, present, "none", already_open=already_open, mounted=True)
 
         mount_fd = _walk_mountpoint(parts, create=True)
         if mount_fd is None:
@@ -572,51 +462,7 @@ def _unlock(
                 preserve_mapper=mount_state is None,
             )
 
-        nas_failure: Exception | None = None
-        nas_first_missing_signal: str | None = None
-        attachments: dict[str, Any] | None = None
-        if mountpoint == "/vault":
-            try:
-                attachments, nas_failure = _attach_nas_roles()
-            except Exception as error:
-                nas_failure = error
-                attachments = {"result": "failed", "roles": [_failed_role_receipt("runtime", error)]}
-            if nas_failure is not None:
-                nas_first_missing_signal = getattr(nas_failure, "signal_name", None)
-                if not isinstance(nas_first_missing_signal, str) or not nas_first_missing_signal:
-                    nas_first_missing_signal = "agathodaimon-nas-attach-failed"
-            try:
-                rite = _run_vault_init_rite()
-            except Exception:
-                # The mount is already established; never close its mapper on rite failure.
-                rite = {"result": "failed", "exit_code": None}
-            rite["nas"] = attachments
-        else:
-            rite = {"result": "not_applicable", "reason": "mountpoint-not-vault"}
-        if rite["result"] == "failed":
-            receipt = _unlock_receipt(
-                False,
-                present,
-                "agathodaimon-vault-init-failed",
-                already_open=already_open,
-                mounted=True,
-                mapper_closed=False,
-                rite=rite,
-                nas_first_missing_signal=nas_first_missing_signal,
-            )
-        else:
-            receipt = _unlock_receipt(
-                True,
-                present,
-                "none",
-                already_open=already_open,
-                mounted=True,
-                rite=rite,
-                nas_first_missing_signal=nas_first_missing_signal,
-            )
-        if nas_failure is not None:
-            receipt["attachments"] = attachments
-        return receipt
+        return _unlock_receipt(True, present, "none", already_open=already_open, mounted=True)
     except (OSError, UnicodeError, subprocess.SubprocessError):
         if mount_started:
             return refuse("agathodaimon-vault-mount-refused", mounted=None, preserve_mapper=True)
