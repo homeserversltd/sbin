@@ -1,4 +1,4 @@
 {
-  "children": ["ask", "status", "card"],
+  "children": ["ask", "status", "card", "verify-legitimacy"],
   "sclerite": {"name": "backup-drive", "features": {}}
 }

@@ -129,6 +129,7 @@
     "storage/backup/drive/ask",
     "storage/backup/drive/card",
     "storage/backup/drive/status",
+    "storage/backup/drive/verify-legitimacy",
     "storage/backup/forgejo/credential",
     "storage/backup/local-folders/list",
     "storage/backup/mirror/pull",
