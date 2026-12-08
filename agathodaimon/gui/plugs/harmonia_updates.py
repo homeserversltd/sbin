@@ -608,7 +608,7 @@ def build_widget() -> Any:
     module_error_label.add_css_class("error")
     module_box.append(module_error_label)
     modules_dialog_body.append(module_box)
-    module_switches: dict[str, Any] = {}
+    module_switches: dict[str, tuple[Any, int]] = {}
 
     history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     history_views = Adw.ViewStack(vexpand=True)
@@ -1028,7 +1028,9 @@ def build_widget() -> Any:
         modules_safe_feedback.set_visible(feedback is not None)
 
     def render_modules() -> None:
-        focused_module = next((identifier for identifier, switch in module_switches.items() if switch.has_focus()), None)
+        focused_module = next(
+            (identifier for identifier, (switch, _) in module_switches.items() if switch.has_focus()), None,
+        )
         module_switches.clear()
         clear(core_module_flow)
         clear(other_module_flow)
@@ -1084,11 +1086,14 @@ def build_widget() -> Any:
                 [Gtk.AccessibleProperty.LABEL],
                 [f"Enable {title} module"],
             )
-            module_switch.set_sensitive(known and pending is None)
+            # Keep keyboard focus while saving; toggle_module holds repeat requests.
+            module_switch.set_sensitive(known)
+            if pending is not None:
+                module_switch.update_state([Gtk.AccessibleState.BUSY], [True])
             control_row.append(module_switch)
             content.append(control_row)
-            module_switch.connect("state-set", toggle_module, identifier)
-            module_switches[identifier] = module_switch
+            handler = module_switch.connect("state-set", toggle_module, identifier)
+            module_switches[identifier] = module_switch, handler
 
             error_message = data["module_errors"].get(identifier, "")
             if error_message:
@@ -1099,9 +1104,10 @@ def build_widget() -> Any:
             flow.append(card)
         core_module_flow.set_visible(core_module_flow.get_first_child() is not None)
         other_modules.set_visible(other_module_flow.get_first_child() is not None)
-        switch = module_switches.get(focused_module)
-        if switch is not None and switch.get_mapped() and switch.is_sensitive():
-            switch.grab_focus()
+        if focused_module in module_switches:
+            switch, _ = module_switches[focused_module]
+            if switch.get_mapped() and switch.is_sensitive():
+                switch.grab_focus()
 
     def render_pending() -> None:
         clear(pending_box)
@@ -1676,8 +1682,16 @@ def build_widget() -> Any:
         _background(GLib, lambda: _set_safe_mode(identifier, requested, lambda: prompt_pin(current)), finish)
         return True
 
-    def toggle_module(_switch: Any, requested: bool, identifier: str) -> bool:
-        if type(requested) is not bool or identifier in data["module_pending"]:
+    def toggle_module(switch: Any, requested: bool, identifier: str) -> bool:
+        if type(requested) is not bool:
+            return True
+        pending = data["module_pending"].get(identifier)
+        if pending is not None:
+            # GTK moves the slider before emitting state-set, even for a repeat.
+            control = module_switches.get(identifier)
+            if control is not None and control[0] is switch:
+                with switch.handler_block(control[1]):
+                    switch.set_active(pending["requested"])
             return True
         item = next((module for module in data["modules"] if module["id"] == identifier), None)
         if item is None or type(item["enabled"]) is not bool:
