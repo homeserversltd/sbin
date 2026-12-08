@@ -1125,15 +1125,21 @@ def build_widget() -> Any:
             frame, card = make_card()
             outcome = run["outcome"]
             title_text = {"ok": "Update completed", "failed": "Update failed", None: "Outcome unavailable"}[outcome]
-            title_label = Gtk.Label(label=title_text, xalign=0, wrap=True)
+            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            title_label = Gtk.Label(label=title_text, hexpand=True, xalign=0, wrap=True)
             title_label.add_css_class("title-4")
             title_label.add_css_class(
                 "success" if outcome == "ok" else "error" if outcome == "failed" else "dim-label"
             )
-            card.append(title_label)
-            time_label = Gtk.Label(label=_local_time(run["finished_at"]), xalign=0, wrap=True)
+            header.append(title_label)
+            time_label = Gtk.Label(
+                label=_local_time(run["finished_at"]), xalign=1, halign=Gtk.Align.END, valign=Gtk.Align.CENTER,
+            )
             time_label.add_css_class("dim-label")
-            card.append(time_label)
+            time_label.add_css_class("caption")
+            time_label.add_css_class("numeric")
+            header.append(time_label)
+            card.append(header)
 
             duration = run["duration_ms"]
             module_count = run["module_count"]
@@ -1167,13 +1173,22 @@ def build_widget() -> Any:
         ok, changed = entry.get("ok"), entry.get("changed")
         outcome = "OK" if ok is True else "Failed" if ok is False else "Outcome unavailable"
         change = "Changed" if changed is True else "Unchanged" if changed is False else "Change unknown"
-        title = Gtk.Label(label=module, xalign=0, wrap=True)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        title = Gtk.Label(label=module, hexpand=True, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         title.add_css_class("title-4")
-        card.append(title)
-        append_message(card, time_text)
+        header.append(title)
+        time_label = Gtk.Label(label=time_text, xalign=1, halign=Gtk.Align.END, valign=Gtk.Align.CENTER)
+        time_label.add_css_class("dim-label")
+        time_label.add_css_class("caption")
+        time_label.add_css_class("numeric")
+        header.append(time_label)
+        card.append(header)
+
+        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         status = Gtk.Label(label=f"{outcome} · {change}", xalign=0, wrap=True)
         status.add_css_class("success" if ok is True else "error" if ok is False else "dim-label")
-        card.append(status)
+        status_row.append(status)
+        card.append(status_row)
         details = []
         for key, name in (("first_missing_signal", "Signal"), ("error", "Error"), ("step", "Step")):
             value = _text(entry.get(key))
