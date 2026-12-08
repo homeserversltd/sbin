@@ -1,6 +1,5 @@
 {
   "children": [
-    "force-permissions",
     "ingress"
   ],
   "sclerite": {

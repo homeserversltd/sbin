@@ -135,7 +135,6 @@
     "storage/backup/mirror/pull",
     "storage/disk/test",
     "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
-    "storage/upload/force-permissions",
     "storage/upload/ingress",
     "storage/vault/open/unlock",
     "storage/vault/policy/read",
@@ -318,10 +317,6 @@
     ],
     [
       "upload",
-      "force-permissions"
-    ],
-    [
-      "upload",
       "ingress"
     ]
   ],
@@ -386,8 +381,7 @@
     "/api/v1/update/check",
     "/api/v1/update/now",
     "/api/v1/update/service/status",
-    "/api/v1/update/service/toggle",
-    "/api/v1/upload/force-permissions"
+    "/api/v1/update/service/toggle"
   ],
   "administrative": {
     "bands": [
