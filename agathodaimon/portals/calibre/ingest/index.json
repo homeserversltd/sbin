@@ -5,5 +5,18 @@
     "stdin": "json",
     "keys": ["uploadDir", "libraryPath", "extensions"],
     "unknown_fields": "skipped"
+  },
+  "sclerite": {
+    "name": "portals",
+    "features": {
+      "portals": {
+        "band": true,
+        "routes": ["/api/v1/portals/calibre/ingest"],
+        "administrative": {
+          "band": true,
+          "routes": ["POST /api/v1/portals/calibre/ingest"]
+        }
+      }
+    }
   }
 }

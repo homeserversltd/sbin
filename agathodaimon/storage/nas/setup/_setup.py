@@ -9,10 +9,12 @@ import pwd
 import grp
 import re
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import io
 from pathlib import Path
@@ -20,6 +22,7 @@ from typing import Any, Callable, Sequence
 
 from _envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
+from agathodaimon._nidus.run import run
 from agathodaimon.lib.keyman_export.index import KEYMAN, KeymanExportError, exchange_session, export_credential
 from agathodaimon.keyman.custody import call as custody_call
 from agathodaimon.storage.nas.runtime import (
@@ -1128,6 +1131,120 @@ def _portal_layout_actual(fd: int | None, path: str | None) -> dict[str, Any]:
     return actual
 
 
+def _seed_calibre_library(receipt: dict[str, Any], root_fd: int, mountpoint: str,
+                          verify_mount: Callable[[], None]) -> None:
+    step = "calibre-library-seed"
+    name = "metadata.db"
+    path = posixpath.join(mountpoint, "books", name)
+    books_fd = None
+
+    def skip(reason: str, *, present: bool = False) -> None:
+        _record(receipt, step, True, path=path, skipped=True, present=present, reason=reason)
+
+    try:
+        try:
+            books_fd = os.open("books", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+        except FileNotFoundError:
+            pass  # The layout may have skipped books because calibre is not installed.
+        if books_fd is not None:
+            books = os.fstat(books_fd)
+            if books.st_dev != os.fstat(root_fd).st_dev:
+                raise Refusal("agathodaimon-nas-path-escape", step)
+            try:
+                os.stat(name, dir_fd=books_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                skip("already-present", present=True)
+                return
+
+        system_path = "/usr/bin:/bin"
+        search_path = system_path if runtime_root() == Path("/") else str(runtime_path("/bin"))
+        binary = shutil.which("calibredb", path=search_path)
+        if binary is None:
+            skip("calibredb-absent")
+            return
+        try:
+            uid = pwd.getpwnam("calibre").pw_uid
+            gid = grp.getgrnam("calibre").gr_gid
+        except KeyError:
+            skip("calibre-user-or-group-absent")
+            return
+        if not uid or not gid:
+            raise Refusal("agathodaimon-nas-calibre-identity-invalid", step)
+        if books_fd is None:
+            raise Refusal("agathodaimon-nas-calibre-books-absent", step)
+
+        launcher = command_argv([binary])
+        root = os.geteuid() == 0
+        if root:
+            launcher[:0] = [*command_argv(["/usr/bin/setpriv"]), f"--reuid={uid}", f"--regid={gid}",
+                            "--clear-groups", "--no-new-privs", "--"]
+        elif (os.geteuid(), os.getegid()) != (uid, gid):
+            raise Refusal("agathodaimon-nas-calibre-identity-invalid", step)
+
+        # Calibre creates auxiliary files even for `list`. Initialize a private
+        # empty library, then publish only metadata.db without replacing an entry.
+        with tempfile.TemporaryDirectory(prefix="nas-calibre-", dir=runtime_path("/tmp")) as staging:
+            library = Path(staging, "books")
+            library.mkdir(mode=0o700)
+            if root:
+                os.chown(library, uid, gid)
+                os.chmod(staging, 0o711)  # Calibre can traverse, but cannot replace books.
+            env = {"PATH": system_path, "HOME": str(library), "TMPDIR": str(library),
+                   "CALIBRE_CONFIG_DIRECTORY": str(library / ".config"), "LC_ALL": "C.UTF-8",
+                   "USER": "calibre", "LOGNAME": "calibre"}
+            try:
+                result = run([*launcher, "list", f"--library-path={library}"], env=env,
+                             input=b"", text=False, timeout=30, kill_group=True)
+            except subprocess.TimeoutExpired:
+                raise Refusal("agathodaimon-nas-calibredb-timeout", step) from None
+            if result.returncode != 0:
+                raise Refusal("agathodaimon-nas-calibredb-failed", step, result.returncode)
+
+            source_fd = os.open(library / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(source_fd, "rb") as source:
+                metadata = os.fstat(source_fd)
+                if (not stat.S_ISREG(metadata.st_mode) or not metadata.st_size
+                        or (metadata.st_uid, metadata.st_gid) != (uid, gid)):
+                    raise Refusal("agathodaimon-nas-calibre-metadata-invalid", step)
+                # The verified NAS is XFS. Keep the destination inode unnamed
+                # until it is complete, so even a racing writer cannot be replaced.
+                target_fd = os.open(".", os.O_WRONLY | os.O_TMPFILE, 0o600, dir_fd=books_fd)
+                with os.fdopen(target_fd, "wb") as target:
+                    shutil.copyfileobj(source, target)
+                    target.flush()
+                    if root or os.fstat(target_fd).st_gid != gid:
+                        os.fchown(target_fd, uid, gid)
+                    os.fchmod(target_fd, stat.S_IMODE(metadata.st_mode) & 0o666)
+                    os.fsync(target_fd)
+                    verify_mount()
+                    if not os.path.samestat(books, os.stat("books", dir_fd=root_fd, follow_symlinks=False)):
+                        raise Refusal("agathodaimon-nas-path-escape", step)
+                    try:
+                        _seat_change(receipt, books_fd, mountpoint, path,
+                                     lambda: os.link(f"/proc/self/fd/{target_fd}", name,
+                                                     dst_dir_fd=books_fd, follow_symlinks=True), name)
+                    except FileExistsError:
+                        skip("already-present", present=True)
+                        return
+                    receipt["mutationPerformed"] = True
+                    os.fsync(books_fd)
+        _record(receipt, step, True, path=path, skipped=False, present=True, uid=uid, gid=gid, rc=0)
+    except Interrupted:
+        raise
+    except Refusal as failure:
+        _record(receipt, step, False, path=path, reason=failure.signal_name, rc=failure.return_code)
+        raise
+    except OSError as failure:
+        signal_name = "agathodaimon-nas-calibre-seed-failed"
+        _record(receipt, step, False, path=path, reason=signal_name, errno=failure.errno)
+        raise Refusal(signal_name, step, receipt=receipt) from None
+    finally:
+        if books_fd is not None:
+            os.close(books_fd)
+
+
 def _seed_portal_layout(receipt: dict[str, Any], info: dict[str, Any]) -> None:
     """Apply only the fixed role rows through descriptors rooted at the verified mount."""
     role = info.get("role")
@@ -1309,6 +1426,9 @@ def _seed_portal_layout(receipt: dict[str, Any], info: dict[str, Any]) -> None:
                         os.close(current_fd)
                     except OSError:
                         pass
+        if role == "primary":
+            _seed_calibre_library(receipt, root_fd, mountpoint,
+                                  lambda: _permission_mount_guard(root_fd, mountpoint, mapper_identity, root_identity))
     finally:
         if root_fd is not None:
             os.close(root_fd)
