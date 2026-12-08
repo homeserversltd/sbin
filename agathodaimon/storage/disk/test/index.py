@@ -8,11 +8,14 @@ import stat
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.request import ProxyHandler, Request, build_opener
 
 from agathodaimon import _envelope
-from agathodaimon._deed import send
+from agathodaimon._deed import _NoRedirect, send
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus import unit
 from agathodaimon.storage.nas import runtime
@@ -20,12 +23,18 @@ from agathodaimon.storage.nas import runtime
 _MAX_INPUT_BYTES = 64 * 1024
 # Keep the existing hand help and refusal hints; these are the disk-test door's fields.
 _REQUEST_FIELDS = ("device", "test_type")
-_TEST = "/usr/local/sbin/harddrive_test.sh"
-_RESULTS = Path("/var/harddriveTest.txt")
 _UNIT = "agathodaimon-disk-test.service"
 _ACTIVE = {"activating", "active", "deactivating", "reloading"}
 _SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]*$")
-_TEST_TYPES = {"quick", "full"}
+_TEST_TYPES = {"smart", "surface", "fsck", "quick", "full"}
+_PRIMITIVES = {
+    "smart": ["smart"],
+    "surface": ["surface"],
+    "fsck": ["fsck"],
+    "quick": ["smart", "fsck"],
+    "full": ["smart", "surface", "fsck"],
+}
+_PROBE_ERRORS = (OSError, ValueError, RecursionError, subprocess.SubprocessError)
 
 
 class Refusal(ValueError):
@@ -65,19 +74,22 @@ def _device_form(value: Any) -> str:
     return value
 
 
+def _is_block_device(path: str) -> bool:
+    if not path.startswith("/dev/") or any(not _SEGMENT.fullmatch(part) for part in path[5:].split("/")):
+        return False
+    try:
+        resolved = Path(path).resolve(strict=True)
+        segments = resolved.relative_to(Path("/dev")).parts
+        return (bool(segments) and all(_SEGMENT.fullmatch(part) for part in segments)
+                and stat.S_ISBLK(resolved.stat().st_mode))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def _device_path(value: Any) -> str:
     value = _device_form(value)
-    try:
-        resolved = Path(value).resolve(strict=True)
-        segments = resolved.relative_to(Path("/dev")).parts
-        if not segments or any(_SEGMENT.fullmatch(segment) is None for segment in segments):
-            raise Refusal("disk-test-device-invalid")
-        if not stat.S_ISBLK(resolved.stat().st_mode):
-            raise Refusal("disk-test-device-invalid")
-    except Refusal:
-        raise
-    except (OSError, RuntimeError, ValueError) as error:
-        raise Refusal("disk-test-device-invalid") from error
+    if not _is_block_device(value):
+        raise Refusal("disk-test-device-invalid")
     return value
 
 
@@ -162,50 +174,172 @@ def _deed(device: str, started: float, ok: bool, signal: str) -> None:
     print("disk-test-deed recorded" if recorded else "disk-test-deed unrecorded", file=sys.stderr)
 
 
-def _verdict(device: str, mode: str) -> tuple[bool, str]:
+def _lsblk_node(device: str, columns: str, *, node_only: bool = False) -> dict[str, Any]:
+    # Without NAME, lsblk emits descendants as extra rows unless dependencies are disabled.
+    argv = ["lsblk", "-J", "-d"] if node_only else ["lsblk", "-J"]
+    result = run([*argv, "-o", columns, device], timeout=30)
+    if result.returncode:
+        raise ValueError("lsblk failed")
+    tree = json.loads(result.stdout)
+    nodes = tree.get("blockdevices") if isinstance(tree, dict) else None
+    if not isinstance(nodes, list) or len(nodes) != 1 or not isinstance(nodes[0], dict):
+        raise ValueError("missing device node")
+    return nodes[0]
+
+
+def _text_field(node: dict[str, Any], key: str) -> str | None:
+    value = node.get(key)
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
+def _drive_identity(device: str) -> dict[str, str | None]:
+    node = _lsblk_node(device, "NAME,PATH,TYPE,FSTYPE,SERIAL,WWN,UUID,PARTUUID,PKNAME")
+    serial, wwn = _text_field(node, "serial"), _text_field(node, "wwn")
+    uuid, partuuid = _text_field(node, "uuid"), _text_field(node, "partuuid")
+    parent_name = _text_field(node, "pkname")
+    whole_disk = device
+    if parent_name is not None:
+        whole_disk = _device_form(f"/dev/{parent_name}")
+        if serial is None or wwn is None:
+            try:
+                parent = _lsblk_node(whole_disk, "SERIAL,WWN", node_only=True)
+            except _PROBE_ERRORS:
+                # The parent path is known even when it has no readable hardware IDs.
+                parent = {}
+            serial = serial or _text_field(parent, "serial")
+            wwn = wwn or _text_field(parent, "wwn")
+    return {"driveId": serial or wwn or partuuid or uuid or Path(device).name,
+            "serial": serial, "wwn": wwn, "uuid": uuid, "partuuid": partuuid,
+            "wholeDisk": whole_disk}
+
+
+def _smart(whole_disk: str, mode: str) -> tuple[bool | None, str | None]:
     try:
-        lines = _RESULTS.read_text(encoding="utf-8").splitlines()
-        if f"# Device: {device}" not in lines or "Test Summary" not in lines:
-            raise ValueError("missing header or summary")
-        summary = lines[lines.index("Test Summary") + 1:]
-        required = ["Filesystem Check"] if mode == "quick" else ["Badblocks Test", "Filesystem Check"]
-        results = {}
-        for line in summary:
-            for name in ("Badblocks Test", "Filesystem Check"):
-                if line.startswith(name + ":"):
-                    if name in results:
-                        raise ValueError("duplicate summary")
-                    results[name] = line.partition(":")[2].strip()
-        if any(name not in results for name in required) or any(value not in {"PASSED", "FAILED"} for value in results.values()):
-            raise ValueError("missing summary")
-        if "FAILED" in results.values():
-            return False, "disk-test-verdict-failed"
-        return True, "operation-failed"
-    except (OSError, UnicodeError, ValueError):
-        return False, "disk-test-verdict-unreadable"
+        rc = run(["smartctl", "-H", whole_disk], timeout=120).returncode
+    except FileNotFoundError:
+        rc = None
+    if rc is not None:
+        if rc < 0:
+            return False, "disk-test-command-failed"
+        if rc & 8:
+            return False, "disk-test-smart-failed"
+        if rc == 0:
+            return True, None
+    if mode == "smart":
+        return False, "disk-test-smart-unsupported"
+    return None, None
+
+
+def _read_only_check(argv: list[str]) -> bool:
+    return run(argv, stdin=subprocess.DEVNULL, discard_stdout=True,
+               discard_stderr=True, timeout=None).returncode == 0
+
+
+def _surface(device: str) -> tuple[bool, str | None]:
+    ok = _read_only_check(["badblocks", "-sv", device])
+    return ok, None if ok else "disk-test-surface-failed"
+
+
+def _crypt_child(device: str) -> str | None:
+    children = _lsblk_node(device, "NAME,PATH,TYPE,FSTYPE").get("children", [])
+    if isinstance(children, list):
+        for child in children:
+            if isinstance(child, dict) and child.get("type") == "crypt":
+                path = child.get("path")
+                if isinstance(path, str) and _is_block_device(path):
+                    return path
+    return None
+
+
+def _fsck(device: str) -> tuple[bool, str | None]:
+    fs_target = device
+    if run(["cryptsetup", "isLuks", device], timeout=30).returncode == 0:
+        child = _crypt_child(device)
+        if child is None:
+            return False, "disk-test-luks-locked"
+        fs_target = child
+    fstype = _text_field(_lsblk_node(fs_target, "FSTYPE", node_only=True), "fstype")
+    if fstype == "xfs":
+        argv = ["xfs_repair", "-n", fs_target]
+    elif fstype in ("ext2", "ext3", "ext4"):
+        argv = ["e2fsck", "-fn", fs_target]
+    else:
+        return False, "disk-test-fs-unsupported"
+    ok = _read_only_check(argv)
+    return ok, None if ok else "disk-test-fsck-failed"
+
+
+def _post_record(payload: dict[str, Any]) -> tuple[bool, bool]:
+    base_url = os.environ.get("CADUCEUS_BASE_URL", "http://127.0.0.1:3014").rstrip("/")
+    try:
+        request = Request(f"{base_url}/api/v1/storage/disk/test/record",
+                          data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+                          headers={"Content-Type": "application/json"}, method="POST")
+        with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=10) as response:
+            if not 200 <= response.status < 300:
+                return False, False
+            raw = response.read(_MAX_INPUT_BYTES + 1)
+        if len(raw) > _MAX_INPUT_BYTES:
+            return False, False
+        receipt = json.loads(raw)
+    except (OSError, HTTPException, ValueError, RecursionError):
+        return False, False
+    if not isinstance(receipt, dict):
+        return False, False
+    return receipt.get("recorded") is True, receipt.get("deedRecorded") is True
 
 
 def _worker(device: str, mode: str) -> int:
     started = time.monotonic()
-    ok = False
-    signal = "operation-failed"
     try:
         _device_form(device)
         _mode(mode)
         if os.geteuid() != 0:
             raise Refusal("disk-test-root-required")
-        _device_path(device)
-        _mounted(device)
-        result = run([_TEST, device, mode], stdin=subprocess.DEVNULL, discard_stdout=True, discard_stderr=True, timeout=None)
-        if result.returncode:
-            signal = "disk-test-script-failed"
-        else:
-            ok, signal = _verdict(device, mode)
     except Refusal as error:
-        signal = error.signal
-    except OSError:
-        signal = "disk-test-script-failed"
-    _deed(device, started, ok, signal)
+        _deed(device, started, False, error.signal)
+        return 1
+
+    primitives: list[str] = []
+    payload: dict[str, Any] = {"device": device, "mode": mode, "primitives": primitives,
+                               "driveId": Path(device).name, "serial": None, "wwn": None,
+                               "uuid": None, "partuuid": None,
+                               "smartOk": None, "surfaceOk": None, "fsckOk": None}
+    first_failure_signal = None
+    try:
+        _device_path(device)
+        identity = _drive_identity(device)
+        whole_disk = identity.pop("wholeDisk") or device
+        payload.update(identity)
+        if mode != "smart":
+            _mounted(device)
+    except Refusal as error:
+        first_failure_signal = error.signal
+    except _PROBE_ERRORS:
+        first_failure_signal = "disk-test-command-failed"
+    else:
+        for primitive in _PRIMITIVES[mode]:
+            primitives.append(primitive)
+            try:
+                if primitive == "smart":
+                    passed, failure = _smart(whole_disk, mode)
+                elif primitive == "surface":
+                    passed, failure = _surface(device)
+                else:
+                    passed, failure = _fsck(device)
+            except _PROBE_ERRORS:
+                passed, failure = False, "disk-test-command-failed"
+            payload[f"{primitive}Ok"] = passed
+            first_failure_signal = first_failure_signal or failure
+
+    ok = first_failure_signal is None
+    signal = first_failure_signal or "none"
+    payload.update(ok=ok, signal=signal,
+                   durationMs=max(0, int((time.monotonic() - started) * 1000)),
+                   testedAt=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    recorded, deed_recorded = _post_record(payload)
+    if not (recorded and deed_recorded):
+        _deed(device, started, ok, signal)
     return 0 if ok else 1
 
 
@@ -229,7 +363,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if state in _ACTIVE:
                 raise _running(description, device)
             _check_imports(device)
-            _mounted(device)
+            if mode != "smart":
+                _mounted(device)
             try:
                 result = run(["/usr/bin/systemd-run", "--unit=agathodaimon-disk-test", "--collect", f"--description=disk-test {device} {mode}", "--property=Type=exec", "--working-directory=/usr/local/sbin", "--", sys.executable, "-m", "agathodaimon.storage.disk.test.index", "--worker", device, mode], timeout=30)
             except (OSError, subprocess.SubprocessError):
@@ -247,7 +382,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             state, description = _holder()
             if state != "active":
                 raise Refusal("disk-test-start-unobservable", device=device)
-        print(json.dumps({"ok": True, "started": True, "unit": _UNIT, "device": device, "mode": mode, "firstMissingSignal": "none"}, separators=(",", ":")))
+        print(json.dumps({"ok": True, "started": True, "unit": _UNIT, "device": device,
+                          "mode": mode, "primitives": _PRIMITIVES[mode],
+                          "firstMissingSignal": "none"}, separators=(",", ":")))
         return 0
     except runtime.Refusal as error:
         if error.signal_name == "agathodaimon-nas-drive-operation-running":
