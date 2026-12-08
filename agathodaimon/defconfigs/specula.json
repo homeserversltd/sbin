@@ -35,6 +35,7 @@
     "sddm",
     "gtk4",
     "clock-follower",
+    "woodpecker",
     "hermes"
   ],
   "choices": {

@@ -353,7 +353,9 @@
     "update/rollback-dismiss",
     "update/schedule",
     "update/service",
-    "update/sources-reseed"
+    "update/sources-reseed",
+    "woodpecker/agent",
+    "woodpecker/agent-token"
   ],
   "verbs": [
     [
@@ -767,6 +769,14 @@
     [
       "vpn",
       "rollback-stop"
+    ],
+    [
+      "woodpecker",
+      "agent"
+    ],
+    [
+      "woodpecker",
+      "agent-token"
     ]
   ],
   "routes": [
@@ -934,7 +944,9 @@
     "/api/v1/update/now",
     "/api/v1/update/service/status",
     "/api/v1/update/service/toggle",
-    "/api/v1/upload/force-permissions"
+    "/api/v1/upload/force-permissions",
+    "/api/v1/woodpecker/agent",
+    "/api/v1/woodpecker/agent-token"
   ],
   "administrative": {
     "bands": [
@@ -1116,7 +1128,8 @@
       "transmission/up",
       "transmission/vpn/release-trip",
       "transmission/vpn/resolve",
-      "transmission/vpn/rollback-stop"
+      "transmission/vpn/rollback-stop",
+      "woodpecker/agent-token"
     ],
     "verbs": [
       [
@@ -1290,6 +1303,10 @@
       [
         "vpn",
         "rollback-stop"
+      ],
+      [
+        "woodpecker",
+        "agent-token"
       ]
     ],
     "routes": [
@@ -1368,6 +1385,7 @@
       "/api/v1/transmission/keys/replace",
       "/api/v1/transmission/keys/rotate",
       "/api/v1/transmission/up",
+      "/api/v1/woodpecker/agent-token",
       "DELETE /api/v1/network/dhcp/reservations/{reservation_id}",
       "DELETE /api/v1/network/firewall/children/{mac}",
       "POST /api/v1/access/pin/mode",
