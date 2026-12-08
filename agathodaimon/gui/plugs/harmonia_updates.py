@@ -44,6 +44,9 @@ STATUS_SCHEMA = "caduceus.update.status.v1"
 HISTORY_SCHEMA = "caduceus.update.history.v1"
 UPDATE_POLL_MS = 3_000
 UPDATE_WATCH_SECONDS = 30 * 60
+CORE_SYZYGY_MODULES = frozenset({
+    "harmonia", "caduceus", "sbin", "documentation", "sudoers", "keyman", "coronatio", "noesis", "sway",
+})
 
 _MODULE_CARD_CLASS: Any = None
 
@@ -115,6 +118,10 @@ def _read_safe_modules() -> set[str]:
 def _set_safe_mode(identifier: str, safe: bool, prompt: Callable[[], str | None]) -> dict[str, Any]:
     payload = {"module": identifier, "mode": "safe" if safe else "developer"}
     return _attended_request(MODULE_MODE_DOOR, payload, prompt, flat=True)
+
+
+def _core_module_ids(safe_modules: set[str] | None) -> frozenset[str]:
+    return CORE_SYZYGY_MODULES.union(safe_modules or ())
 
 
 def _toggle_module(identifier: str, payload: dict[str, Any], prompt: Callable[[], str | None]) -> dict[str, Any]:
@@ -334,7 +341,6 @@ def build_widget() -> Any:
         "timer_pending": None,
         "timer_message": "Reading Caduceus…",
         "safe_modules": None,
-        "safe_mode_enabled": None,
         "safe_mode_pending": None,
         "safe_mode_read_error": "",
         "safe_mode_feedback": None,
@@ -512,15 +518,88 @@ def build_widget() -> Any:
     pending_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     pending_group.add(pending_box)
 
+    def make_module_flow() -> Any:
+        return Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+            min_children_per_line=1, max_children_per_line=3, column_spacing=12, row_spacing=12,
+        )
+
     module_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    module_flow = Gtk.FlowBox()
-    module_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-    module_flow.set_homogeneous(True)
-    module_flow.set_min_children_per_line(2)
-    module_flow.set_max_children_per_line(3)
-    module_flow.set_column_spacing(12)
-    module_flow.set_row_spacing(12)
-    module_box.append(module_flow)
+    breaker = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    breaker.add_css_class("card")
+    breaker.add_css_class("harmonia-updates-breaker")
+    breaker_style = Gtk.CssProvider()
+    breaker_css = (
+        ".harmonia-updates-breaker.accent {"
+        " background-color: mix(@card_bg_color, @accent_bg_color, 0.18);"
+        " color: @card_fg_color;"
+        " box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.55); }"
+    )
+    if hasattr(breaker_style, "load_from_string"):
+        breaker_style.load_from_string(breaker_css)
+    else:
+        breaker_style.load_from_data(breaker_css.encode("utf-8"))
+    breaker_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    for edge in ("top", "bottom", "start", "end"):
+        getattr(breaker_body, f"set_margin_{edge}")(12)
+    breaker.set_hexpand(True)
+    breaker.append(breaker_body)
+    module_box.append(breaker)
+
+    breaker_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    breaker_title = Gtk.Label(label="Safe mode", xalign=0)
+    breaker_title.add_css_class("title-4")
+    breaker_bar.append(breaker_title)
+    modules_safe_info = Gtk.Button(icon_name="dialog-information-symbolic", valign=Gtk.Align.CENTER)
+    modules_safe_info.add_css_class("flat")
+    compare_label = "Compare Safe mode and Developer mode"
+    modules_safe_info.set_tooltip_text(compare_label)
+    modules_safe_info.update_property([Gtk.AccessibleProperty.LABEL], [compare_label])
+    breaker_bar.append(modules_safe_info)
+    modules_safe_switch = Gtk.Switch(
+        halign=Gtk.Align.END, valign=Gtk.Align.CENTER, hexpand=True, sensitive=False,
+    )
+    modules_safe_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Safe mode"])
+    breaker_bar.append(modules_safe_switch)
+    breaker_body.append(breaker_bar)
+
+    modules_safe_summary = Gtk.Label(xalign=0, single_line_mode=True, ellipsize=Pango.EllipsizeMode.END)
+    breaker_body.append(modules_safe_summary)
+    modules_safe_feedback = Gtk.Label(xalign=0, wrap=True, visible=False)
+    breaker_body.append(modules_safe_feedback)
+    core_module_flow = make_module_flow()
+    breaker_body.append(core_module_flow)
+
+    other_modules = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    other_modules_title = Gtk.Label(label="Other modules", xalign=0)
+    other_modules_title.add_css_class("heading")
+    other_modules.append(other_modules_title)
+    other_module_flow = make_module_flow()
+    other_modules.append(other_module_flow)
+    module_box.append(other_modules)
+
+    comparison_dialog = Adw.AlertDialog(heading="Safe mode vs Developer mode")
+    comparison_dialog.add_response("close", "Close")
+    comparison_dialog.set_default_response("close")
+    comparison_dialog.set_close_response("close")
+    comparison_columns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, homogeneous=True, spacing=20)
+    for title, explanation in (
+        ("Safe mode", "The core system follows the signed Fire Seal.\n\n"
+                      "Failed updates roll back automatically.\n\n"
+                      "External packages wait 7 days after release."),
+        ("Developer mode", "Modules take their newest release right away.\n\n"
+                           "There’s no automatic rollback on a failed step.\n\n"
+                           "External packages update immediately."),
+    ):
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        heading = Gtk.Label(label=title, xalign=0)
+        heading.add_css_class("heading")
+        column.append(heading)
+        column.append(Gtk.Label(label=explanation, xalign=0, wrap=True, width_chars=18, max_width_chars=26))
+        comparison_columns.append(column)
+    comparison_dialog.set_extra_child(comparison_columns)
+    modules_safe_info.connect("clicked", lambda button: comparison_dialog.present(button))
+
     module_empty_label = Gtk.Label(label="No update modules were reported.", xalign=0, wrap=True)
     module_empty_label.add_css_class("dim-label")
     module_empty_label.set_visible(False)
@@ -529,7 +608,7 @@ def build_widget() -> Any:
     module_error_label.add_css_class("error")
     module_box.append(module_error_label)
     modules_dialog_body.append(module_box)
-    module_mode_rows: dict[str, tuple[Any, Any, int]] = {}
+    module_switches: dict[str, Any] = {}
 
     history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     history_views = Adw.ViewStack(vexpand=True)
@@ -914,43 +993,47 @@ def build_widget() -> Any:
             "error" if "unavailable" in message.lower() or "refus" in message.lower() else "dim-label"
         )
 
-    def render_mode_row(identifier: str, enabled: bool | None, switch: Any, label: Any,
-                        handler: int, description: str = "") -> None:
-        if enabled is not None:
-            # An observed position is not a second request, even when the bundle changed siblings.
-            with switch.handler_block(handler):
-                switch.set_active(enabled)
-                switch.set_state(enabled)
-        switch.set_sensitive(enabled is not None and data["safe_mode_pending"] is None)
-        feedback = data["safe_mode_feedback"]
-        error = False
-        if data["safe_mode_pending"] == identifier:
-            message = "Saving Safe mode setting…"
-        elif feedback is not None and feedback[0] == identifier:
-            _, message, error = feedback
-        elif enabled is None:
-            error = bool(data["safe_mode_read_error"])
-            message = "Could not read Safe mode settings." if error else "Reading Safe mode settings…"
-        else:
-            message = description
-        label.set_text(message)
-        label.set_visible(bool(message))
-        label.remove_css_class("dim-label" if error else "error")
-        label.add_css_class("error" if error else "dim-label")
-
     def render_safe_modes() -> None:
-        enabled = data["safe_mode_enabled"]
-        safe_mode_switch.set_visible(enabled is not None)
-        render_mode_row("harmonia", enabled, safe_mode_switch, safe_mode_message_label, safe_mode_handler,
-                        "Hold core appliance updates to the signed Fire Seal with automatic rollback.")
         safe_modules = data["safe_modules"]
-        for identifier, (switch, message, handler) in module_mode_rows.items():
-            enabled = identifier in safe_modules if safe_modules is not None else None
-            render_mode_row(identifier, enabled, switch, message, handler)
+        enabled = "harmonia" in safe_modules if safe_modules is not None else None
+        pending = data["safe_mode_pending"] is not None
+        safe_mode_switch.set_visible(enabled is not None)
+        for switch, handler in ((safe_mode_switch, safe_mode_handler), (modules_safe_switch, modules_safe_handler)):
+            with switch.handler_block(handler):
+                switch.set_active(enabled is True)
+                switch.set_state(enabled is True)
+            switch.set_sensitive(enabled is not None and not pending)
+
+        read_error = enabled is None and bool(data["safe_mode_read_error"])
+        if enabled is None:
+            summary = "Could not read Safe mode settings." if read_error else "Reading Safe mode settings…"
+        elif enabled:
+            summary = "Holding core updates to the signed Fire Seal with automatic rollback."
+        else:
+            summary = "Taking newest module releases right away with no automatic rollback."
+        if enabled:
+            breaker.add_css_class("accent")
+        else:
+            breaker.remove_css_class("accent")
+        feedback = ("Saving Safe mode setting…", False) if pending else data["safe_mode_feedback"]
+        message, error = feedback if feedback is not None else (summary, read_error)
+        for label, text, failed in (
+            (safe_mode_message_label, message, error),
+            (modules_safe_summary, summary, read_error),
+            (modules_safe_feedback, message if feedback is not None else "", error),
+        ):
+            label.set_text(text)
+            label.remove_css_class("dim-label" if failed else "error")
+            label.add_css_class("error" if failed else "dim-label")
+        modules_safe_feedback.set_visible(feedback is not None)
 
     def render_modules() -> None:
-        module_mode_rows.clear()
-        clear(module_flow)
+        focused_module = next((identifier for identifier, switch in module_switches.items() if switch.has_focus()), None)
+        module_switches.clear()
+        clear(core_module_flow)
+        clear(other_module_flow)
+        core_module_flow.set_visible(False)
+        other_modules.set_visible(False)
         module_empty_label.set_visible(False)
         if not data["modules_ready"]:
             module_error_label.set_text(data["modules_error"] or "Update modules unavailable.")
@@ -958,10 +1041,9 @@ def build_widget() -> Any:
             return
         module_error_label.set_text(data["modules_error"])
         module_error_label.set_visible(bool(data["modules_error"]))
-        module_empty_label.set_visible(data["modules_ready"] and not data["modules"])
-        if not data["modules"]:
-            return
+        module_empty_label.set_visible(not data["modules"])
 
+        core_ids = _core_module_ids(data["safe_modules"])
         for item in data["modules"]:
             identifier = item["id"]
             pending = data["module_pending"].get(identifier)
@@ -1006,25 +1088,20 @@ def build_widget() -> Any:
             control_row.append(module_switch)
             content.append(control_row)
             module_switch.connect("state-set", toggle_module, identifier)
-
-            mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            mode_row.append(Gtk.Label(label="Safe mode", xalign=0, hexpand=True))
-            mode_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-            mode_switch.update_property([Gtk.AccessibleProperty.LABEL], [f"Safe mode for {title}"])
-            mode_row.append(mode_switch)
-            content.append(mode_row)
-            mode_message = Gtk.Label(xalign=0, wrap=True)
-            content.append(mode_message)
-            handler = mode_switch.connect("state-set", toggle_safe_mode, identifier)
-            module_mode_rows[identifier] = (mode_switch, mode_message, handler)
+            module_switches[identifier] = module_switch
 
             error_message = data["module_errors"].get(identifier, "")
             if error_message:
                 error_label = Gtk.Label(label=error_message, xalign=0, wrap=True)
                 error_label.add_css_class("error")
                 content.append(error_label)
-            module_flow.append(card)
-        render_safe_modes()
+            flow = core_module_flow if identifier in core_ids else other_module_flow
+            flow.append(card)
+        core_module_flow.set_visible(core_module_flow.get_first_child() is not None)
+        other_modules.set_visible(other_module_flow.get_first_child() is not None)
+        switch = module_switches.get(focused_module)
+        if switch is not None and switch.get_mapped() and switch.is_sensitive():
+            switch.grab_focus()
 
     def render_pending() -> None:
         clear(pending_box)
@@ -1476,9 +1553,11 @@ def build_widget() -> Any:
         request_read("timer", TIMER_DOOR, finish_timer)
 
     def observe_safe_modes(safe_modules: set[str] | None, error: str | None) -> None:
+        changed_core = _core_module_ids(data["safe_modules"]) ^ _core_module_ids(safe_modules)
         data["safe_modules"] = safe_modules
-        data["safe_mode_enabled"] = "harmonia" in safe_modules if safe_modules is not None else None
         data["safe_mode_read_error"] = error or ""
+        if any(item["id"] in changed_core for item in data["modules"]):
+            render_modules()
         render_safe_modes()
 
     def request_safe_mode() -> None:
@@ -1559,7 +1638,7 @@ def build_widget() -> Any:
         if (not data["alive"] or safe_modules is None or data["safe_mode_pending"] is not None
                 or requested == (identifier in safe_modules)):
             return True
-        # The device switch changes a bundle. Serialize its write and readback with all module writes.
+        # The two device switches share one write and readback.
         had_focus = switch.has_focus()
         data["safe_mode_pending"] = identifier
         data["safe_mode_feedback"] = None
@@ -1585,7 +1664,7 @@ def build_widget() -> Any:
                     message, failed = "Could not confirm the Safe mode setting.", True
                 else:
                     message, failed = "Safe mode confirmed." if requested else "Developer mode confirmed.", False
-                data["safe_mode_feedback"] = (identifier, message, failed)
+                data["safe_mode_feedback"] = (message, failed)
                 observe_safe_modes(observed, read_error)
                 restore_action_focus(switch, had_focus)
                 return False
@@ -1919,10 +1998,11 @@ def build_widget() -> Any:
         key_controller.connect("key-pressed", on_key)
         widget.add_controller(key_controller)
 
-    def on_unmap(_widget: Any) -> None:
+    def on_unmap(widget: Any) -> None:
         if not data["alive"]:
             return
         data["alive"] = False
+        Gtk.StyleContext.remove_provider_for_display(widget.get_display(), breaker_style)
         data["check_sequence"] += 1
         data["update_sequence"] += 1
         if data["check_busy"]:
@@ -1935,7 +2015,7 @@ def build_widget() -> Any:
         dialog = active_dialog.get("dialog")
         if dialog is not None:
             dialog.close()
-        for popup in (modules_dialog, history_dialog, silenced_dialog):
+        for popup in (comparison_dialog, modules_dialog, history_dialog, silenced_dialog):
             if popup.get_parent() is not None:
                 popup.force_close()
         if data["refresh_source"] is not None:
@@ -1952,14 +2032,16 @@ def build_widget() -> Any:
         refresh_status()
         return True
 
-    def on_map(_widget: Any) -> None:
+    def on_map(widget: Any) -> None:
         data["alive"] = True
+        Gtk.StyleContext.add_provider_for_display(widget.get_display(), breaker_style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         if data["refresh_source"] is None:
             data["refresh_source"] = GLib.timeout_add_seconds(30, periodic_refresh)
         refresh_all()
 
     timer_switch.connect("state-set", toggle_timer)
     safe_mode_handler = safe_mode_switch.connect("state-set", toggle_safe_mode, "harmonia")
+    modules_safe_handler = modules_safe_switch.connect("state-set", toggle_safe_mode, "harmonia")
     check_button.connect("clicked", check_updates)
     update_button.connect("clicked", update_now)
     modules_button.connect("clicked", open_modules)
@@ -1977,6 +2059,7 @@ def build_widget() -> Any:
 
     render_status()
     render_timer()
+    render_safe_modes()
     render_modules()
     render_pending()
     render_history()
