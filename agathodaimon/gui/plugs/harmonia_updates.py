@@ -608,7 +608,8 @@ def build_widget() -> Any:
     module_error_label.add_css_class("error")
     module_box.append(module_error_label)
     modules_dialog_body.append(module_box)
-    module_switches: dict[str, tuple[Any, int]] = {}
+    module_layout: list[tuple[str, str, str, bool]] | None = None
+    module_controls: dict[str, tuple[Any, int, Any, Any]] = {}
 
     history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     history_views = Adw.ViewStack(vexpand=True)
@@ -1027,87 +1028,95 @@ def build_widget() -> Any:
             label.add_css_class("error" if failed else "dim-label")
         modules_safe_feedback.set_visible(feedback is not None)
 
+    def render_module_setting(item: dict[str, Any]) -> None:
+        identifier = item["id"]
+        switch, handler, setting_label, error_label = module_controls[identifier]
+        pending = data["module_pending"].get(identifier)
+        known = type(item["enabled"]) is bool
+        enabled = pending["requested"] if pending is not None else item["enabled"] is True
+        with switch.handler_block(handler):
+            switch.set_active(enabled)
+            switch.set_state(enabled)
+        # Keep keyboard focus while saving; toggle_module holds repeat requests.
+        switch.set_sensitive(known)
+        switch.update_state([Gtk.AccessibleState.BUSY], [pending is not None])
+        if pending is not None:
+            message = "Waiting for Caduceus confirmation…"
+        elif not known:
+            message = "Module setting unavailable."
+        else:
+            message = ""
+        failed = not known and pending is None
+        setting_label.set_text(message)
+        setting_label.set_visible(bool(message))
+        setting_label.remove_css_class("dim-label" if failed else "error")
+        setting_label.add_css_class("error" if failed else "dim-label")
+        error_message = data["module_errors"].get(identifier, "")
+        error_label.set_text(error_message)
+        error_label.set_visible(bool(error_message))
+
     def render_modules() -> None:
-        focused_module = next(
-            (identifier for identifier, (switch, _) in module_switches.items() if switch.has_focus()), None,
-        )
-        module_switches.clear()
-        clear(core_module_flow)
-        clear(other_module_flow)
-        core_module_flow.set_visible(False)
-        other_modules.set_visible(False)
-        module_empty_label.set_visible(False)
-        if not data["modules_ready"]:
-            module_error_label.set_text(data["modules_error"] or "Update modules unavailable.")
-            module_error_label.set_visible(True)
-            return
-        module_error_label.set_text(data["modules_error"])
-        module_error_label.set_visible(bool(data["modules_error"]))
-        module_empty_label.set_visible(not data["modules"])
+        nonlocal module_layout
+        ready = data["modules_ready"]
+        items = data["modules"] if ready else []
+        error = data["modules_error"] or ("" if ready else "Update modules unavailable.")
+        module_error_label.set_text(error)
+        module_error_label.set_visible(bool(error))
+        module_empty_label.set_visible(ready and not items)
 
         core_ids = _core_module_ids(data["safe_modules"])
-        for item in data["modules"]:
-            identifier = item["id"]
-            pending = data["module_pending"].get(identifier)
-            known = type(item["enabled"]) is bool
-            enabled = item["enabled"] if known else False
-            if pending is not None:
-                enabled = pending["requested"]
-            card = ModuleSquareCard()
-            content = card.content
-
-            title = _text(item["title"]) or _humanize(identifier)
-            title_label = Gtk.Label(label=title, xalign=0, wrap=True)
-            title_label.add_css_class("title-4")
-            content.append(title_label)
-            summary = _text(item["summary"])
-            if summary:
-                summary_label = Gtk.Label(label=summary, xalign=0, wrap=True)
-                summary_label.add_css_class("dim-label")
-                content.append(summary_label)
-
-            if pending is not None:
-                setting_message = "Waiting for Caduceus confirmation…"
-            elif not known:
-                setting_message = "Module setting unavailable."
-            else:
-                setting_message = ""
-            setting_label = Gtk.Label(label=setting_message, xalign=0, wrap=True)
-            setting_label.add_css_class("error" if not known and pending is None else "dim-label")
-            setting_label.set_visible(bool(setting_message))
-            content.append(setting_label)
-
-            control_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            control_row.set_vexpand(True)
-            control_row.set_valign(Gtk.Align.END)
-            control_row.append(Gtk.Label(label="Enabled", xalign=0, hexpand=True))
-            module_switch = Gtk.Switch(active=enabled, valign=Gtk.Align.CENTER)
-            module_switch.update_property(
-                [Gtk.AccessibleProperty.LABEL],
-                [f"Enable {title} module"],
+        layout = [(item["id"], _text(item["title"]), _text(item["summary"]), item["id"] in core_ids)
+                  for item in items]
+        # A switch's pending or confirmed value must not replace its focused card.
+        if layout != module_layout:
+            module_layout = layout
+            focused_module = next(
+                (identifier for identifier, control in module_controls.items() if control[0].has_focus()), None,
             )
-            # Keep keyboard focus while saving; toggle_module holds repeat requests.
-            module_switch.set_sensitive(known)
-            if pending is not None:
-                module_switch.update_state([Gtk.AccessibleState.BUSY], [True])
-            control_row.append(module_switch)
-            content.append(control_row)
-            handler = module_switch.connect("state-set", toggle_module, identifier)
-            module_switches[identifier] = module_switch, handler
+            module_controls.clear()
+            clear(core_module_flow)
+            clear(other_module_flow)
+            for identifier, title, summary, core in layout:
+                card = ModuleSquareCard()
+                content = card.content
+                title = title or _humanize(identifier)
+                title_label = Gtk.Label(label=title, xalign=0, wrap=True)
+                title_label.add_css_class("title-4")
+                content.append(title_label)
+                if summary:
+                    summary_label = Gtk.Label(label=summary, xalign=0, wrap=True)
+                    summary_label.add_css_class("dim-label")
+                    content.append(summary_label)
 
-            error_message = data["module_errors"].get(identifier, "")
-            if error_message:
-                error_label = Gtk.Label(label=error_message, xalign=0, wrap=True)
+                setting_label = Gtk.Label(xalign=0, wrap=True, visible=False)
+                content.append(setting_label)
+                control_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                control_row.set_vexpand(True)
+                control_row.set_valign(Gtk.Align.END)
+                control_row.append(Gtk.Label(label="Enabled", xalign=0, hexpand=True))
+                module_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+                module_switch.update_property([Gtk.AccessibleProperty.LABEL], [f"Enable {title} module"])
+                control_row.append(module_switch)
+                content.append(control_row)
+                handler = module_switch.connect("state-set", toggle_module, identifier)
+                error_label = Gtk.Label(xalign=0, wrap=True, visible=False)
                 error_label.add_css_class("error")
                 content.append(error_label)
-            flow = core_module_flow if identifier in core_ids else other_module_flow
-            flow.append(card)
-        core_module_flow.set_visible(core_module_flow.get_first_child() is not None)
-        other_modules.set_visible(other_module_flow.get_first_child() is not None)
-        if focused_module in module_switches:
-            switch, _ = module_switches[focused_module]
-            if switch.get_mapped() and switch.is_sensitive():
-                switch.grab_focus()
+                module_controls[identifier] = module_switch, handler, setting_label, error_label
+                flow = core_module_flow if core else other_module_flow
+                flow.append(card)
+            core_module_flow.set_visible(core_module_flow.get_first_child() is not None)
+            other_modules.set_visible(other_module_flow.get_first_child() is not None)
+            if focused_module in module_controls:
+                target = module_controls[focused_module][0]
+
+                def restore_module_focus() -> bool:
+                    restore_action_focus(target, True)
+                    return False
+
+                GLib.idle_add(restore_module_focus)
+        for item in items:
+            render_module_setting(item)
 
     def render_pending() -> None:
         clear(pending_box)
@@ -1688,7 +1697,7 @@ def build_widget() -> Any:
         pending = data["module_pending"].get(identifier)
         if pending is not None:
             # GTK moves the slider before emitting state-set, even for a repeat.
-            control = module_switches.get(identifier)
+            control = module_controls.get(identifier)
             if control is not None and control[0] is switch:
                 with switch.handler_block(control[1]):
                     switch.set_active(pending["requested"])
