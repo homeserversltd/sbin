@@ -49,7 +49,6 @@
     "face/screenshot",
     "face/volume",
     "face/workspace",
-    "hermes/dashboard-login",
     "hermes/git-identity/read-the-git-author-name-and-email-for-hermes-and-owner",
     "hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
     "hermes/kanban/beat",
@@ -250,10 +249,6 @@
     [
       "face",
       "workspace"
-    ],
-    [
-      "hermes",
-      "dashboard-login"
     ],
     [
       "kanban",
@@ -472,7 +467,6 @@
     "/api/v1/face/workspace",
     "/api/v1/file/ingress",
     "/api/v1/file/ingress/:upload_id/complete",
-    "/api/v1/hermes/dashboard-login",
     "/api/v1/hermes/git-identity/read-the-git-author-name-and-email-for-hermes-and-owner",
     "/api/v1/hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
     "/api/v1/hermes/kanban/beat",
@@ -554,7 +548,6 @@
       "appliance/sudo-passwordless",
       "exousia/change",
       "exousia/reset-default",
-      "hermes/dashboard-login",
       "hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
       "hermes/kanban/manager",
       "hermes/model/set-hermes-local-brain",
@@ -633,10 +626,6 @@
       [
         "exousia",
         "reset-default"
-      ],
-      [
-        "hermes",
-        "dashboard-login"
       ],
       [
         "keyman",
@@ -743,7 +732,6 @@
       "/api/v1/appliance/restartable",
       "/api/v1/cert/trust-fetch",
       "/api/v1/cert/trust-install",
-      "/api/v1/hermes/dashboard-login",
       "/api/v1/hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
       "/api/v1/hermes/kanban/manager",
       "/api/v1/hermes/model/set-hermes-local-brain",

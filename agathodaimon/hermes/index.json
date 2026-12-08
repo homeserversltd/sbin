@@ -1,3 +1,3 @@
 {
-  "children": ["dashboard-login", "git-identity", "kanban", "model"]
+  "children": ["git-identity", "kanban", "model"]
 }

@@ -53,7 +53,6 @@
     "face/workspace",
     "games/provider-keys",
     "games/sync",
-    "hermes/dashboard-login",
     "hermes/git-identity/read-the-git-author-name-and-email-for-hermes-and-owner",
     "hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
     "hermes/kanban/beat",
@@ -449,10 +448,6 @@
       "skip-check"
     ],
     [
-      "hermes",
-      "dashboard-login"
-    ],
-    [
       "kanban",
       "beat"
     ],
@@ -810,7 +805,6 @@
     "/api/v1/games/sync",
     "/api/v1/gaming/provider-keys",
     "/api/v1/gaming/sync",
-    "/api/v1/hermes/dashboard-login",
     "/api/v1/hermes/git-identity/read-the-git-author-name-and-email-for-hermes-and-owner",
     "/api/v1/hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
     "/api/v1/hermes/kanban/beat",
@@ -962,7 +956,6 @@
       "appliance/sudo-passwordless",
       "exousia/change",
       "exousia/reset-default",
-      "hermes/dashboard-login",
       "hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
       "hermes/kanban/manager",
       "hermes/model/set-hermes-local-brain",
@@ -1140,10 +1133,6 @@
         "skip-check"
       ],
       [
-        "hermes",
-        "dashboard-login"
-      ],
-      [
         "key",
         "probe"
       ],
@@ -1315,7 +1304,6 @@
       "/api/v1/appliance/stats/admin",
       "/api/v1/cert/trust-fetch",
       "/api/v1/cert/trust-install",
-      "/api/v1/hermes/dashboard-login",
       "/api/v1/hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",
       "/api/v1/hermes/kanban/manager",
       "/api/v1/hermes/model/set-hermes-local-brain",
