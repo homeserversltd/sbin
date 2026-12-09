@@ -399,6 +399,25 @@ def _create_and_readback(receipt: dict[str, Any], service: str,
             buffer[:] = b"\x00" * len(buffer)
 
 
+def _read_native_unit_state(receipt: dict[str, Any], *, step: str) -> str | None:
+    unit_step = _step(
+        receipt, "native-unit-state-readback", {"unit": rt.NATIVE_UNIT}, False,
+        "read-native-unit-state", {"state": None},
+    )
+    try:
+        unit_state = rt.unit_state(rt.NATIVE_UNIT, step=step)
+    except rt.TransmissionError as failure:
+        _fail(receipt, _signal(failure, "transmission-unit-state-unreadable"))
+        return None
+    except Exception:
+        _fail(receipt, "transmission-unit-state-unreadable")
+        return None
+    receipt["restart"]["stateBefore"] = unit_state
+    unit_step["observed"] = {"state": unit_state}
+    unit_step["finalState"] = {"state": unit_state}
+    return unit_state
+
+
 def _replace(service_value: Any, username_value: Any, password_value: Any,
              service_present: bool, username_present: bool,
              password_present: bool) -> dict[str, Any]:
@@ -410,10 +429,10 @@ def _replace(service_value: Any, username_value: Any, password_value: Any,
     username_value_ref = username_value
     password_value_ref = password_value
     try:
-        providers, names = _service_names()
+        _providers, names = _service_names()
         receipt["services"] = names
         if (not service_present or not isinstance(service_value, str)
-                or service_value == "transmission" or service_value not in providers):
+                or service_value not in names):
             return _fail(receipt, "transmission-key-service-invalid")
         service = service_value
         receipt["service"] = service
@@ -440,8 +459,15 @@ def _replace(service_value: Any, username_value: Any, password_value: Any,
         validation["finalState"] = {"valid": True}
         if not username_buffer or not password_buffer:
             return _fail(receipt, "transmission-key-credentials-invalid")
+        unit_state = None
+        if service == "transmission":
+            unit_state = _read_native_unit_state(receipt, step="replace-unit-state-readback")
+            if unit_state is None:
+                return receipt
         if not _create_and_readback(receipt, service, username_buffer, password_buffer):
             return receipt
+        if unit_state is not None:
+            return _restart_native_if_active(receipt, unit_state, step="replace-native-unit-restart")
         receipt["ok"] = True
         receipt["firstMissingSignal"] = "none"
         return receipt
@@ -496,112 +522,14 @@ def _rotate(service_value: Any, service_present: bool) -> dict[str, Any]:
         if not username_buffer:
             return _fail(receipt, "transmission-key-export-invalid")
 
-        unit_step = _step(
-            receipt, "native-unit-state-readback", {"unit": rt.NATIVE_UNIT}, False,
-            "read-native-unit-state", {"state": None},
-        )
-        try:
-            unit_state = rt.unit_state(rt.NATIVE_UNIT, step="rotate-unit-state-readback")
-        except rt.TransmissionError as failure:
-            unit_step["finalState"] = {"state": None}
-            return _fail(receipt, _signal(failure, "transmission-unit-state-unreadable"))
-        except Exception:
-            unit_step["finalState"] = {"state": None}
-            return _fail(receipt, "transmission-unit-state-unreadable")
-        receipt["restart"]["stateBefore"] = unit_state
-        unit_step["observed"] = {"state": unit_state}
-        unit_step["finalState"] = {"state": unit_state}
+        unit_state = _read_native_unit_state(receipt, step="rotate-unit-state-readback")
+        if unit_state is None:
+            return receipt
 
         password_buffer.extend(secrets.choice(_ROTATION_ALPHABET) for _ in range(32))
         if not _create_and_readback(receipt, service, username_buffer, password_buffer):
             return receipt
-
-        if unit_state not in {"active", "reloading"}:
-            receipt["restart"]["outcome"] = "not-active"
-            receipt["ok"] = True
-            receipt["firstMissingSignal"] = "none"
-            return receipt
-
-        receipt["restart"]["attempted"] = True
-        restart_step = _step(
-            receipt, "native-unit-restart", {"stateBefore": unit_state},
-            [rt.NATIVE_UNIT + " process"], "systemctl-restart-native-unit",
-            {"outcome": "attempted"},
-        )
-        process_result = None
-        try:
-            process_result = rt.run(
-                [rt.SYSTEMCTL, "restart", rt.NATIVE_UNIT],
-                timeout=180, step="rotate-native-unit-restart",
-            )
-            return_code = process_result.returncode
-            process_result.stdout = b""
-            process_result.stderr = b""
-            process_result = None
-            if return_code != 0:
-                receipt["restart"]["outcome"] = "failed"
-                restart_step["finalState"] = {
-                    "outcome": "failed", "returnCode": return_code,
-                }
-                return _fail(receipt, "transmission-native-unit-restart-failed")
-            receipt["restart"]["outcome"] = "succeeded"
-            restart_step["finalState"] = {"outcome": "succeeded", "returnCode": return_code}
-        except rt.TransmissionError as failure:
-            if process_result is not None:
-                process_result.stdout = b""
-                process_result.stderr = b""
-            receipt["restart"]["outcome"] = "unobserved"
-            restart_step["finalState"] = {"outcome": "unobserved"}
-            return _fail(receipt, _signal(failure, "transmission-native-unit-restart-failed"))
-        except Exception:
-            if process_result is not None:
-                process_result.stdout = b""
-                process_result.stderr = b""
-            receipt["restart"]["outcome"] = "unobserved"
-            restart_step["finalState"] = {"outcome": "unobserved"}
-            return _fail(receipt, "transmission-native-unit-restart-failed")
-        finally:
-            if process_result is not None:
-                process_result.stdout = b""
-                process_result.stderr = b""
-                process_result = None
-
-        onness_step = _step(
-            receipt, "native-unit-onness-readback", {"unit": rt.NATIVE_UNIT}, False,
-            "provider-bound-status-readback", {"on": None, "firstMissingSignal": None},
-        )
-        try:
-            provider = rt.provider_bound_to_unit(rt.NATIVE_UNIT)
-            provider_names, _default = rt._provider_metadata()
-            status = rt.status_read(provider, provider_names)
-            onness = {
-                "provider": provider,
-                "ok": status.get("ok") is True,
-                "on": status.get("on") is True,
-                "firstMissingSignal": status.get("firstMissingSignal"),
-                "conditions": status.get("conditions"),
-            }
-            receipt["onness"] = onness
-            onness_step["observed"] = {
-                "on": onness["on"], "firstMissingSignal": onness["firstMissingSignal"],
-            }
-            onness_step["finalState"] = {
-                "on": onness["on"], "firstMissingSignal": onness["firstMissingSignal"],
-            }
-            if onness["ok"] and onness["on"]:
-                receipt["ok"] = True
-                receipt["firstMissingSignal"] = "none"
-                return receipt
-            signal = onness["firstMissingSignal"]
-            if not isinstance(signal, str) or not signal or signal == "none":
-                signal = "transmission-onness-not-established"
-            return _fail(receipt, signal)
-        except rt.TransmissionError as failure:
-            onness_step["finalState"] = {"on": None, "firstMissingSignal": _signal(failure, "transmission-onness-readback-failed")}
-            return _fail(receipt, _signal(failure, "transmission-onness-readback-failed"))
-        except Exception:
-            onness_step["finalState"] = {"on": None, "firstMissingSignal": "transmission-onness-readback-failed"}
-            return _fail(receipt, "transmission-onness-readback-failed")
+        return _restart_native_if_active(receipt, unit_state, step="rotate-native-unit-restart")
     except rt.TransmissionError as failure:
         return _fail(receipt, _signal(failure, "transmission-keys-rotate-failed"))
     except Exception:
@@ -612,6 +540,87 @@ def _rotate(service_value: Any, service_present: bool) -> dict[str, Any]:
         credentials = None
         username_value = None
         service_value = None
+
+
+def _restart_native_if_active(receipt: dict[str, Any], unit_state: str,
+                              *, step: str) -> dict[str, Any]:
+    if unit_state not in {"active", "reloading"}:
+        receipt["restart"]["outcome"] = "not-active"
+        receipt["ok"] = True
+        receipt["firstMissingSignal"] = "none"
+        return receipt
+
+    receipt["restart"]["attempted"] = True
+    restart_step = _step(
+        receipt, "native-unit-restart", {"stateBefore": unit_state},
+        [rt.NATIVE_UNIT + " process"], "systemctl-restart-native-unit",
+        {"outcome": "attempted"},
+    )
+    process_result = None
+    try:
+        process_result = rt.run(
+            [rt.SYSTEMCTL, "restart", rt.NATIVE_UNIT],
+            timeout=180, step=step,
+        )
+        return_code = process_result.returncode
+        if return_code != 0:
+            receipt["restart"]["outcome"] = "failed"
+            restart_step["finalState"] = {
+                "outcome": "failed", "returnCode": return_code,
+            }
+            return _fail(receipt, "transmission-native-unit-restart-failed")
+        receipt["restart"]["outcome"] = "succeeded"
+        restart_step["finalState"] = {"outcome": "succeeded", "returnCode": return_code}
+    except rt.TransmissionError as failure:
+        receipt["restart"]["outcome"] = "unobserved"
+        restart_step["finalState"] = {"outcome": "unobserved"}
+        return _fail(receipt, _signal(failure, "transmission-native-unit-restart-failed"))
+    except Exception:
+        receipt["restart"]["outcome"] = "unobserved"
+        restart_step["finalState"] = {"outcome": "unobserved"}
+        return _fail(receipt, "transmission-native-unit-restart-failed")
+    finally:
+        if process_result is not None:
+            process_result.stdout = b""
+            process_result.stderr = b""
+
+    onness_step = _step(
+        receipt, "native-unit-onness-readback", {"unit": rt.NATIVE_UNIT}, False,
+        "provider-bound-status-readback", {"on": None, "firstMissingSignal": None},
+    )
+    try:
+        provider = rt.provider_bound_to_unit(rt.NATIVE_UNIT)
+        provider_names, _default = rt._provider_metadata()
+        status = rt.status_read(provider, provider_names)
+        onness = {
+            "provider": provider,
+            "ok": status.get("ok") is True,
+            "on": status.get("on") is True,
+            "firstMissingSignal": status.get("firstMissingSignal"),
+            "conditions": status.get("conditions"),
+        }
+        receipt["onness"] = onness
+        onness_step["observed"] = {
+            "on": onness["on"], "firstMissingSignal": onness["firstMissingSignal"],
+        }
+        onness_step["finalState"] = {
+            "on": onness["on"], "firstMissingSignal": onness["firstMissingSignal"],
+        }
+        if onness["ok"] and onness["on"]:
+            receipt["ok"] = True
+            receipt["firstMissingSignal"] = "none"
+            return receipt
+        signal = onness["firstMissingSignal"]
+        if not isinstance(signal, str) or not signal or signal == "none":
+            signal = "transmission-onness-not-established"
+        return _fail(receipt, signal)
+    except rt.TransmissionError as failure:
+        signal = _signal(failure, "transmission-onness-readback-failed")
+        onness_step["finalState"] = {"on": None, "firstMissingSignal": signal}
+        return _fail(receipt, signal)
+    except Exception:
+        onness_step["finalState"] = {"on": None, "firstMissingSignal": "transmission-onness-readback-failed"}
+        return _fail(receipt, "transmission-onness-readback-failed")
 
 
 def main(argv: Any = None, *, action=None, service=None) -> int:
