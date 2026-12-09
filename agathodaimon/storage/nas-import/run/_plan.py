@@ -26,35 +26,6 @@ def build(receipt: dict, device: str) -> dict:
         runtime._fail(receipt, "agathodaimon-nas-device-mounted", "import-source-mounted")
     runtime._record(receipt, "import-source-mounted", True)
 
-    result = runtime._systemctl("show", "agathodaimon-disk-test.service", "--property=ActiveState,Description",
-                                step="drive-test-unit", timeout=30)
-    if result.returncode != 0:
-        raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit", result.returncode)
-    fields = {}
-    for line in runtime._decode_output(result, "drive-test-unit").splitlines():
-        if "=" not in line:
-            raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit")
-        key, value = line.split("=", 1)
-        if key not in {"ActiveState", "Description"} or key in fields:
-            raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit")
-        fields[key] = value
-    state = fields.get("ActiveState")
-    if state not in {"active", "activating", "deactivating", "reloading", "inactive", "failed"} or "Description" not in fields:
-        raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit")
-    if state in {"active", "activating", "deactivating", "reloading"}:
-        parts = fields["Description"].split()
-        if len(parts) != 3 or parts[0] != "disk-test" or not re.fullmatch(r"/dev/[A-Za-z0-9._-]+", parts[1]):
-            raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit")
-        try:
-            test_identity = runtime._device_identity(parts[1], "drive-test-unit")
-        except runtime.Refusal:
-            raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit") from None
-        if test_identity not in graph:
-            raise runtime.Refusal("agathodaimon-nas-import-test-state-unavailable", "drive-test-unit")
-        if test_identity in component:
-            runtime._fail(receipt, "agathodaimon-drive-disk-test-running", "drive-test-unit")
-    runtime._record(receipt, "drive-test-unit", True, activeState=state)
-
     label = resolver.label_for(resolved)
     if not isinstance(label, str) or not label:
         raise runtime.Refusal("agathodaimon-nas-import-label-unavailable", "import-label")

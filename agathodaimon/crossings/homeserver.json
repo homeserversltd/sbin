@@ -231,7 +231,6 @@
     "storage/backup/pin-inlet/export",
     "storage/backup/pin-inlet/put",
     "storage/disk/partlabel/assign",
-    "storage/disk/test",
     "storage/drive/add",
     "storage/drive/remove",
     "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",

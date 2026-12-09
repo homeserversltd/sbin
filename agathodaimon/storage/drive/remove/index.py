@@ -9,7 +9,6 @@ from typing import Any, NoReturn, Sequence
 
 from _envelope import attach as attach_envelope, read as read_envelope
 from agathodaimon.storage.drive import _drive, _opened, _resolve, _shares, deed
-from agathodaimon.storage.drive.add.index import _test_unit
 from agathodaimon.storage.nas import runtime
 
 
@@ -146,7 +145,6 @@ def _act_body(device, dry_run, receipt, context):
         if node is None:
             _refuse(resolved["dataRefusal"], "drive-data")
         label = _resolve.label_for(resolved)
-    _test_unit(device, receipt)
     if missing is None:
         mount = _drive.mount_of(node)
     target = "/mnt/" + label

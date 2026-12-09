@@ -55,27 +55,6 @@ def _seat_defaults(rebuild_shares, ledger):
     return rebuild_shares, ledger
 
 
-def _test_unit(device, receipt):
-    try:
-        result = runtime._systemctl("show", "agathodaimon-disk-test.service", "--property=ActiveState,Description",
-                                    step="drive-test-unit", timeout=30)
-    except runtime.Refusal as failure:
-        raise runtime.Refusal(_drive_signal(failure.signal_name), failure.step, failure.return_code) from None
-    if result.returncode != 0:
-        _refuse("agathodaimon-drive-test-unit-unavailable", "drive-test-unit", result.returncode)
-    try:
-        fields = dict(line.split("=", 1) for line in result.stdout.decode("utf-8").splitlines() if "=" in line)
-    except UnicodeError:
-        _refuse("agathodaimon-drive-test-unit-unavailable", "drive-test-unit")
-    active = fields.get("ActiveState")
-    if active not in {"active", "activating", "deactivating", "reloading", "inactive", "failed"}:
-        _refuse("agathodaimon-drive-test-unit-unavailable", "drive-test-unit")
-    _step(receipt, "drive-test-unit", True, {"activeState": active})
-    description = fields.get("Description", "").split()
-    if active in {"active", "activating", "deactivating", "reloading"} and len(description) == 3 and description[:2] == ["disk-test", device]:
-        _refuse("agathodaimon-drive-disk-test-running", "drive-test-unit")
-
-
 def _mount_readback(entries, path, data, fstype, uid):
     entry = next((item for item in entries if item.get("target") == path), None)
     valid_types = {"ntfs", "ntfs3"} if fstype == "ntfs3" else {fstype}
@@ -211,7 +190,6 @@ def _act_body(device, dry_run, rebuild_shares, ledger, receipt, context):
     receipt["disk"] = resolved["disk"]
     if any(value in {"homeserver-primary-nas", "homeserver-backup-nas"} for value in resolved["partlabels"]):
         _refuse("agathodaimon-drive-nas-labelled-refused", "drive-device")
-    _test_unit(device, receipt)
     data = resolved["data"]
     if not data:
         _refuse(resolved["dataRefusal"], "drive-data")

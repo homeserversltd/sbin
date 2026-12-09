@@ -158,7 +158,6 @@
     "storage/backup/forgejo/credential",
     "storage/backup/local-folders/list",
     "storage/backup/mirror/pull",
-    "storage/disk/test",
     "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
     "storage/upload/ingress",
     "storage/vault/open/unlock",

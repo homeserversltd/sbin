@@ -298,7 +298,6 @@
     "storage/backup/pin-inlet/export",
     "storage/backup/pin-inlet/put",
     "storage/disk/partlabel/assign",
-    "storage/disk/test",
     "storage/disk/wipe",
     "storage/drive/add",
     "storage/drive/remove",

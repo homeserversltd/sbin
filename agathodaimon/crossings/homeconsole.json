@@ -113,7 +113,6 @@
     "storage/backup/forgejo/credential",
     "storage/backup/local-folders/list",
     "storage/backup/mirror/pull",
-    "storage/disk/test",
     "storage/upload/ingress",
     "storage/vault/open/unlock",
     "storage/vault/policy/read",
