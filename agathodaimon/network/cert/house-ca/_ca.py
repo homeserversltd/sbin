@@ -107,6 +107,19 @@ def _not_after(path: Path) -> str:
     return _run(["openssl", "x509", "-in", str(path), "-noout", "-enddate"]).stdout.strip().removeprefix("notAfter=")
 
 
+def _expiry_time(not_after: str) -> datetime:
+    return datetime.fromtimestamp(ssl.cert_time_to_seconds(not_after), timezone.utc)
+
+
+def _days_remaining(expiry: datetime) -> int:
+    # timedelta.days floors in UTC, including for already expired certificates.
+    return (expiry - datetime.now(timezone.utc)).days
+
+
+def _leaf_stem(identity: str) -> str:
+    return identity.replace("*", "wildcard").replace("/", "_")
+
+
 def _profile() -> str:
     from agathodaimon.carapace import normalize_profile
     path = _profile_path()
@@ -236,30 +249,105 @@ def ensure_root(*, dry_run: bool = False, renewal_authority: str | None = None) 
     return _receipt("ensure_root", changed=True, renewed=exists, ca_fingerprint=_fingerprint(ca), ca_not_after=_not_after(ca), proof="root-readback")
 
 
+def _rotation_portals() -> dict[str, tuple[list[str], list[str]]]:
+    path = state_path()
+    ledger = json.loads(path.read_text()).get(SCHEMA, {}) if path.is_file() else {}
+    portals = _validated_state({}, ledger)["portals"]
+    tailnet_name = _tailnet_name() if any(row.get("tailnet_port") is not None for row in portals) else None
+    leaves = {}
+    for row in portals:
+        identity = row["fqdn"]
+        aliases, lan_ip = row.get("aliases", []), row.get("lan_ip")
+        if not isinstance(aliases, list) or not isinstance(lan_ip, str):
+            raise ValueError("agathodaimon-state-shape-invalid")
+        names, ips = _split_sans([identity, *aliases])
+        if ips or not names or names[0] != identity or (identity != "home.arpa" and not identity.endswith(".home.arpa")):
+            raise ValueError("agathodaimon-constituent-portal-invalid")
+        san_aliases = names[1:]
+        if row.get("tailnet_port") is not None and tailnet_name:
+            san_aliases.append(tailnet_name)
+        leaves[identity] = (san_aliases, [str(ipaddress.ip_address(lan_ip))])
+    return leaves
+
+
+@contextlib.contextmanager
+def _rotation_backup(ca: Path, key: Path, affected: Sequence[Path]):
+    """Keep the old ring recoverable until its leaves, bundles and ledger agree."""
+    preimages = {}
+    for path in (ca, key, *affected):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            preimages[path] = {"candidate": None}
+        else:
+            if not stat.S_ISREG(mode):
+                raise ValueError("agathodaimon-house-ca-rotation-target-invalid")
+            preimages[path] = {"candidate": path.read_bytes(), "mode": stat.S_IMODE(mode)}
+    backups = {path: path.with_name(f".{path.name}.previous") for path in (ca, key)}
+    nidus_write.write([{"path": backup, **preimages[path]} for path, backup in backups.items()])
+
+    def clear_backups() -> None:
+        for backup in backups.values():
+            backup.unlink(missing_ok=True)
+
+    try:
+        yield
+    except Exception:
+        nidus_write.write([{"path": path, **image} for path, image in preimages.items()])
+        # If restoration raises, retain the root backups for recovery.
+        clear_backups()
+        raise
+    clear_backups()
+
+
 def rotate_ca(understood: bool) -> dict[str, Any]:
-    """Preserve the sbin-only explicit CA rotation capability."""
+    """Rotate the household root and all of its published leaves and bundles."""
     if not understood:
         return _refusal("rotate_ca", "agathodaimon-house-ca-rotate-confirmation-required", message="Pass --i-understand-clients-reinstall to rotate the house CA.")
+    live_root = os.environ.get("CADUCEUS_ROOT", "/") == "/" and runtime_root() == Path("/")
+    portals = _rotation_portals()
+    platforms = sorted(PLATFORMS)
     directory = cert_dir()
     directory.mkdir(parents=True, exist_ok=True)
     ca, key = directory / "ca.pem", directory / "ca.key.pem"
     before = _fingerprint(ca) if ca.is_file() else None
-    old_ca, old_key = directory / ".ca.pem.previous", directory / ".ca.key.pem.previous"
-    old_ca.unlink(missing_ok=True); old_key.unlink(missing_ok=True)
-    if ca.exists(): os.replace(ca, old_ca)
-    if key.exists(): os.replace(key, old_key)
-    try:
+    affected = [directory / "ca.srl", *(_bundle_path(platform) for platform in platforms)]
+    for name in dict.fromkeys(("home.arpa", *portals)):
+        stem = _leaf_stem(name)
+        affected.extend((directory / f"{stem}.pem", directory / f"{stem}.key.pem"))
+
+    with _rotation_backup(ca, key, affected):
         _make_root(directory, ca, key)
-        leaf = issue_leaf()
-    except Exception:
-        ca.unlink(missing_ok=True); key.unlink(missing_ok=True)
-        if old_ca.exists(): os.replace(old_ca, ca)
-        if old_key.exists(): os.replace(old_key, key)
-        raise
-    old_ca.unlink(missing_ok=True); old_key.unlink(missing_ok=True)
-    receipt = _receipt("rotate_ca", changed=True, ca_fingerprint_before=before, ca_fingerprint=_fingerprint(ca), leaf_fingerprint=leaf["leaf_fingerprint"], proof="root-and-leaf-readback")
-    receipt["client_reinstall_required"] = True
-    return receipt
+        # home.arpa can itself be an admitted portal; issue its complete SANs once.
+        primary = portals.get("home.arpa")
+        leaf = issue_leaf("home.arpa", *primary, exact=True) if primary is not None else issue_leaf()
+        for identity, (aliases, ips) in portals.items():
+            if identity != "home.arpa":
+                issue_leaf(identity, aliases, ips, exact=True)
+        for platform in platforms:
+            bundle_export(platform, dry_run=False)
+        fingerprint, not_after = leaf["ca_fingerprint"], _not_after(ca)
+        days_remaining = _days_remaining(_expiry_time(not_after))
+        # state_commit merges the transition into the existing row.
+        committed = state_commit({"root_fingerprint": fingerprint})
+
+    fields: dict[str, Any] = dict(
+        ca_fingerprint_before=before, ca_fingerprint=fingerprint, ca_not_after=not_after,
+        ca_days_remaining=days_remaining, leaf_fingerprint=leaf["leaf_fingerprint"],
+        portals_reissued=list(portals), bundles_exported=platforms, nginx_reloaded=False,
+        state_generation=committed["state_generation"], client_reinstall_required=True,
+        proof="root-and-leaf-readback",
+    )
+    try:
+        if live_root and unit.systemctl("is-active", "--quiet", "nginx", timeout=30).returncode == 0:
+            _run(["nginx", "-t"], timeout=30)
+            _reload_nginx()
+            fields["nginx_reloaded"] = True
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        # The ring is committed even when nginx cannot activate it.
+        signal = "agathodaimon-house-ca-timeout" if isinstance(error, subprocess.TimeoutExpired) else "agathodaimon-house-ca-refused"
+        return _receipt("rotate_ca", changed=True, ok=False, firstMissingSignal=signal, **fields)
+    return _receipt("rotate_ca", changed=True, **fields)
 
 
 def _split_sans(values: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -322,7 +410,7 @@ def issue_leaf(identity: str = "home.arpa", dns_names: Sequence[str] = (), ip_ad
     dns, ips = _split_sans([identity, *dns_names, *ip_addresses])
     bundle_before = _bundle_fingerprint_if_present()
     directory = cert_dir()
-    safe = identity.replace("*", "wildcard").replace("/", "_")
+    safe = _leaf_stem(identity)
     leaf = directory / f"{safe}.pem"
     key = directory / f"{safe}.key.pem"
     standing_sans = _standing_leaf(leaf, key, directory / "ca.pem", dns, ips, exact=exact)
@@ -2168,24 +2256,53 @@ def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict
     return _receipt("portal_retire", changed=True, portal=portal, state_generation=value["generation"], children=children, proof="retirement-committed")
 
 
+def _nearest_leaf_expiry(directory: Path, portals: Any) -> dict[str, Any]:
+    identities = ["home.arpa"]
+    if isinstance(portals, list):
+        identities.extend(row["fqdn"] for row in portals
+                          if isinstance(row, dict) and isinstance(row.get("fqdn"), str) and row["fqdn"])
+    nearest: tuple[datetime, str, str] | None = None
+    for identity in dict.fromkeys(identities):
+        leaf = directory / f"{_leaf_stem(identity)}.pem"
+        try:
+            if not leaf.is_file():
+                continue
+            not_after = _not_after(leaf)
+            expiry = _expiry_time(not_after)
+        except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            continue
+        if nearest is None or expiry < nearest[0]:
+            nearest = expiry, identity, not_after
+    if nearest is None:
+        return {}
+    expiry, identity, not_after = nearest
+    return dict(nearest_leaf_identity=identity, nearest_leaf_not_after=not_after,
+                nearest_leaf_days_remaining=_days_remaining(expiry))
+
+
 def status() -> dict[str, Any]:
-    ca, path, role = cert_dir() / "ca.pem", state_path(), _profile()
+    directory, path, role = cert_dir(), state_path(), _profile()
+    ca = directory / "ca.pem"
     value = _receipt("status", changed=False, profile=role, root_present=ca.is_file(), bundle_installed=False, portals=[], constituents=[])
     if role != "homeserver":
         bridge_state, _ = _browser_bridge(_trust_store_layout()[0])
         value["browser_trust"] = "unsupported" if bridge_state == "unsupported" else bridge_state == "bridged"
-    if ca.is_file():
-        value.update(ca_fingerprint=_fingerprint(ca), ca_not_after=_not_after(ca))
+    if value["root_present"]:
+        not_after = _not_after(ca)
+        value.update(ca_fingerprint=_fingerprint(ca), ca_not_after=not_after,
+                     ca_days_remaining=_days_remaining(_expiry_time(not_after)))
     ledger: dict[str, Any] = {}
     if path.is_file():
         ledger = json.loads(path.read_text()).get(SCHEMA, {})
         value.update(bundle_installed=ledger.get("bundle_installed", False), state_generation=ledger.get("generation", 0))
-        if not ca.is_file() and isinstance(ledger.get("root_fingerprint"), str):
+        if not value["root_present"] and isinstance(ledger.get("root_fingerprint"), str):
             value["ca_fingerprint"] = ledger["root_fingerprint"]
         if role == "homeserver":
             value["portals"] = ledger.get("portals", [])
             value["constituents"] = ledger.get("constituents", [])
-    if role != "homeserver" and not ledger:
+    if role == "homeserver":
+        value.update(_nearest_leaf_expiry(directory, value["portals"]))
+    elif not ledger:
         _, store, _ = _trust_store_layout()
         target = store / "homeserver-house-ca.crt"
         try:
