@@ -121,7 +121,7 @@ def submit_admin_password(old_pw: str, new_pw: str,
     pin = None
     try:
         ok, receipt = _post(ADMIN_PASSWORD_DOOR, payload, _ADMIN_PASSWORD_TIMEOUT)
-        if _common._refusal_signal(receipt) in PIN_REFUSALS and (not ok or receipt.get("ok") is not True):
+        if _common._refusal_signal(receipt) in PIN_REFUSALS:
             # Retry only a PIN refusal, never an unconfirmed write.
             del receipt
             pin = confirm_pin() if confirm_pin is not None else None
