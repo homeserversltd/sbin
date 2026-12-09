@@ -8,13 +8,15 @@ import stat
 import threading
 import time
 from contextlib import ExitStack, contextmanager
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from agathodaimon._nidus.lock import held
 from agathodaimon.transmission import runtime as rt
 
 _POLL_INTERVAL = 1
 _PEER_RETRY_INTERVAL = 10
+_RECONNECT_COOLDOWN = 600.0
+_RECONNECT_WAIT_TIMEOUT = 30.0
 
 
 def _tunnel_alive(protocol_face: Any, tunnel: Any) -> None:
@@ -27,6 +29,40 @@ def _tunnel_alive(protocol_face: Any, tunnel: Any) -> None:
         detail = ({"tunnelDiagnostic": rt._safe_diagnostic(diagnostic)[:160]}
                   if isinstance(diagnostic, str) and diagnostic else {})
         raise rt.TransmissionError("transmission-vpn-tunnel-exited", "vpn-tunnel", detail)
+
+
+def _reconnect_deed(event: str, **facts: Any) -> None:
+    print(json.dumps({"kind": "transmission-vpn", "protocol": "openvpn", "event": event,
+                      **facts}, separators=(",", ":")), flush=True)
+
+
+def _try_reconnect(reconnect: Callable[..., tuple[Any, dict[str, int]]],
+                   options: Mapping[str, Any], stop: threading.Event
+                   ) -> tuple[Any, dict[str, int], int] | None:
+    rotate_modes = (False,) if options.get("dip") is True else (False, True)
+    last_failure = rt.TransmissionError("transmission-vpn-reconnect-failed", "vpn-reconnect")
+    for attempt, rotate_endpoint in enumerate(rotate_modes, 1):
+        if stop.is_set():
+            return None
+        try:
+            with rt.reconnect_cancellation(stop.is_set):
+                tunnel, forward = reconnect(rt.VPN_NAMESPACE, options, rotate_endpoint=rotate_endpoint,
+                                            wait_timeout=_RECONNECT_WAIT_TIMEOUT)
+        except Exception as failure:
+            if stop.is_set():
+                return None
+            # Retain the program signal, not transport diagnostics or response detail.
+            last_failure = (rt.TransmissionError(failure.signal_name, failure.step)
+                            if isinstance(failure, rt.TransmissionError) else
+                            rt.TransmissionError("transmission-vpn-reconnect-failed", "vpn-reconnect"))
+            if last_failure.signal_name == "transmission-vpn-reconnect-cleanup-failed":
+                break  # Never replace a tunnel whose launch rollback is unconfirmed.
+        else:
+            return None if stop.is_set() else (tunnel, forward, attempt)
+    if stop.is_set():
+        return None
+    _reconnect_deed("reconnect-exhausted", attempts=attempt, signal=last_failure.signal_name)
+    raise last_failure from None
 
 
 def _attempt_peer_port(forward: Mapping[str, Any]) -> tuple[int, int, str] | None:
@@ -134,10 +170,19 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
     state_identity: tuple[int, int] | None = None
     rung = "hold-lock"
     failed = False
+    reconnecting = False
 
     def request_stop(signum: int, _frame: Any) -> None:
         signal_seen[0] = signal.Signals(signum).name
         stop.set()
+
+    def record_stop() -> None:
+        result.update(ok=True, firstMissingSignal="none", stopped=True, stopSignal=signal_seen[0])
+        result.pop("failedRung", None)
+        result.pop("failedCommandError", None)
+        rt._stamp(result, "stop", {"signal": signal_seen[0]},
+                  ["provider tunnel", "provider state"], "teardown-on-worker-exit",
+                  {"stopped": True})
 
     try:
         if not owns_lock:
@@ -209,8 +254,56 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
                   {"peerPortApplied": peer_state is not None})
 
         keepalive_due = bound_monotonic + forward["keepaliveInterval"] * 0.8
+        reconnect = getattr(face, "reconnect", None) if protocol == "openvpn" else None
+        last_reconnect_monotonic = None
         while not stop.is_set():
-            _tunnel_alive(protocol_face, tunnel)
+            try:
+                _tunnel_alive(protocol_face, tunnel)
+            except rt.TransmissionError as failure:
+                if failure.signal_name != "transmission-vpn-tunnel-exited" or not callable(reconnect):
+                    raise
+                if stop.is_set():
+                    break
+                if (last_reconnect_monotonic is not None
+                        and time.monotonic() - last_reconnect_monotonic < _RECONNECT_COOLDOWN):
+                    raise
+                rung = "reconnect"
+                reconnecting = True
+                previous_address = getattr(tunnel, "endpoint_address", None)
+                try:
+                    replacement = _try_reconnect(reconnect, options, stop)
+                    if replacement is None or stop.is_set():
+                        break
+                    tunnel, forward, attempt = replacement
+                    bound_monotonic = time.monotonic()
+                    bound_at = rt.now_utc()
+                    peer_state = _attempt_peer_port(forward)
+                    if stop.is_set():
+                        break
+                    state_identity = _write_state(provider, protocol, forward, interface, bound_at, peer_state)
+                except Exception:
+                    if stop.is_set():
+                        break
+                    raise
+                if stop.is_set():
+                    break
+                result["forwardPort"] = forward.get("port")
+                result["keepaliveInterval"] = forward.get("keepaliveInterval")
+                _publish_peer_state(result, peer_state)
+                new_address = getattr(tunnel, "endpoint_address", None)
+                rotated = (attempt == 2 and previous_address is not None and new_address is not None
+                           and previous_address != new_address)
+                rt._stamp(result, "reconnect", {"tunnelExited": True},
+                          ["provider tunnel", "private provider state", "Transmission peer-port setting"],
+                          {"attempt": attempt, "rotated": rotated},
+                          {"ready": True, "forwardPort": result["forwardPort"], "stateWritten": True})
+                last_reconnect_monotonic = time.monotonic()
+                keepalive_due = bound_monotonic + forward["keepaliveInterval"] * 0.8
+                peer_retry_at = last_reconnect_monotonic + (
+                    _PEER_RETRY_INTERVAL if peer_state is None else forward["keepaliveInterval"])
+                _reconnect_deed("reconnected", attempt=attempt, rotated=rotated, forwardPort=result["forwardPort"])
+                reconnecting = False
+                continue
             now = time.monotonic()
             if now >= peer_retry_at and now < keepalive_due:
                 rung = "daemon"
@@ -245,13 +338,7 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
                 _PEER_RETRY_INTERVAL if peer_state is None else forward["keepaliveInterval"])
             keepalive_due = bound_monotonic + forward["keepaliveInterval"] * 0.8
 
-        result["ok"] = True
-        result["firstMissingSignal"] = "none"
-        result["stopped"] = True
-        result["stopSignal"] = signal_seen[0]
-        rt._stamp(result, "stop", {"signal": signal_seen[0]},
-                  ["provider tunnel", "provider state"], "teardown-on-worker-exit",
-                  {"stopped": True})
+        record_stop()
     except Exception as failure:
         failed = True
         _failure(result, failure, rung)
@@ -286,27 +373,38 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
                     signal_name = failure.signal_name if isinstance(failure, rt.TransmissionError) else "transmission-forward-state-cleanup-failed"
                     command_step = failure.step if isinstance(failure, rt.TransmissionError) else "forward-state-remove"
                     cleanup_failures.append({"signal": signal_name, "step": command_step})
-            if cleanup_failures:
-                result["cleanupFailures"] = cleanup_failures
-                if not failed:
-                    result["ok"] = False
-                    result["firstMissingSignal"] = cleanup_failures[0]["signal"]
-                    result["failedRung"] = "cleanup"
-                    result["failedCommandError"] = cleanup_failures[0]
             rt._stamp(result, "cleanup", {"failures": len(cleanup_failures)},
                       ["provider tunnel", "VPN namespace", "provider state"],
                       "teardown-and-readback", {"ok": not cleanup_failures, **cleanup_readback})
-        for signum, handler in previous_handlers.items():
-            signal.signal(signum, handler)
-        if owns_lock and result.get("stopped") is not True:
-            marker = {"signal": result["firstMissingSignal"], "at": rt.now_utc()}
-            try:
-                rt.write_atomic(rt.TRIP_MARKER, json.dumps(marker, separators=(",", ":")).encode() + b"\n",
-                                0o644)
-            except (OSError, rt.TransmissionError):
-                result["tripMarkerError"] = "transmission-trip-marker-write-failed"
-            else:
-                result["tripMarkerWritten"] = True
+        try:
+            if owns_lock and result.get("stopped") is not True:
+                marker = {"signal": result["firstMissingSignal"], "at": rt.now_utc()}
+                try:
+                    # A Stop during reconnect cleanup still wins up to the
+                    # marker's placement, while this hold owns the handlers.
+                    with rt.reconnect_cancellation(lambda: reconnecting and stop.is_set()):
+                        rt.check_reconnect_stop()
+                        rt.write_atomic(rt.TRIP_MARKER, json.dumps(marker, separators=(",", ":")).encode() + b"\n",
+                                        0o644)
+                except (OSError, rt.TransmissionError) as failure:
+                    if (isinstance(failure, rt.TransmissionError)
+                            and failure.signal_name == "transmission-vpn-reconnect-stopped"):
+                        record_stop()
+                        failed = False
+                    else:
+                        result["tripMarkerError"] = "transmission-trip-marker-write-failed"
+                else:
+                    result["tripMarkerWritten"] = True
+        finally:
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)
+        if owns_lock and cleanup_failures:
+            result["cleanupFailures"] = cleanup_failures
+            if not failed:
+                result["ok"] = False
+                result["firstMissingSignal"] = cleanup_failures[0]["signal"]
+                result["failedRung"] = "cleanup"
+                result["failedCommandError"] = cleanup_failures[0]
 
     return rt.finish(result, request)
 

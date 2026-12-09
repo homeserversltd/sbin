@@ -15,9 +15,10 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Sequence, cast
+from typing import Any, Callable, Iterator, Mapping, Sequence, cast
 
 from agathodaimon._envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
 from agathodaimon._nidus import unit as nidus_unit
@@ -66,6 +67,87 @@ class TransmissionError(Exception):
         self.signal_name = signal_name
         self.step = step
         self.detail = dict(detail or {})
+
+
+_reconnect_stopped: ContextVar[Callable[[], bool] | None] = ContextVar("reconnect_stopped", default=None)
+_reconnect_ready_deadline: ContextVar[float | None] = ContextVar("reconnect_ready_deadline", default=None)
+_reconnect_run_files: ContextVar[dict[str, tuple[int, int]] | None] = ContextVar("reconnect_run_files", default=None)
+
+
+@contextmanager
+def reconnect_cancellation(stopped: Callable[[], bool]) -> Iterator[None]:
+    token = _reconnect_stopped.set(stopped)
+    try:
+        yield
+    finally:
+        _reconnect_stopped.reset(token)
+
+
+def check_reconnect_stop() -> None:
+    stopped = _reconnect_stopped.get()
+    if stopped is not None and stopped():
+        raise TransmissionError("transmission-vpn-reconnect-stopped", "vpn-reconnect")
+
+
+@contextmanager
+def reconnect_readiness(timeout: float) -> Iterator[None]:
+    """Share the tunnel's readiness budget with its synchronous ip probes."""
+    deadline = time.monotonic() + timeout
+    token = _reconnect_ready_deadline.set(deadline)
+    try:
+        check_reconnect_stop()
+        yield
+        check_reconnect_stop()
+        if time.monotonic() >= deadline:
+            raise TransmissionError("transmission-vpn-tunnel-not-ready", "vpn-tunnel")
+    finally:
+        _reconnect_ready_deadline.reset(token)
+
+
+@contextmanager
+def reconnect_launch() -> Iterator[None]:
+    """Keep custody if the synchronous backend cannot return a tunnel handle."""
+    children = Path("/proc/thread-self/children")
+    before = set(children.read_text().split())
+    run_files: dict[str, tuple[int, int]] = {}
+    token = _reconnect_run_files.set(run_files)
+    try:
+        yield
+    except Exception:
+        # The backend signals its child on failure. Wait for only children
+        # created by this thread during the launch, not unrelated workers.
+        clean = True
+        try:
+            pending = {int(pid) for pid in set(children.read_text().split()) - before}
+            deadline = time.monotonic() + 3.0
+            while pending:
+                for pid in tuple(pending):
+                    try:
+                        if os.waitpid(pid, os.WNOHANG)[0] == 0:
+                            continue
+                    except ChildProcessError:
+                        pass
+                    pending.remove(pid)
+                if not pending:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    clean = False
+                    break
+                time.sleep(min(0.02, remaining))
+        except (OSError, ValueError):
+            clean = False
+        for path, identity in run_files.items():
+            try:
+                if not safe_unlink(path, identity):
+                    clean = False
+            except OSError:
+                clean = False
+        if not clean:
+            raise TransmissionError("transmission-vpn-reconnect-cleanup-failed", "vpn-reconnect") from None
+        raise
+    finally:
+        _reconnect_run_files.reset(token)
 
 
 def _config_coordinate() -> str:
@@ -167,6 +249,12 @@ def run(argv: list[str] | tuple[str, ...], *, input_data: bytes | None = None,
         timeout: float = 45, step: str = "command",
         capture_stderr: bool = False,
         deadline: float | None = None) -> subprocess.CompletedProcess[bytes]:
+    ready_deadline = _reconnect_ready_deadline.get()
+    if ready_deadline is not None:
+        check_reconnect_stop()
+        if ready_deadline - time.monotonic() <= _CURL_REAP_RESERVE:
+            raise TransmissionError("transmission-vpn-tunnel-not-ready", "vpn-tunnel")
+        deadline = ready_deadline if deadline is None else min(deadline, ready_deadline)
     values = command_argv(argv)
     env = None
     root = _scratch_root()
@@ -336,7 +424,12 @@ def write_atomic(path: str, data: bytes, mode: int = 0o600) -> tuple[int, int]:
             identity = os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
             # safe_unlink consumes this inode identity, not an observation of
             # whichever file happens to occupy the live name after placement.
+            check_reconnect_stop()
             os.rename(name, name, src_dir_fd=stage_fd, dst_dir_fd=parent_fd)
+            run_files = _reconnect_run_files.get()
+            if (run_files is not None and parent_path == f"{STATE_DIR}/pia"
+                    and _OPENVPN_RUN_FILE.fullmatch(name)):
+                run_files[path] = (identity.st_dev, identity.st_ino)
         os.fsync(parent_fd)
         return identity.st_dev, identity.st_ino
     finally:
@@ -1304,6 +1397,10 @@ def _ensure_namespace_output_rules(endpoint: Mapping[str, Any], provider: str) -
     return {"policy": "drop", "chain": chain, "rules": 4,
             "providerEndpoint": {"address": address.compressed, "protocol": protocol, "port": port},
             "provider": provider}
+
+
+def update_namespace_endpoint(endpoint: Mapping[str, Any], provider: str) -> dict[str, Any]:
+    return _ensure_namespace_output_rules(endpoint, provider)
 
 
 def _enable_host_forwarding_and_nat(wan: str) -> None:

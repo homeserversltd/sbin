@@ -12,6 +12,7 @@ import stat
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -92,6 +93,7 @@ def dns_server(selection: str | None) -> str:
 def _retry_pia_call(call: str, operation, *, attempts: int = 3):
     last: rt.TransmissionError | None = None
     for index in range(attempts):
+        rt.check_reconnect_stop()
         try:
             return operation()
         except rt.TransmissionError as failure:
@@ -115,6 +117,7 @@ def _retry_forward_api(call: str, operation) -> dict[str, Any]:
     delay = 0.5
     last: rt.TransmissionError | None = None
     while True:
+        rt.check_reconnect_stop()
         if last is not None and deadline - time.monotonic() <= reserve:
             break
         try:
@@ -232,12 +235,14 @@ def _meta_candidates(region: Mapping[str, Any]) -> list[dict[str, str]]:
 
 
 def _protocol_server(region: Mapping[str, Any], protocol: str,
-                    preferred_hostname: str | None = None) -> dict[str, Any] | None:
+                     preferred_hostname: str | None = None, *,
+                     exclude_addresses: set[str] | None = None) -> dict[str, Any] | None:
     servers = region.get("servers")
     entries = servers.get("ovpnudp" if protocol == "openvpn" else "wg") if isinstance(servers, Mapping) else None
     if not isinstance(entries, list):
         return None
     first_eligible = None
+    fallback = None
     for server in entries:
         if not isinstance(server, Mapping):
             continue
@@ -255,11 +260,15 @@ def _protocol_server(region: Mapping[str, Any], protocol: str,
             port = region.get("declaredOpenVPNPort")
             if _valid_port(port):
                 candidate["vpnPort"] = port
+        if exclude_addresses and candidate["address"] in exclude_addresses:
+            if fallback is None:
+                fallback = candidate
+            continue
         if hostname == preferred_hostname:
             return candidate
         if first_eligible is None:
             first_eligible = candidate
-    return first_eligible
+    return first_eligible if first_eligible is not None else fallback
 
 
 def _is_forward_region(region: Mapping[str, Any]) -> bool:
@@ -550,6 +559,91 @@ def connect(namespace: str, options: Mapping[str, Any]):
     return tunnel
 
 
+def _disconnect_for_reconnect() -> None:
+    # Leave the handle available for the hold's final teardown if cleanup fails.
+    if _state.tunnel is not None and _state.tunnel_face is not None:
+        _state.tunnel_face.teardown(_state.tunnel)
+    _state.tunnel = None
+    _state.tunnel_face = None
+    _state.token = None
+
+
+def _rotate_openvpn_endpoint(endpoint: dict[str, Any], backend: Any) -> dict[str, Any]:
+    region = next((row for row in _regions_from_serverlist() if row.get("id") == endpoint["regionId"]), None)
+    server = (_protocol_server(region, "openvpn", exclude_addresses={endpoint["vpnAddress"]})
+              if region is not None else None)
+    if server is None:
+        raise rt.TransmissionError("transmission-pia-vpn-region-unavailable", "region-selection")
+    record = dict(endpoint, vpnHostname=server["hostname"], vpnAddress=server["address"],
+                  vpnPort=server.get("vpnPort", 1198), preparedAt=time.time())
+    rt.check_reconnect_stop()
+    _persist_endpoint(record)
+    rt.check_reconnect_stop()
+    rt.update_namespace_endpoint({"address": record["vpnAddress"], "protocol": "udp",
+                                  "port": record["vpnPort"], "tunnelInterface": backend.interface_name()}, "pia")
+    return record
+
+
+def reconnect(namespace: str, options: Mapping[str, Any], *, rotate_endpoint: bool = False,
+              wait_timeout: float = 30.0) -> tuple[Any, dict[str, int]]:
+    """Replace only the active OpenVPN tunnel, retaining its port signature."""
+    if options.get("protocol") != "openvpn":
+        raise rt.TransmissionError("transmission-vpn-protocol-unknown", "vpn-options")
+    backend = select_protocol("openvpn")
+    rt.check_reconnect_stop()
+    _disconnect_for_reconnect()
+    rt.check_reconnect_stop()
+
+    endpoint = _state.endpoint
+    dip = options.get("dip") is True
+    if not dip:
+        if endpoint is None:
+            endpoint = _read_endpoint()
+            if endpoint is None or not _endpoint_compatible(endpoint, options):
+                endpoint, source, _diagnostic = _prepare_endpoint_record(options)
+                rt.check_reconnect_stop()
+                if source == "serverlist":
+                    _persist_endpoint(endpoint)
+            _state.endpoint = endpoint
+        if rotate_endpoint:
+            endpoint = _rotate_openvpn_endpoint(endpoint, backend)
+            _state.endpoint = endpoint
+
+    rt.check_reconnect_stop()
+    with rt.exported_credentials("pia") as (username, password):
+        token = _token(username, password)
+    rt.check_reconnect_stop()
+    try:
+        with ExitStack() as stack:
+            dip_credentials = dip_info = None
+            if dip:
+                dip_credentials = stack.enter_context(rt.exported_pia_dip_credentials())
+                dip_info = _dedicated_ip(token, dip_credentials[1])
+                if endpoint is None:
+                    endpoint, _source, _diagnostic = _prepare_endpoint_record(options, dip_info)
+            rt.check_reconnect_stop()
+            with rt.reconnect_launch():
+                tunnel = backend.connect(namespace, endpoint, token, dict(options),
+                                         dip_credentials=dip_credentials, dip_info=dip_info,
+                                         retry_call=_retry_pia_call)
+                _state.tunnel, _state.tunnel_face = tunnel, backend
+        _state.endpoint = endpoint
+        _state.options = dict(options)
+        _state.token = token
+        wait_timeout = min(30.0, max(0.0, wait_timeout))
+        with rt.reconnect_readiness(wait_timeout):
+            tunnel.wait_ready(timeout=wait_timeout)
+        signed = _rebind_reconnected_port()
+    except Exception:
+        try:
+            _disconnect_for_reconnect()
+        except Exception:
+            # Do not launch past a failed cleanup; the next teardown still owns it.
+            pass
+        raise
+    return tunnel, {"port": signed.port, "keepaliveInterval": 900}
+
+
 def _tunnel_gateway(namespace: str) -> str | None:
     result = rt.run([rt.IP, "-j", "-n", namespace, "-4", "route", "show"],
                     step="pia-gateway-readback")
@@ -659,6 +753,27 @@ def _get_signature() -> _Signature:
 def _bind(signed: _Signature) -> None:
     _api_json("bindPort", {"payload": signed.payload, "signature": signed.signature},
               "bindPort", "pia-bind-port")
+
+
+def _rebind_reconnected_port() -> _Signature:
+    rt.check_reconnect_stop()
+    signed = _state.signed
+    if signed is not None and signed.expires_at > time.time() + 960:
+        try:
+            _bind(signed)
+        except rt.TransmissionError as failure:
+            if failure.signal_name != "transmission-pia-api-rejected":
+                raise
+        else:
+            rt.check_reconnect_stop()
+            return signed
+    rt.check_reconnect_stop()
+    signed = _get_signature()
+    rt.check_reconnect_stop()
+    _bind(signed)
+    rt.check_reconnect_stop()
+    _state.signed = signed
+    return signed
 
 
 def _tunnel_diagnostic() -> dict[str, str]:
