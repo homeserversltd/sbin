@@ -1,10 +1,11 @@
-"""Manage user keys through the local Caduceus doors, without reading values."""
+"""Manage user keys without reading values, and change the admin password locally."""
 from __future__ import annotations
 
 import ipaddress
 import json
 import re
 import unicodedata
+from functools import partial
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -22,6 +23,9 @@ PLUG = {"id": PLUG_ID, "title": TITLE, "icon": ICON, "order": ORDER, "parent": P
 _LIST = "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-register"
 _PUT = "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note"
 _DELETE = "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register"
+ADMIN_PASSWORD_DOOR = "/api/v1/storage/keyman-vault/set-the-keyman-admin-password-from-an-old-password-to-a-new-password"
+_ADMIN_PASSWORD_TIMEOUT = 310  # The door has a 300-second deadline.
+_ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the admin password update."
 _NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
 _ABOUT_MAX = 200
 _SAVE_UNCONFIRMED = "Could not confirm the save."
@@ -110,6 +114,168 @@ def delete_key(name: str) -> str:
     return _change(_DELETE, {"name": name}, 65, "Key deleted.", _DELETE_UNCONFIRMED)
 
 
+def submit_admin_password(old_pw: str, new_pw: str,
+                          confirm_pin: Callable[[], str | None] | None = None) -> dict[str, Any]:
+    """Ask the door from a worker; project only fixed UI text from its reply."""
+    payload: dict[str, Any] = {"old_password": old_pw, "new_password": new_pw}
+    pin = None
+    try:
+        ok, receipt = _post(ADMIN_PASSWORD_DOOR, payload, _ADMIN_PASSWORD_TIMEOUT)
+        if _common._refusal_signal(receipt) in PIN_REFUSALS and (not ok or receipt.get("ok") is not True):
+            # Retry only a PIN refusal, never an unconfirmed write.
+            del receipt
+            pin = confirm_pin() if confirm_pin is not None else None
+            if not pin:
+                return {"ok": False, "message": "Appliance PIN was not confirmed. Password not updated."}
+            payload["flags"] = {"exousia": {"pin": pin}}
+            ok, receipt = _post(ADMIN_PASSWORD_DOOR, payload, _ADMIN_PASSWORD_TIMEOUT)
+
+        signal = _common._refusal_signal(receipt)
+        if signal in PIN_REFUSALS:
+            message = "The device did not accept the appliance PIN."
+        elif ok and _common._receipt_ok(receipt) and not signal and receipt.get("converged") is not False:
+            changed = receipt.get("changed") is True
+            return {"ok": True, "changed": changed, "message": (
+                "Admin password updated." if changed else "The device did not report a password change."
+            )}
+        elif receipt.get("ok") is False:
+            message = "The device refused the admin password update."
+        else:
+            message = _ADMIN_PASSWORD_UNCONFIRMED
+        return {"ok": False, "message": message}
+    finally:
+        payload.clear()
+        old_pw = new_pw = ""
+        pin = None
+
+
+def _password_row(Adw: Any, Gtk: Any, title: str) -> Any:
+    row = Adw.PasswordEntryRow(title=title)
+    entry = row.get_delegate()
+    # Adwaita supplies a reveal button and a reveal menu item by default.
+    # Nothing in this row should let the value be shown or restored by Undo.
+    for button in _common._children_of_type(row, Gtk.Button):
+        button.set_visible(False)
+    entry.set_extra_menu(None)
+    entry.action_set_enabled("misc.toggle-visibility", False)
+    entry.set_enable_undo(False)
+    return row
+
+
+def _password_error(old_pw: str, new_pw: str, confirmation: str) -> str:
+    if not old_pw.strip() or not new_pw.strip() or not confirmation.strip():
+        return "Fill in all three password fields."
+    if new_pw != confirmation:
+        return "The new passwords do not match."
+    return ""
+
+
+def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
+    group = _common._group(Adw, page, "Admin Password")
+    group.set_description("Update the owner account password and the system encryption vault.")
+    row = Adw.ActionRow(title="Change Admin Password", use_markup=False, selectable=False)
+    change = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+    row.add_suffix(change)
+    row.set_activatable_widget(change)
+    group.add(row)
+    active_dialog = None
+
+    def confirm_admin_pin() -> str | None:
+        return GATE.pin_confirm(page, "Enter your PIN to change the admin password.")
+
+    def open_dialog(_button: Any) -> None:
+        nonlocal active_dialog
+        if active_dialog is not None or not change.get_sensitive() or not page.get_mapped():
+            return
+
+        dialog = Adw.Dialog(title="Change Admin Password", content_width=480)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False))
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12,
+                          margin_bottom=18, margin_start=18, margin_end=18)
+        toolbar.set_content(content)
+        dialog.set_child(toolbar)
+        content.append(Gtk.Label(xalign=0, wrap=True, label=(
+            "This updates the owner account password (including SSH and sudo when enabled) "
+            "and the system vault. If you lose the password, you will need physical access "
+            "with the factory access key (FAK) or root password."
+        )))
+        fields = Adw.PreferencesGroup()
+        current, new, confirm = entries = tuple(_password_row(Adw, Gtk, title) for title in (
+            "Current Admin Password", "New Admin Password", "Confirm New Password",
+        ))
+        for entry in entries:
+            fields.add(entry)
+        content.append(fields)
+        feedback = Gtk.Label(xalign=0, wrap=True)
+        content.append(feedback)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        cancel, update = Gtk.Button(label="Cancel"), Gtk.Button(label="Update Password")
+        update.add_css_class("suggested-action")
+        buttons.append(cancel)
+        buttons.append(update)
+        content.append(buttons)
+
+        def validate(_entry: Any = None) -> None:
+            error = _password_error(current.get_text(), new.get_text(), confirm.get_text())
+            feedback.set_text(error or "The new passwords match.")
+            update.set_sensitive(not error)
+
+        def clear_entries(_dialog: Any = None) -> None:
+            for entry in entries:
+                entry.set_text("")
+
+        def closed(_dialog: Any) -> None:
+            nonlocal active_dialog
+            clear_entries()
+            active_dialog = None
+
+        def finished(result: dict[str, Any] | None, _error: str | None) -> bool:
+            try:
+                row.set_subtitle(result["message"] if result is not None else _ADMIN_PASSWORD_UNCONFIRMED)
+            finally:
+                clear_entries()
+                change.set_sensitive(True)
+            return False
+
+        def submit(_widget: Any) -> None:
+            if active_dialog is not dialog or not update.get_sensitive():
+                return
+            try:
+                old_pw, new_pw, confirmation = (entry.get_text() for entry in entries)
+                clear_entries()
+                if _password_error(old_pw, new_pw, confirmation):
+                    return
+                change.set_sensitive(False)
+                row.set_subtitle("Updating admin password…")
+                dialog.close()
+                _common._background(
+                    GLib, partial(submit_admin_password, old_pw, new_pw, confirm_admin_pin), finished,
+                )
+            finally:
+                old_pw = new_pw = confirmation = ""
+                clear_entries()
+
+        for entry in entries:
+            entry.connect("changed", validate)
+        cancel.connect("clicked", lambda _button: dialog.close())
+        update.connect("clicked", submit)
+        confirm.connect("entry-activated", submit)
+        dialog.connect("closed", closed)
+        dialog.connect("unmap", clear_entries)
+        validate()
+        active_dialog = dialog
+        dialog.present(page)
+        current.get_delegate().grab_focus()
+
+    def page_unmapped(_page: Any) -> None:
+        if active_dialog is not None:
+            active_dialog.close()
+
+    change.connect("clicked", open_dialog)
+    page.connect("unmap", page_unmapped)
+
+
 def build_widget() -> Any:
     import gi
 
@@ -133,21 +299,15 @@ def build_widget() -> Any:
     # into them. Do not let Undo restore what was scrubbed.
     for entry in (name_row, about_row):
         entry.get_delegate().set_enable_undo(False)
-    value_row = Adw.PasswordEntryRow(title="Value")
+    value_row = _password_row(Adw, Gtk, "Value")
     value_entry = value_row.get_delegate()
-    # Adwaita supplies a reveal button and a reveal menu item by default.
-    # Nothing in this row should let the value be shown or restored by Undo.
-    for button in _common._children_of_type(value_row, Gtk.Button):
-        button.set_visible(False)
-    value_entry.set_extra_menu(None)
-    value_entry.action_set_enabled("misc.toggle-visibility", False)
-    value_entry.set_enable_undo(False)
     save = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
     save.add_css_class("suggested-action")
     value_row.add_suffix(save)
     status = Adw.ActionRow(visible=False, use_markup=False, activatable=False, selectable=False)
     for row in (name_row, about_row, value_row, status):
         editor.add(row)
+    _add_admin_password_group(Adw, GLib, Gtk, page)
 
     def show_status(message: str) -> None:
         status.set_title(message)
