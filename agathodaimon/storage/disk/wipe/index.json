@@ -10,6 +10,12 @@
         "verbs": [],
         "routes": [],
         "administrative": {"band": false, "verbs": [], "routes": []}
+      },
+      "nas": {
+        "band": true,
+        "verbs": [],
+        "routes": ["/api/v1/storage/disk/wipe"],
+        "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/disk/wipe"]}
       }
     }
   }
