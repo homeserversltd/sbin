@@ -1,5 +1,5 @@
 {
   "children": [
-    "partlabel", "wipe"
+    "health", "partlabel", "wipe"
   ]
 }

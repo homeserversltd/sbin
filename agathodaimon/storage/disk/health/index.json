@@ -1,0 +1,9 @@
+{
+  "hand": "envelope",
+  "children": [],
+  "sclerite": {"name": "nas", "features": {"nas": {
+    "band": true, "verbs": [],
+    "routes": ["/api/v1/storage/disk/health"],
+    "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/disk/health"]}
+  }}}
+}
