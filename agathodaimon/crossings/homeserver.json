@@ -213,6 +213,7 @@
     "storage/backup/box-sync/link",
     "storage/backup/box-sync/push",
     "storage/backup/box-sync/receive",
+    "storage/backup/drive/verify-legitimacy",
     "storage/backup/forgejo/backup-b2/plan",
     "storage/backup/forgejo/backup-b2/run",
     "storage/backup/forgejo/credential",
