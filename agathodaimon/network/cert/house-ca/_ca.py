@@ -1586,6 +1586,32 @@ proxy_set_header X-Forwarded-Host $host;
 proxy_hide_header X-Powered-By;
 """
 
+_PQ_TLS_GROUPS = ("X25519MLKEM768", "SecP384r1MLKEM1024")
+_CLASSICAL_TLS_GROUPS = ("X25519", "secp384r1")
+_TLS_CURVE_DIRECTIVE = re.compile(r"(?m)^[ \t]*ssl_ecdh_curve\s+([^\s;#]+)\s*;")
+
+
+def _openssl_read(*args: str) -> str:
+    try:
+        return _run(["openssl", *args], timeout=2).stdout.strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+
+
+def _supported_tls_groups() -> list[str]:
+    # OpenSSL 3.5 publishes this listing under -tls-groups.
+    advertised = _openssl_read("list", "-groups") or _openssl_read("list", "-tls-groups")
+    names = set(advertised.casefold().replace(":", " ").split())
+    if "p-384" in names:
+        names.add("secp384r1")
+    groups = [group for group in _PQ_TLS_GROUPS + _CLASSICAL_TLS_GROUPS if group.casefold() in names]
+    return groups or list(_CLASSICAL_TLS_GROUPS)
+
+
+def _render_hestia_tls(groups: Sequence[str] | None = None) -> str:
+    selected = _supported_tls_groups() if groups is None else groups
+    return _TLS_CURVE_DIRECTIVE.sub(lambda _: f"ssl_ecdh_curve {':'.join(selected)};", HESTIA_TLS, count=1)
+
 
 def _policy_options(max_body_size: Any, read_timeout: Any) -> dict[str, Any]:
     if not isinstance(max_body_size, str) or not re.fullmatch(r"[0-9]+[kKmMgG]?", max_body_size):
@@ -1842,7 +1868,7 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
         )
 
     central = [(directory / "00-hestia-http.conf", HESTIA_HTTP.encode()),
-               (snippets / "tls.conf", HESTIA_TLS.encode()),
+               (snippets / "tls.conf", _render_hestia_tls().encode()),
                (snippets / "proxy.conf", HESTIA_PROXY.encode())]
     desired: list[tuple[Path, bytes | None]] = [*central, (target, body_bytes)]
     if legacy_present:
@@ -2280,6 +2306,31 @@ def _nearest_leaf_expiry(directory: Path, portals: Any) -> dict[str, Any]:
                 nearest_leaf_days_remaining=_days_remaining(expiry))
 
 
+def _read_optional_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _pq_posture(ca: Path, snippets: Path) -> dict[str, Any]:
+    version = _openssl_read("version").partition("\n")[0]
+    supported_groups = _supported_tls_groups()
+    curve_match = _TLS_CURVE_DIRECTIVE.search(_read_optional_text(snippets / "tls.conf"))
+    tls_curves = curve_match[1] if curve_match else None
+    cert = _openssl_read("x509", "-in", str(ca), "-noout", "-text") if ca.is_file() else ""
+    key_bits = re.search(r"Public-Key: \(([0-9]+) bit\)", cert)
+    ssh_kex = _read_optional_text(_path("CADUCEUS_SSH_PQ_KEX_CONF", "/etc/ssh/sshd_config.d/90-homeserver-pq-kex.conf"))
+    return {
+        "openssl_version": version or None,
+        "supported_pq_groups": [group for group in _PQ_TLS_GROUPS if group in supported_groups],
+        "tls_curves": tls_curves,
+        "tls_pq_active": bool(set(_PQ_TLS_GROUPS).intersection((tls_curves or "").split(":"))),
+        "ca_key_bits": int(key_bits[1]) if key_bits else None,
+        "ssh_pq_kex_active": any(kex in ssh_kex for kex in ("mlkem768x25519-sha256", "sntrup761x25519-sha512")),
+    }
+
+
 def status() -> dict[str, Any]:
     directory, path, role = cert_dir(), state_path(), _profile()
     ca = directory / "ca.pem"
@@ -2288,9 +2339,13 @@ def status() -> dict[str, Any]:
         bridge_state, _ = _browser_bridge(_trust_store_layout()[0])
         value["browser_trust"] = "unsupported" if bridge_state == "unsupported" else bridge_state == "bridged"
     if value["root_present"]:
-        not_after = _not_after(ca)
-        value.update(ca_fingerprint=_fingerprint(ca), ca_not_after=not_after,
-                     ca_days_remaining=_days_remaining(_expiry_time(not_after)))
+        try:
+            not_after = _not_after(ca)
+            value.update(ca_fingerprint=_fingerprint(ca), ca_not_after=not_after,
+                         ca_days_remaining=_days_remaining(_expiry_time(not_after)))
+        except FileNotFoundError:
+            # A standing CA remains present even if OpenSSL is unavailable.
+            pass
     ledger: dict[str, Any] = {}
     if path.is_file():
         ledger = json.loads(path.read_text()).get(SCHEMA, {})
@@ -2309,6 +2364,7 @@ def status() -> dict[str, Any]:
             value["bundle_installed"] = target.is_file() and bool(_assert_ca_only(target))
         except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             value["bundle_installed"] = False
+    value["pq_posture"] = _pq_posture(ca, _path("CADUCEUS_NGINX_SNIPPETS_DIR", "/etc/nginx/snippets/hestia"))
     return value
 
 
