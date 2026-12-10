@@ -46,6 +46,10 @@ def _updated_bytes(raw: str, module: str, state: str) -> tuple[str, list[str]]:
     harmonia = document.get("harmonia")
     if harmonia is not None and not isinstance(harmonia, dict):
         raise ToggleError("agathodaimon-harmonia-module-toggle-harmonia-not-object")
+    if state == "off" and harmonia is not None:
+        safe_modules = harmonia.get("safe_modules", [])
+        if isinstance(safe_modules, list) and module in safe_modules:
+            raise ToggleError("caduceus-module-locked-by-safe-mode")
     previous = [] if harmonia is None else harmonia.get("disabled_modules", [])
     if not isinstance(previous, list) or any(not isinstance(item, str) for item in previous):
         raise ToggleError("agathodaimon-harmonia-module-toggle-disabled-modules-invalid")

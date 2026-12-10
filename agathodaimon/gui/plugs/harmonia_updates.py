@@ -1028,22 +1028,30 @@ def build_widget() -> Any:
             label.add_css_class("error" if failed else "dim-label")
         modules_safe_feedback.set_visible(feedback is not None)
 
+    def module_locked_by_safe_mode(item: dict[str, Any]) -> bool:
+        safe_modules = data["safe_modules"] or set()
+        return (item["enabled"] is True and "harmonia" in safe_modules
+                and item["id"] in _core_module_ids(safe_modules))
+
     def render_module_setting(item: dict[str, Any]) -> None:
         identifier = item["id"]
         switch, handler, setting_label, error_label = module_controls[identifier]
         pending = data["module_pending"].get(identifier)
         known = type(item["enabled"]) is bool
+        locked = module_locked_by_safe_mode(item)
         enabled = pending["requested"] if pending is not None else item["enabled"] is True
         with switch.handler_block(handler):
             switch.set_active(enabled)
             switch.set_state(enabled)
-        # Keep keyboard focus while saving; toggle_module holds repeat requests.
-        switch.set_sensitive(known)
+        # Keep keyboard focus while saving an unlocked setting; toggle_module holds repeats.
+        switch.set_sensitive(known and not locked)
         switch.update_state([Gtk.AccessibleState.BUSY], [pending is not None])
         if pending is not None:
             message = "Waiting for Caduceus confirmation…"
         elif not known:
             message = "Module setting unavailable."
+        elif locked:
+            message = "Locked by Safe mode."
         else:
             message = ""
         failed = not known and pending is None
@@ -1568,10 +1576,10 @@ def build_widget() -> Any:
         request_read("timer", TIMER_DOOR, finish_timer)
 
     def observe_safe_modes(safe_modules: set[str] | None, error: str | None) -> None:
-        changed_core = _core_module_ids(data["safe_modules"]) ^ _core_module_ids(safe_modules)
+        changed = data["safe_modules"] != safe_modules
         data["safe_modules"] = safe_modules
         data["safe_mode_read_error"] = error or ""
-        if any(item["id"] in changed_core for item in data["modules"]):
+        if changed:
             render_modules()
         render_safe_modes()
 
@@ -1707,6 +1715,11 @@ def build_widget() -> Any:
             return True
         previous = item["enabled"]
         if requested == previous:
+            return True
+        if not requested and module_locked_by_safe_mode(item):
+            control = module_controls.get(identifier)
+            if control is not None and control[0] is switch:
+                render_module_setting(item)
             return True
         data["module_sequence"] += 1
         sequence = data["module_sequence"]
