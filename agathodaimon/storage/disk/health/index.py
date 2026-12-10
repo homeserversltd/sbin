@@ -82,6 +82,7 @@ def _int(data, *keys):
 
 def _smart(disk, transport):
     deadline = time.monotonic() + 12
+    partial = {}
     # Some SAT bridges expose attributes but reject the SMART STATUS command.
     options = ("-d", "sat", "-A", "-j") if transport == "usb" else ("-H", "-A", "-j")
     for args in (options, ("-H", "-j")):
@@ -91,10 +92,10 @@ def _smart(disk, transport):
         try:
             result = _read([_SMARTCTL, *args, disk], timeout=min(6, remaining))
         except FileNotFoundError:
-            return {}, None, "smartctl is not installed."
+            return partial, bool(partial), None, "smartctl is not installed."
         except runtime.Refusal as error:
             if error.signal_name == "agathodaimon-nas-command-unavailable":
-                return {}, None, "smartctl is not available."
+                return partial, bool(partial), None, "smartctl is not available."
             raise
         except (OSError, subprocess.TimeoutExpired):
             continue
@@ -109,6 +110,8 @@ def _smart(disk, transport):
         if not isinstance(data, dict) or _get(data, "smart_support", "available") is False:
             continue
         table = _get(data, "ata_smart_attributes", "table")
+        if _get(data, "smart_support", "available") is True or (isinstance(table, list) and table):
+            partial = {**partial, **data}
         passed = _get(data, "smart_status", "passed")
         if result.returncode & 0x18:
             passed = False
@@ -117,8 +120,11 @@ def _smart(disk, transport):
                 and isinstance(_get(row, "when_failed"), str) for row in table):
             passed = not any(_get(row, "flags", "prefailure") and row["when_failed"] == "now" for row in table)
         if type(passed) is bool:
-            return data, passed, "SMART health check passed." if passed else "SMART reports a drive health failure."
-    return {}, None, "SMART health is not available from this drive or its connection."
+            summary = "SMART health check passed." if passed else "SMART reports a drive health failure."
+            return {**partial, **data}, True, passed, summary
+    if partial:
+        return partial, True, None, "The drive exposes SMART but did not report a health result."
+    return {}, False, None, "SMART health is not available from this drive or its connection."
 
 
 def _io_errors(whole):
@@ -140,7 +146,7 @@ def observe(device):
         info = {key: disk.get(column) if isinstance(disk.get(column), str) else None
                 for key, column in (("model", "model"), ("serial", "serial"), ("transport", "tran"))}
         errors = _io_errors(whole)
-        data, passed, summary = _smart(whole, info["transport"])
+        data, supported, passed, summary = _smart(whole, info["transport"])
         if passed is None:
             status = "unavailable"
         else:
@@ -152,7 +158,7 @@ def observe(device):
         if isinstance(table, list):
             reallocated = next((_int(row, "raw", "value") for row in table if _get(row, "id") == 5), None)
         return {"ok": True, "device": device, "wholeDisk": whole, **info, "status": status,
-                "smartSupported": passed is not None, "smartPassed": passed,
+                "smartSupported": supported, "smartPassed": passed,
                 "temperatureC": _int(data, "temperature", "current"),
                 "powerOnHours": _int(data, "power_on_time", "hours"),
                 "reallocatedSectors": reallocated, "ioErrorCount": errors,

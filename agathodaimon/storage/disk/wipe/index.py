@@ -1,7 +1,6 @@
 """Wipe a disk only after checking block identity, mounts and holders."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 import json
 import os
 import re
@@ -15,7 +14,8 @@ from agathodaimon.storage.nas import runtime
 
 WIPEFS = "/usr/sbin/wipefs"
 _COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_SAFE_STEP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+_MEMORY_FS = frozenset({"tmpfs", "ramfs", "devtmpfs"})
+_MULTI_DEVICE_FS = frozenset({"btrfs", "bcachefs", "zfs"})
 
 
 class Refusal(ValueError):
@@ -26,21 +26,13 @@ class Refusal(ValueError):
         self.return_code = return_code
 
 
-def _sudo(argv: Sequence[str]) -> list[str]:
-    return list(argv) if os.geteuid() == 0 else ["sudo", "-n", *argv]
-
-
-def _step_name(argv: list[str]) -> str:
-    index = 2 if len(argv) > 2 and argv[:2] == ["sudo", "-n"] else 0
-    executable = os.path.basename(argv[index]) if len(argv) > index else "unknown"
-    return executable if _SAFE_STEP.fullmatch(executable) else "unknown"
-
-
-def _run(argv: Sequence[str]) -> subprocess.CompletedProcess[Any]:
+def _run(argv: Sequence[str]) -> None:
     try:
-        return nidus_run(argv, stdin=subprocess.DEVNULL, text=False, timeout=None)
+        result = nidus_run(argv, stdin=subprocess.DEVNULL, text=False, timeout=None)
     except OSError:
-        raise Refusal("agathodaimon-disk-command-start-refused", _step_name(list(argv))) from None
+        raise Refusal("agathodaimon-disk-command-start-refused", "wipefs") from None
+    if result.returncode != 0:
+        raise Refusal("agathodaimon-disk-wipe-refused", "wipefs", result.returncode)
 
 
 def _receipt(action: str, planned: bool, commands: list[list[str]], **extra: Any) -> dict[str, Any]:
@@ -62,13 +54,6 @@ def _device(value: Any) -> str:
     if not isinstance(value, str) or not value.startswith("/dev/") or "\x00" in value or "/" in value[5:] or not _COMPONENT.fullmatch(value[5:]):
         raise Refusal("agathodaimon-disk-device-invalid")
     return value
-
-
-def _check(result: subprocess.CompletedProcess[Any], signal: str,
-           argv: list[str]) -> subprocess.CompletedProcess[Any]:
-    if result.returncode != 0:
-        raise Refusal(signal, _step_name(argv), int(result.returncode))
-    return result
 
 
 def _swap_preflight(component: set[str]) -> None:
@@ -94,44 +79,53 @@ def _swap_preflight(component: set[str]) -> None:
         raise Refusal("agathodaimon-disk-wipe-refused", "swap-preflight") from None
 
 
-def _configured_source(source: str) -> str | None:
+def _configured_source(source: str) -> str:
+    source = runtime.MOUNT_ESCAPE.sub(lambda match: chr(int(match.group(1), 8)), source)
     if source.startswith("/dev/"):
         path = source
     else:
         tag, separator, value = source.partition("=")
         dirs = {"UUID": "by-uuid", "LABEL": "by-label", "PARTUUID": "by-partuuid", "PARTLABEL": "by-partlabel"}
         if not separator or tag not in dirs or not value or "/" in value:
-            return None
+            raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-unobservable")
         path = f"/dev/disk/{dirs[tag]}/{value}"
     try:
-        runtime.runtime_path(path).stat()
+        return runtime._device_identity(path, "protected-device-preflight")
+    except runtime.Refusal:
+        # A missing /dev link is not proof that the backing disk is absent.
+        raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-unobservable") from None
+
+
+def _table_rows(table: str, minimum_fields: int) -> list[list[str]]:
+    try:
+        text = runtime.runtime_path(f"/etc/{table}").read_text(encoding="utf-8")
     except FileNotFoundError:
-        return None  # A configured inactive device can be physically absent.
-    return runtime._device_identity(path, "protected-device-preflight")
+        return []
+    except (OSError, UnicodeError):
+        raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-unobservable") from None
+    rows = [line.split("#", 1)[0].split() for line in text.splitlines()]
+    if any(row and len(row) < minimum_fields for row in rows):
+        raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-unobservable")
+    return [row for row in rows if row]
 
 
-def _configured_system_preflight(component: set[str]) -> None:
+def _configured_system_preflight(component: set[str], paths: dict[str, str]) -> None:
     # Keep configured system and vault backing protected even when not mounted.
-    for table in ("fstab", "crypttab"):
-        try:
-            lines = runtime.runtime_path(f"/etc/{table}").read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            continue
-        except (OSError, UnicodeError):
-            raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-preflight") from None
-        for line in lines:
-            fields = line.split("#", 1)[0].split()
-            if len(fields) < 2:
-                continue
-            if table == "fstab":
-                source, target = fields[:2]
-                if target not in SYSTEM_CRITICAL and not target.startswith("/vault/"):
-                    continue
-            else:
-                source = fields[1]
-            source = runtime.MOUNT_ESCAPE.sub(lambda match: chr(int(match.group(1), 8)), source)
-            if _configured_source(source) in component:
-                raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-preflight")
+    configured_mappers = set()
+    sources = []
+    for name, source, *_ in _table_rows("crypttab", 2):
+        configured_mappers.add("/dev/mapper/" + name)
+        sources.append(source)
+    for source, target, filesystem, *_ in _table_rows("fstab", 3):
+        if (target in SYSTEM_CRITICAL or target.startswith("/vault/")) and filesystem not in _MEMORY_FS:
+            if source not in configured_mappers:
+                sources.append(source)
+    for source in sources:
+        identity = _configured_source(source)
+        if identity not in paths:
+            raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-unobservable")
+        if identity in component:
+            raise Refusal("agathodaimon-disk-wipe-refused", "protected-device-preflight")
 
 
 def _preflight(device: str) -> None:
@@ -140,6 +134,8 @@ def _preflight(device: str) -> None:
         graph, paths = runtime._block_graph()
         component = runtime._component(graph, identity)
         for mount in runtime._mountinfo():
+            target = mount["target"]
+            protected = target in SYSTEM_CRITICAL or target.startswith("/vault/")
             mounted = mount["dev"]
             # Filesystems with a synthetic mount dev number can still name
             # their block source (including a /dev alias) in mountinfo.
@@ -150,11 +146,15 @@ def _preflight(device: str) -> None:
                     if error.signal_name != "agathodaimon-nas-block-device-required":
                         raise
             if mounted in component:
-                target = mount["target"]
-                step = "protected-mount-preflight" if target in SYSTEM_CRITICAL or target.startswith("/vault/") else "mount-preflight"
+                step = "protected-mount-preflight" if protected else "mount-preflight"
                 raise Refusal("agathodaimon-disk-wipe-refused", step)
+            # A single synthetic source does not identify all devices of a
+            # multi-device filesystem; an opaque system mount proves no backing.
+            if (mount["fstype"] in _MULTI_DEVICE_FS
+                    or (protected and mounted not in paths and mount["fstype"] not in _MEMORY_FS)):
+                raise Refusal("agathodaimon-disk-wipe-refused", "mount-backing-unobservable")
         _swap_preflight(component)
-        _configured_system_preflight(component)
+        _configured_system_preflight(component, paths)
         for member in sorted(component):
             node = runtime._safe_resolve(runtime.runtime_path(runtime.SYS_DEV_BLOCK) / member, "holder-preflight")
             if runtime._list_holders(member) or (node / "dm").is_dir():
@@ -169,20 +169,21 @@ def _preflight(device: str) -> None:
 
 def wipe_disk(payload: dict[str, Any], planned: bool) -> dict[str, Any]:
     device = _device(payload.get("device"))
-    commands = [_sudo([WIPEFS, "-a", device])]
+    commands = [[WIPEFS, "-a", device]]
     if planned:
         _preflight(device)
         return _receipt("wipe", True, commands, device=device, target=device)
-    # This runner is live-only; synthetic observations can authorize a plan,
-    # never a live wipe. Root staff serialize the preflight and act with NAS work.
+    # Do not elevate only the final command after an unprivileged check. Hold
+    # the same drive guard as NAS work through both the check and the act.
+    if os.geteuid() != 0:
+        raise Refusal("agathodaimon-disk-wipe-refused", "root-preflight")
     try:
         if "AGATHODAIMON_SCRATCH_ROOT" in os.environ:
             _preflight(device)
             raise Refusal("agathodaimon-disk-wipe-refused", "scratch-wipe-refused")
-        guard = runtime.drive_guard() if os.geteuid() == 0 else nullcontext()
-        with guard:
+        with runtime.drive_guard():
             _preflight(device)
-            _check(_run(commands[0]), "agathodaimon-disk-wipe-refused", commands[0])
+            _run(commands[0])
     except runtime.Refusal as error:
         raise Refusal("agathodaimon-disk-wipe-refused", error.step, error.return_code) from None
     return _receipt("wipe", False, commands, device=device, target=device)
