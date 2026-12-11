@@ -5,6 +5,7 @@ from importlib import import_module
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import time
 
@@ -16,6 +17,17 @@ from agathodaimon._nidus.write import atomic_replace
 
 _home = import_module("agathodaimon.storage.backup.local-folders.list.index")
 _LOCK = "/run/lock/box-sync-config.lock"
+
+
+def _destination():
+    try:
+        info = json.loads(appliance_runtime_path("ruyi").read_text(encoding="utf-8"))
+        mac = info.get("self", {}).get("mac")
+        if isinstance(mac, str) and re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", mac):
+            return f"/mnt/nas/boxes/{mac.lower().replace(':', '-')}"
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
 
 
 def _is_linked(root):
@@ -34,6 +46,7 @@ def _result(signal="none", *, folders=None, changed=False, error=None, linked=Fa
               "mutationPerformed": changed}
     if result["ok"]:
         result["linked"] = linked
+        result["destination"] = _destination()
     if error is not None:
         result["error"] = error
     return result

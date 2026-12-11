@@ -34,7 +34,7 @@ _MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}\Z")
 _DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]{1,128}\Z")
 _RECORD_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}"
                         r"(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|\+00:00)")
-_FolderSelection = tuple[dict[str, str], bool | None]
+_FolderSelection = tuple[dict[str, str], bool | None, str | None]
 
 
 def _size(value: Any) -> str:
@@ -228,7 +228,9 @@ def _selected_folders(receipt: dict[str, Any]) -> _FolderSelection | None:
             and all(_relative_folder(path) for path in folders)
             and all(isinstance(path, str) and path.startswith("/") for path in full_paths)):
         linked = receipt.get("linked")
-        return dict(zip(folders, full_paths)), linked if isinstance(linked, bool) else None
+        destination = receipt.get("destination")
+        return (dict(zip(folders, full_paths)), linked if isinstance(linked, bool) else None,
+                destination if _absolute_folder(destination) else None)
     return None
 
 
@@ -675,8 +677,10 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
         nonlocal selected, linked
         if selection is None:
             selected = None
+            group.set_description("")
         else:
-            selected, linked = selection
+            selected, linked, destination = selection
+            group.set_description(f"Saved on HomeServer: {destination}" if destination else "")
         clear_rows(folders_list)
         if selected:
             for path in selected.values():
