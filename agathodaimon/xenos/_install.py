@@ -341,7 +341,7 @@ def render_unit(ident: str, seat: Path, binary: Path, owner: str, base: str) -> 
     text = (f'[Unit]\nDescription=Xenia guest {ident}\nX-Xenia-Id={ident}\nAfter=network.target caduceus.service\n\n'
             f'[Service]\nType=simple\nUser={owner}\nGroup={owner}\nWorkingDirectory={seat}\n'
             f'Environment=XENIA_ID={ident}\nEnvironment=XENIA_SEAT={seat}\nEnvironment=XENIA_SCHEMA_BASE={base}\n'
-            f'ExecStart={binary}\nRestart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=multi-user.target\n')
+            f'ExecStart={binary}\nRestart=on-failure\nRestartSec=2\n')
     if any(line.split('=', 1)[0].strip().startswith(FORBIDDEN) for line in text.splitlines() if '=' in line):
         raise Failure('xenia-unit-forbidden-directives')
     return text
@@ -534,7 +534,11 @@ def run(verb: str, ident: str, dry: bool):
                     current_health = health(ident, sha, False)
                 except Failure:
                     pass
-            changed = old_binary != data or old_unit != text or not ownership_ok or not active or current_health is None
+            unit_changed = old_unit != text
+            # The quiet enablement probe also succeeds for static units without a boot link.
+            legacy_boot_link = (unit_root / 'multi-user.target.wants' / unit).is_symlink()
+            changed = (old_binary != data or unit_changed or legacy_boot_link
+                       or not ownership_ok or not active or current_health is None)
             if changed and not dry:
                 launcher.SEAT_ROOT = root
                 launcher.seat_xenos(ident)
@@ -544,14 +548,19 @@ def run(verb: str, ident: str, dry: bool):
                                       owner=(identity.pw_uid, group.gr_gid), prefix='.xenia-install-')
                 finally:
                     os.close(seat_fd)
-                if old_unit != text:
+                if unit_changed:
                     fd = os.open(unit_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
                     with os.fdopen(fd, 'wb') as stream:
                         stream.write(text)
+                enabled = legacy_boot_link and systemctl('is-enabled', '--quiet', unit, check=False, absent_unit=unit)
+                if enabled:
+                    systemctl('disable', unit)
+                if unit_changed or enabled:
                     systemctl('daemon-reload')
-                systemctl('enable', '--now', unit)
                 if active:
                     systemctl('restart', unit)
+                else:
+                    systemctl('start', unit)
                 receipt['active'] = systemctl('is-active', '--quiet', unit, check=False)
                 if not receipt['active']:
                     raise Failure('xenia-unit-inactive')
