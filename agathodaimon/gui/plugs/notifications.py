@@ -337,9 +337,8 @@ def _read_trust() -> dict[str, Any] | None:
         trust["server"] = f"{gateway}:{port}"
         server_base = f"http://{trust['server']}"
         status, remote = named_read(_HOUSE_CA_STATUS_DOOR, server_base, 256 * 1024)
-        if not matches(status, remote, _HOUSE_CA_STATUS_DOOR) or remote is None or "ca_fingerprint" not in remote:
-            status, remote = _get_json("/api/v1/cert/status", server_base)
-        if status >= 400 or not remote or remote.get("ok") is False:
+        if (not matches(status, remote, _HOUSE_CA_STATUS_DOOR) or remote is None
+                or status >= 400 or remote.get("ok") is False):
             return trust
         served = _text(remote.get("ca_fingerprint"))
         if not served:

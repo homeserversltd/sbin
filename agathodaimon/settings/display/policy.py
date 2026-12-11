@@ -13,7 +13,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
+
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Mapping, Sequence, cast
@@ -39,7 +39,7 @@ MAX_PROFILE_BYTES = 64 * 1024
 MAX_HTTP_BYTES = 64 * 1024
 DISPLAY_SETTING_UNREAD_DEFAULTS = "display-setting-unread-defaults"
 CADUCEUS_URL_DEFAULT = "http://127.0.0.1:8787"
-DISPLAY_ROUTE = "/api/v1/settings/display"
+DISPLAY_ROUTE = "/api/v1/settings/display/read"
 
 DRM_MODE_TYPE_PREFERRED = 1 << 3
 DRM_MODE_FLAG_INTERLACE = 1 << 4
@@ -516,16 +516,10 @@ def _read_config_settings() -> dict[str, Any]:
 def _read_caduceus_settings() -> dict[str, Any]:
     try:
         base = _loopback_url()
-        request_envelope = {
-            "schema": "caduceus.staff.v1",
-            "intent_id": f"agathodaimon-display-read-{uuid.uuid4()}",
-            "transition": DISPLAY_ROUTE,
-            "target": "dark",
-        }
         request = urllib.request.Request(
             base + DISPLAY_ROUTE,
-            data=json.dumps(request_envelope, separators=(",", ":")).encode("utf-8"),
-            headers={"Content-Type": "application/json"}, method="GET",
+            data=b"{}",
+            headers={"Content-Type": "application/json"}, method="POST",
         )
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         with opener.open(request, timeout=3) as response:

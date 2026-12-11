@@ -114,7 +114,7 @@ def send(organ: str, verb: str, ok: bool, *, target: str = "", duration_ms: int 
         if _debug and len(data) + len(mark) < 1024:
             # Mark the already-bounded JSON object without dropping a field.
             data = data[:-1] + mark + b"}"
-        request = Request(f"http://127.0.0.1:{parsed.port}/api/v1/log/write", data=data,
+        request = Request(f"http://127.0.0.1:{parsed.port}/api/v1/appliance/hyalos-appliance-log/add-one-schema-stamped-channel-event-to-the-appliance-log-by-appending-it", data=data,
                           headers={"Content-Type": "application/json"}, method="POST")
         with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=2) as response:
             if not 200 <= response.status < 300:

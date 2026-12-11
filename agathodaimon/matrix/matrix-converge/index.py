@@ -60,7 +60,8 @@ def ensure_secret(path: Path) -> bool:
 
 
 def update_portals(config_url: str) -> dict:
-    shown = result(["curl", "-fsS", config_url + "/api/v1/config/show"])
+    shown = result(["curl", "-fsS", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{}",
+                    config_url + "/api/v1/appliance/household-config/read-the-whole-public-household-config"])
     if shown["exit"] != 0: raise RuntimeError("agathodaimon-config-unreachable")
     try:
         document = json.loads(str(shown["stdout"]))["document"]

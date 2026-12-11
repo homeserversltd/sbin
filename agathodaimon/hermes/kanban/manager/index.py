@@ -9,7 +9,7 @@ import subprocess
 import time
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 from agathodaimon import _envelope
 from agathodaimon._deed import send
@@ -73,7 +73,10 @@ def _routine():
             host = f"[{host}]" if ":" in host else host
             url = f"{parsed.scheme}://{host}:{parsed.port}"
         url = url.rstrip("/")
-        with build_opener(ProxyHandler({})).open(url + "/api/v1/pid2/status/" + ROUTINE, timeout=10) as response:
+        request = Request(url + "/api/v1/appliance/caduceus-pid2-routines/status-one-routine-by-its-routine-id",
+                          data=json.dumps({"id": ROUTINE}).encode("utf-8"),
+                          headers={"Content-Type": "application/json"}, method="POST")
+        with build_opener(ProxyHandler({})).open(request, timeout=10) as response:
             data = json.load(response)
         if not isinstance(data, dict) or data.get("ok") is not True or "registration" not in data:
             raise ValueError("invalid status")
