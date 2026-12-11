@@ -34,7 +34,6 @@ MODULES_DOOR = "/api/v1/appliance/harmonia-module-profile/list-all-modules-with-
 MODULE_TOGGLE_DOOR = "/api/v1/appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id"
 MODULE_MODE_DOOR = "/api/v1/update/module-mode"
 HISTORY_DOOR = "/api/v1/appliance/harmonia-update-engine/list-every-harmonia-update-history-entry"
-LEDGER_DOOR = "/api/v1/appliance/hyalos-appliance-log/list-one-page-of-the-harmonia-receipt-ledger-by-its-page-per-page-and-module"
 HEADLINE_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-update-headline-from-the-pending-interactable-files-and-the-last-run"
 INTERACTABLES_DOOR = "/api/v1/appliance/harmonia-pending-interactables/list-every-pending-harmonia-interactable"
 INTERACTABLE_RUN_DOOR = "/api/v1/appliance/harmonia-pending-interactables/run-one-pending-harmonia-interactable-by-its-id"
@@ -273,6 +272,8 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
         duration = item.get("duration_ms")
         module_count = item.get("module_count")
         updated_count = item.get("updated_count")
+        updated = item.get("updated", [])
+        updated_more = item.get("updated_more", 0)
         raw_failures = item.get("failures")
         if finished_at is not None and not isinstance(finished_at, str):
             return None
@@ -283,6 +284,10 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
         if module_count is not None and (type(module_count) is not int or module_count < 0):
             return None
         if updated_count is not None and (type(updated_count) is not int or updated_count < 0):
+            return None
+        if not isinstance(updated, list) or any(not isinstance(module, str) for module in updated):
+            return None
+        if type(updated_more) is not int or updated_more < 0:
             return None
         if not isinstance(raw_failures, list):
             return None
@@ -303,6 +308,8 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
                 "duration_ms": duration,
                 "module_count": module_count,
                 "updated_count": updated_count,
+                "updated": updated,
+                "updated_more": updated_more,
                 "failures": failures,
             }
         )
@@ -329,7 +336,7 @@ def build_widget() -> Any:
     active_dialog: dict[str, Any] = {}
 
     reads = {name: 0 for name in (
-        "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "ledger",
+        "status", "timer", "safe_mode", "modules", "interactables", "history", "headline",
     )}
     data: dict[str, Any] = {
         "alive": True,
@@ -408,7 +415,7 @@ def build_widget() -> Any:
         return button
 
     modules_button = make_header_button("Modules", "preferences-system-symbolic", "Turn update modules on or off")
-    history_button = make_header_button("History", "document-open-recent-symbolic", "Recent runs and receipt ledger")
+    history_button = make_header_button("History", "document-open-recent-symbolic", "Recent update runs")
     silenced_button = make_header_button("Silenced", "notifications-disabled-symbolic", "Files you silenced")
     header_buttons = (modules_button, history_button, silenced_button)
     modules_dialog, modules_dialog_body = make_dialog("Update modules", 760)
@@ -611,34 +618,13 @@ def build_widget() -> Any:
     module_layout: list[tuple[str, str, str, bool]] | None = None
     module_controls: dict[str, tuple[Any, int, Any, Any]] = {}
 
+    history_filter = Gtk.DropDown.new_from_strings(["All modules"])
+    history_filter.set_halign(Gtk.Align.START)
+    history_filter.update_property([Gtk.AccessibleProperty.LABEL], ["Filter by module"])
+    history_dialog_body.append(history_filter)
     history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    history_views = Adw.ViewStack(vexpand=True)
-    history_switcher = Adw.ViewSwitcher(stack=history_views, halign=Gtk.Align.CENTER)
-    history_dialog_body.append(history_switcher)
-    history_dialog_body.append(history_views)
-    history_views.add_titled_with_icon(scroll_view(history_box), "recent", "Recent runs",
-                                      "document-open-recent-symbolic")
-
-    ledger_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    history_views.add_titled_with_icon(ledger_view, "ledger", "Receipt ledger", "view-list-symbolic")
-    ledger_filter = Gtk.DropDown.new_from_strings(["All modules"])
-    ledger_filter.set_halign(Gtk.Align.START)
-    ledger_filter.update_property([Gtk.AccessibleProperty.LABEL], ["Filter by module"])
-    ledger_view.append(ledger_filter)
-    ledger_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    ledger_previous = Gtk.Button(label="Previous", sensitive=False)
-    ledger_next = Gtk.Button(label="Next", sensitive=False)
-    ledger_position = Gtk.Label(hexpand=True, wrap=True)
-    ledger_position.add_css_class("dim-label")
-    ledger_controls.append(ledger_previous)
-    ledger_controls.append(ledger_position)
-    ledger_controls.append(ledger_next)
-    ledger_view.append(ledger_controls)
-    ledger_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    ledger_scroller = scroll_view(ledger_box)
-    ledger_view.append(ledger_scroller)
-    ledger_module_ids: list[str] = []
-    ledger_page = 1
+    history_dialog_body.append(scroll_view(history_box))
+    history_module_ids: list[str] = []
 
     def clear(box: Any) -> None:
         child = box.get_first_child()
@@ -1221,7 +1207,12 @@ def build_widget() -> Any:
         if not data["history"]:
             append_message(history_box, "No update runs are recorded.")
             return
-        for run in data["history"][:10]:
+        selected = selected_history_module()
+        runs = [run for run in data["history"] if selected is None or selected in run["updated"]
+                or any(failure["module"] == selected for failure in run["failures"])]
+        if not runs:
+            append_message(history_box, "No update runs match this module.")
+        for run in runs:
             frame, card = make_card()
             outcome = run["outcome"]
             title_text = {"ok": "Update completed", "failed": "Update failed", None: "Outcome unavailable"}[outcome]
@@ -1251,6 +1242,12 @@ def build_widget() -> Any:
             details_label.add_css_class("dim-label")
             card.append(details_label)
 
+            if run["updated"] or run["updated_more"]:
+                changed = ", ".join(run["updated"])
+                if run["updated_more"]:
+                    changed += f" (+{run['updated_more']} more)" if changed else f"(+{run['updated_more']} more)"
+                card.append(Gtk.Label(label=f"Updated: {changed}", xalign=0, wrap=True))
+
             if outcome == "failed" and not run["failures"]:
                 append_message(card, "No failure signal was returned.", error=True)
             for failure in run["failures"]:
@@ -1266,123 +1263,26 @@ def build_widget() -> Any:
                 card.append(failure_row)
             history_box.append(frame)
 
-    def append_ledger_entry(entry: dict[str, Any]) -> None:
-        frame, card = make_card()
-        module = _text(entry.get("module_id")) or "Unknown module"
-        time_text = _local_time(entry.get("recorded_at"))
-        ok, changed = entry.get("ok"), entry.get("changed")
-        outcome = "OK" if ok is True else "Failed" if ok is False else "Outcome unavailable"
-        change = "Changed" if changed is True else "Unchanged" if changed is False else "Change unknown"
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        title = Gtk.Label(label=module, hexpand=True, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
-        title.add_css_class("title-4")
-        header.append(title)
-        time_label = Gtk.Label(label=time_text, xalign=1, halign=Gtk.Align.END, valign=Gtk.Align.CENTER)
-        time_label.add_css_class("dim-label")
-        time_label.add_css_class("caption")
-        time_label.add_css_class("numeric")
-        header.append(time_label)
-        card.append(header)
+    def selected_history_module() -> str | None:
+        selected = history_filter.get_selected()
+        return history_module_ids[selected - 1] if 0 < selected <= len(history_module_ids) else None
 
-        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        status = Gtk.Label(label=f"{outcome} · {change}", xalign=0, wrap=True)
-        status.add_css_class("success" if ok is True else "error" if ok is False else "dim-label")
-        status_row.append(status)
-        card.append(status_row)
-        details = []
-        for key, name in (("first_missing_signal", "Signal"), ("error", "Error"), ("step", "Step")):
-            value = _text(entry.get(key))
-            if value and (key != "first_missing_signal" or value != "none"):
-                detail = f"{name}: {value}"
-                details.append(detail)
-                append_message(card, detail, error=ok is False).set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        if ok is False:
-            button = Gtk.Button(label="Copy", halign=Gtk.Align.START)
-            button.update_property([Gtk.AccessibleProperty.LABEL], [f"Copy failure for {module}"])
-            button.connect("clicked", copy_failure, "\n".join([module, time_text, f"{outcome} · {change}", *details]))
-            card.append(button)
-        ledger_box.append(frame)
-
-    def ledger_is_open() -> bool:
-        return data["alive"] and history_dialog.get_mapped() and history_views.get_visible_child_name() == "ledger"
-
-    def selected_ledger_module() -> str | None:
-        selected = ledger_filter.get_selected()
-        return ledger_module_ids[selected - 1] if 0 < selected <= len(ledger_module_ids) else None
-
-    def sync_ledger_filter() -> None:
-        nonlocal ledger_module_ids
-        modules = [item["id"] for item in data["modules"]]
-        if modules == ledger_module_ids:
+    def sync_history_filter() -> None:
+        nonlocal history_module_ids
+        known = {item["id"] for item in data["modules"]}
+        for run in data["history"]:
+            known.update(module for module in run["updated"] if module)
+            known.update(failure["module"] for failure in run["failures"] if failure["module"])
+        modules = sorted(known)
+        if modules == history_module_ids:
             return
-        selected = selected_ledger_module()
-        ledger_module_ids = modules
-        with ledger_filter.handler_block(ledger_filter_handler):
-            ledger_filter.set_model(Gtk.StringList.new(["All modules", *modules]))
-            ledger_filter.set_selected(modules.index(selected) + 1 if selected in modules else 0)
+        selected = selected_history_module()
+        history_module_ids = modules
+        with history_filter.handler_block(history_filter_handler):
+            history_filter.set_model(Gtk.StringList.new(["All modules", *modules]))
+            history_filter.set_selected(modules.index(selected) + 1 if selected in modules else 0)
         if selected is not None and selected not in modules:
-            request_ledger(1)
-
-    def reset_ledger() -> None:
-        nonlocal ledger_page
-        reads["ledger"] += 1
-        ledger_page = 1
-        ledger_previous.set_sensitive(False)
-        ledger_next.set_sensitive(False)
-        ledger_position.set_text("")
-        clear(ledger_box)
-
-    def request_ledger(page: int, focus: Any = None) -> None:
-        if not ledger_is_open():
-            return
-        reset_ledger()
-        generation = reads["ledger"]
-        payload: dict[str, Any] = {"page": page, "per_page": 10}
-        if module := selected_ledger_module():
-            payload["module"] = module
-        append_message(ledger_box, "Reading receipts…")
-
-        def finish(receipt: Any, error: str | None) -> bool:
-            nonlocal ledger_page
-            if generation != reads["ledger"] or not ledger_is_open():
-                return False
-            clear(ledger_box)
-            if error or not isinstance(receipt, dict) or not _receipt_ok(receipt):
-                append_message(ledger_box, "Receipt ledger is unavailable.", error=True)
-            else:
-                entries = receipt.get("entries")
-                current, pages, total = (receipt.get(key) for key in ("page", "totalPages", "totalEntries"))
-                if (not isinstance(entries, list) or type(current) is not int or current < 1
-                        or type(pages) is not int or pages < 0 or type(total) is not int or total < 0
-                        or any(not isinstance(row, dict) or not isinstance(row.get("entry"), dict)
-                               for row in entries)):
-                    append_message(ledger_box, "Receipt ledger is unavailable.", error=True)
-                else:
-                    ledger_page = current
-                    count = "entry" if total == 1 else "entries"
-                    ledger_position.set_text(f"Page {current} of {max(1, pages)} ({total} {count})")
-                    ledger_previous.set_sensitive(current > 1)
-                    ledger_next.set_sensitive(current < pages)
-                    if not entries:
-                        append_message(ledger_box, "No receipts recorded for this selection.")
-                    for row in entries:
-                        append_ledger_entry(row["entry"])
-                    ledger_scroller.get_vadjustment().set_value(0)
-            if focus is not None:
-                restore_action_focus(focus if focus.is_sensitive() else ledger_filter, True)
-            return False
-
-        _background(GLib, lambda: _settings_request(LEDGER_DOOR, payload), finish)
-
-    def turn_ledger_page(button: Any, offset: int) -> None:
-        if button.is_sensitive():
-            request_ledger(ledger_page + offset, button if button.has_focus() else None)
-
-    def switch_history_view(*_args: Any) -> None:
-        if ledger_is_open():
-            request_ledger(1)
-        else:
-            reset_ledger()
+            render_history()
 
     def copy_failure(_button: Any, text: str) -> None:
         display = _button.get_display()
@@ -1494,7 +1394,7 @@ def build_widget() -> Any:
                    data["module_pending"], data["module_errors"])
         if previous != current:
             render_modules()
-        sync_ledger_filter()
+        sync_history_filter()
         return False
 
     def _normalise_interactables(receipt: Any) -> list[dict[str, Any]] | None:
@@ -1557,6 +1457,7 @@ def build_widget() -> Any:
                 data["history"] = runs[:10]
                 data["history_ready"] = True
         if previous != (data["history_ready"], data["history_error"], data["history"]):
+            sync_history_filter()
             render_history()
         _refresh_headline()
         return False
@@ -1989,7 +1890,6 @@ def build_widget() -> Any:
 
     def open_history(_button: Any) -> None:
         if data["alive"] and history_dialog.get_parent() is None:
-            history_views.set_visible_child_name("recent")
             history_dialog.present(stack)
             request_read("history", HISTORY_DOOR, finish_history)
 
@@ -2084,11 +1984,7 @@ def build_widget() -> Any:
     history_button.connect("clicked", open_history)
     for button in outcome_buttons:
         button.connect("clicked", open_history)
-    history_views.connect("notify::visible-child-name", switch_history_view)
-    history_dialog.connect("closed", lambda _dialog: reset_ledger())
-    ledger_filter_handler = ledger_filter.connect("notify::selected", lambda *_args: request_ledger(1))
-    ledger_previous.connect("clicked", turn_ledger_page, -1)
-    ledger_next.connect("clicked", turn_ledger_page, 1)
+    history_filter_handler = history_filter.connect("notify::selected", lambda *_args: render_history())
     silenced_button.connect("clicked", open_dialog, silenced_dialog)
     stack.connect("map", on_map)
     stack.connect("unmap", on_unmap)
