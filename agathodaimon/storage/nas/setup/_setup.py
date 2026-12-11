@@ -426,7 +426,7 @@ def _config_source(coordinate: str) -> str:
     return "/" + appliance_runtime_path(coordinate).relative_to(runtime_root()).as_posix()
 
 
-def _load_config(receipt: dict[str, Any], mountpoint: str) -> dict[str, Any]:
+def _load_config(receipt: dict[str, Any], mountpoint: str, role: str = "primary") -> dict[str, Any]:
     last_missing = False
     for coordinate in ("config", "factory"):
         path = _config_source(coordinate)
@@ -443,7 +443,13 @@ def _load_config(receipt: dict[str, Any], mountpoint: str) -> dict[str, Any]:
         except (UnicodeError, json.JSONDecodeError):
             _record(receipt, "config-preflight", False, source=path, observed="malformed")
             raise Refusal("agathodaimon-nas-config-invalid", "config-preflight")
-        config = _parse_config(value, mountpoint)
+        global_ = value.get("global") if isinstance(value, dict) else value
+        permissions = global_.get("permissions") if isinstance(global_, dict) else global_
+        nas = permissions.get("nas") if isinstance(permissions, dict) else permissions
+        if role == "backup" and isinstance(value, dict) and nas is None:
+            config = {"basePath": mountpoint, "applications": [], "includedGroups": []}
+        else:
+            config = _parse_config(value, mountpoint)
         _record(receipt, "config-preflight", True, source=path, applicationCount=len(config["applications"]))
         return config
     _record(receipt, "config-preflight", False, observed="absent")
@@ -553,7 +559,7 @@ def _preflight(receipt: dict[str, Any], device: str, role: str, flash: bool = Fa
         raise Refusal("agathodaimon-nas-mapper-conflict", "mapper-preflight")
     _check_mountpoint_conflict(receipt, entries, expected["mountpoint"])
     unit_states_before: dict[str, dict[str, Any]] = {}
-    config = _load_config(receipt, expected["mountpoint"])
+    config = _load_config(receipt, expected["mountpoint"], role=role)
     services = _list_enabled_nas_services(receipt, expected["mountpoint"])
     return {"deviceIdentity": identity, "deviceType": dev_type, "partition": partition,
             "mapper": mapper, "mountpoint": expected["mountpoint"], "partlabel": expected["partlabel"],
@@ -2658,7 +2664,7 @@ def _seat_info(receipt: dict[str, Any], device: str, role: str) -> dict[str, Any
     target_component = _component(graph, identity)
     entries = _mountinfo()
     _validate_vault_and_protected_mounts(receipt, target_component, graph, graph_paths, entries)
-    config = _load_config(receipt, expected["mountpoint"])
+    config = _load_config(receipt, expected["mountpoint"], role=role)
     services = _list_enabled_nas_services(receipt, expected["mountpoint"])
     return {"device": device, "deviceIdentity": identity, "deviceType": node["type"],
             "partition": partition, "mapper": expected["mapper"], "mountpoint": expected["mountpoint"],
