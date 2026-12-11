@@ -2,5 +2,17 @@
   "children": [],
   "hand": "envelope",
   "mutation_allowed": "seat",
-  "sclerite": {"name": "all", "features": {}}
+  "sclerite": {
+    "name": "portals",
+    "features": {
+      "portals": {
+        "band": true,
+        "routes": ["/api/v1/xenos/test-tab"],
+        "administrative": {
+          "band": true,
+          "routes": ["POST /api/v1/xenos/test-tab"]
+        }
+      }
+    }
+  }
 }

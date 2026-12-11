@@ -287,7 +287,8 @@
     "update/rollback-dismiss",
     "update/schedule",
     "update/service",
-    "update/sources-reseed"
+    "update/sources-reseed",
+    "xenos/test-tab"
   ],
   "verbs": [
     [
@@ -710,7 +711,8 @@
     "/api/v1/update/check",
     "/api/v1/update/now",
     "/api/v1/update/service/status",
-    "/api/v1/update/service/toggle"
+    "/api/v1/update/service/toggle",
+    "/api/v1/xenos/test-tab"
   ],
   "administrative": {
     "bands": [
@@ -865,7 +867,8 @@
       "transmission/up",
       "transmission/vpn/release-trip",
       "transmission/vpn/resolve",
-      "transmission/vpn/rollback-stop"
+      "transmission/vpn/rollback-stop",
+      "xenos/test-tab"
     ],
     "verbs": [
       [
@@ -1103,6 +1106,7 @@
       "POST /api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
       "POST /api/v1/storage/nas/list",
       "POST /api/v1/transmission/vpn/settings",
+      "POST /api/v1/xenos/test-tab",
       "PUT /api/v1/network/dhcp/reservations/{reservation_id}",
       "PUT /api/v1/network/firewall/children/{mac}/whitelist"
     ]

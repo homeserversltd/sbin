@@ -357,7 +357,8 @@
     "update/service",
     "update/sources-reseed",
     "woodpecker/agent",
-    "woodpecker/agent-token"
+    "woodpecker/agent-token",
+    "xenos/test-tab"
   ],
   "verbs": [
     [
@@ -948,7 +949,8 @@
     "/api/v1/update/service/status",
     "/api/v1/update/service/toggle",
     "/api/v1/woodpecker/agent",
-    "/api/v1/woodpecker/agent-token"
+    "/api/v1/woodpecker/agent-token",
+    "/api/v1/xenos/test-tab"
   ],
   "administrative": {
     "bands": [
@@ -1135,7 +1137,8 @@
       "transmission/vpn/release-trip",
       "transmission/vpn/resolve",
       "transmission/vpn/rollback-stop",
-      "woodpecker/agent-token"
+      "woodpecker/agent-token",
+      "xenos/test-tab"
     ],
     "verbs": [
       [
@@ -1428,6 +1431,7 @@
       "POST /api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
       "POST /api/v1/storage/nas/list",
       "POST /api/v1/transmission/vpn/settings",
+      "POST /api/v1/xenos/test-tab",
       "PUT /api/v1/local-ai/slot/{slot}",
       "PUT /api/v1/network/dhcp/reservations/{reservation_id}",
       "PUT /api/v1/network/firewall/children/{mac}/whitelist"
