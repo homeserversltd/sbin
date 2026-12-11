@@ -122,7 +122,20 @@ def sanitized_state() -> dict[str, Any]:
 
 
 def resolve() -> dict[str, Any]:
-    previous = read_state()
+    try:
+        previous = read_state()
+    except ValueError:
+        previous = {}
+    valid_until = parse_stamp(previous.get("valid_until"))
+    try:
+        validated_timezone(previous.get("timezone"))
+        fresh = (previous.get("validation_status") == "installed-iana-zone"
+                 and valid_until is not None and valid_until.utcoffset() is not None
+                 and valid_until > now())
+    except ValueError:
+        fresh = False
+    if fresh:
+        return receipt("resolve", ok=True, changed=False, state=sanitized_state())
     request = Request(
         os.environ.get("CADUCEUS_TIME_GEOIP_URL", PROVIDER_URL),
         headers={"Accept": "application/json", "User-Agent": "agathodaimon-household-time/1"},
@@ -147,8 +160,11 @@ def resolve() -> dict[str, Any]:
         "provider": PROVIDER,
         "validation_status": "installed-iana-zone",
     })
+    changed = (previous.get("timezone") != timezone
+               or previous.get("validation_status") != "installed-iana-zone"
+               or previous.get("provider") != PROVIDER)
     atomic_write(value)
-    return receipt("resolve", ok=True, changed=value != previous, state=sanitized_state())
+    return receipt("resolve", ok=True, changed=changed, state=sanitized_state())
 
 
 def _hold_seconds() -> int:
