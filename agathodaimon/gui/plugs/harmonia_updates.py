@@ -43,10 +43,6 @@ STATUS_SCHEMA = "caduceus.update.status.v1"
 HISTORY_SCHEMA = "caduceus.update.history.v1"
 UPDATE_POLL_MS = 3_000
 UPDATE_WATCH_SECONDS = 30 * 60
-CORE_SYZYGY_MODULES = frozenset({
-    "harmonia", "caduceus", "sbin", "documentation", "keyman", "coronatio", "noesis", "rebis",
-})
-
 _MODULE_CARD_CLASS: Any = None
 
 
@@ -119,8 +115,10 @@ def _set_safe_mode(identifier: str, safe: bool, prompt: Callable[[], str | None]
     return _attended_request(MODULE_MODE_DOOR, payload, prompt, flat=True)
 
 
-def _core_module_ids(safe_modules: set[str] | None) -> frozenset[str]:
-    return CORE_SYZYGY_MODULES.union(safe_modules or ())
+def _is_core_module(item: dict[str, Any], safe_modules: set[str] | None) -> bool:
+    if isinstance(item.get("in_syzygy"), bool):
+        return item["in_syzygy"] or item["id"] in (safe_modules or ())
+    return item["id"] in (safe_modules or ())
 
 
 def _toggle_module(identifier: str, payload: dict[str, Any], prompt: Callable[[], str | None]) -> dict[str, Any]:
@@ -541,6 +539,9 @@ def build_widget() -> Any:
         " background-color: mix(@card_bg_color, @accent_bg_color, 0.18);"
         " color: @card_fg_color;"
         " box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.55); }"
+        " .update-module-repo-pill {"
+        " background-color: alpha(@card_fg_color, 0.08);"
+        " border-radius: 999px; padding: 2px 6px; }"
     )
     if hasattr(breaker_style, "load_from_string"):
         breaker_style.load_from_string(breaker_css)
@@ -615,7 +616,7 @@ def build_widget() -> Any:
     module_error_label.add_css_class("error")
     module_box.append(module_error_label)
     modules_dialog_body.append(module_box)
-    module_layout: list[tuple[str, str, str, bool]] | None = None
+    module_layout: list[tuple[str, str, str, str, bool]] | None = None
     module_controls: dict[str, tuple[Any, int, Any, Any]] = {}
 
     history_filter = Gtk.DropDown.new_from_strings(["All modules"])
@@ -1017,7 +1018,7 @@ def build_widget() -> Any:
     def module_locked_by_safe_mode(item: dict[str, Any]) -> bool:
         safe_modules = data["safe_modules"] or set()
         return (item["enabled"] is True and "harmonia" in safe_modules
-                and item["id"] in _core_module_ids(safe_modules))
+                and _is_core_module(item, safe_modules))
 
     def render_module_setting(item: dict[str, Any]) -> None:
         identifier = item["id"]
@@ -1058,8 +1059,8 @@ def build_widget() -> Any:
         module_error_label.set_visible(bool(error))
         module_empty_label.set_visible(ready and not items)
 
-        core_ids = _core_module_ids(data["safe_modules"])
-        layout = [(item["id"], _text(item["title"]), _text(item["summary"]), item["id"] in core_ids)
+        layout = [(item["id"], _text(item["title"]), _text(item["summary"]),
+                   _text(item.get("repo")) or item["id"], _is_core_module(item, data["safe_modules"]))
                   for item in items]
         # A switch's pending or confirmed value must not replace its focused card.
         if layout != module_layout:
@@ -1070,13 +1071,19 @@ def build_widget() -> Any:
             module_controls.clear()
             clear(core_module_flow)
             clear(other_module_flow)
-            for identifier, title, summary, core in layout:
+            for identifier, title, summary, repo_tag, core in layout:
                 card = ModuleSquareCard()
                 content = card.content
                 title = title or _humanize(identifier)
-                title_label = Gtk.Label(label=title, xalign=0, wrap=True)
+                header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                title_label = Gtk.Label(label=title, xalign=0, wrap=True, hexpand=True)
                 title_label.add_css_class("title-4")
-                content.append(title_label)
+                header.append(title_label)
+                repo_label = Gtk.Label(label=repo_tag, xalign=1, valign=Gtk.Align.START)
+                for css_class in ("monospace", "dim-label", "update-module-repo-pill"):
+                    repo_label.add_css_class(css_class)
+                header.append(repo_label)
+                content.append(header)
                 if summary:
                     summary_label = Gtk.Label(label=summary, xalign=0, wrap=True)
                     summary_label.add_css_class("dim-label")
@@ -1378,6 +1385,8 @@ def build_widget() -> Any:
                         "enabled": enabled,
                         "title": title,
                         "summary": summary,
+                        "in_syzygy": item.get("in_syzygy") if isinstance(item.get("in_syzygy"), bool) else None,
+                        "repo": item.get("repo") if isinstance(item.get("repo"), str) else None,
                     }
                 )
             data["modules"] = modules
