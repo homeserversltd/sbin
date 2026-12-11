@@ -45,7 +45,7 @@ HISTORY_SCHEMA = "caduceus.update.history.v1"
 UPDATE_POLL_MS = 3_000
 UPDATE_WATCH_SECONDS = 30 * 60
 CORE_SYZYGY_MODULES = frozenset({
-    "harmonia", "caduceus", "sbin", "documentation", "sudoers", "keyman", "coronatio", "noesis", "sway",
+    "harmonia", "caduceus", "sbin", "documentation", "keyman", "coronatio", "noesis", "rebis",
 })
 
 _MODULE_CARD_CLASS: Any = None
