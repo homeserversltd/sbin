@@ -106,19 +106,20 @@ def skeleton():
 
 
 def wait(url, signal, deadline):
-    while True:
-        try:
-            status, _ = request(url)
-            if status == 200:
-                return
-        except SeedDeadline:
-            raise Failure(signal) from None
-        except (OSError, ValueError, urllib.error.URLError, Failure):
-            pass
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise Failure(signal)
-        time.sleep(min(1, remaining))
+    try:
+        while True:
+            try:
+                status, _ = request(url)
+                if status == 200:
+                    return
+            except (OSError, ValueError, urllib.error.URLError, Failure):
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Failure(signal)
+            time.sleep(min(1, remaining))
+    except SeedDeadline:
+        raise Failure(signal) from None
 
 
 def message(raw):
@@ -353,7 +354,7 @@ def main(argv=None):
     seed_touched = False
     signal = 'none'
     alarm_handler = None
-    deadline_signal = 'seed-repo-create-failed:timeout'
+    deadline_signal = 'forge-not-ready'
     try:
         if not PROOF and os.geteuid() != 0:
             raise Failure('root-required')
@@ -380,9 +381,13 @@ def main(argv=None):
                 raise Failure('seed-repo-create-failed:timer-busy')
             alarm_handler = signals.signal(signals.SIGALRM, seed_deadline_expired)
             signals.setitimer(signals.ITIMER_REAL, max(0.001, deadline - time.monotonic()))
-        wait(forge + '/api/healthz', 'forge-not-ready', deadline)
-        wait(caduceus + '/api/v1/doors', 'caduceus-not-ready', deadline)
-        wait(crown + '/api/registry', 'coronatio-not-ready', deadline)
+        wait(forge + '/api/healthz', deadline_signal, deadline)
+        deadline_signal = 'caduceus-not-ready'
+        wait(caduceus + '/api/v1/doors', deadline_signal, deadline)
+        deadline_signal = 'coronatio-not-ready'
+        wait(crown + '/api/registry', deadline_signal, deadline)
+        if alarm_handler is not None:  # Only an existing seed arms the timer.
+            deadline_signal = 'seed-repo-create-failed:timeout'
         key = skeleton()
         seed = None
         manifest = None
