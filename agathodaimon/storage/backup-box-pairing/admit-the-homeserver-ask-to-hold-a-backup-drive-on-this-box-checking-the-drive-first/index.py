@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import time
 import urllib.request
@@ -225,11 +226,27 @@ def stage_request(device, flash):
     return _setup._request(envelope)
 
 
+def _ensure_backup_mountpoint():
+    try:
+        mountpoint = runtime.runtime_path("/mnt/nas_backup")
+        parent_mode = os.lstat(mountpoint.parent).st_mode
+        if not stat.S_ISDIR(parent_mode) or stat.S_ISLNK(parent_mode):
+            return
+        try:
+            os.lstat(mountpoint)
+        except FileNotFoundError:
+            os.mkdir(mountpoint, 0o755)
+    except (OSError, runtime.Refusal):
+        # The setup plan owns the refusal and validation of existing paths.
+        pass
+
+
 def stamp(device, flash, intent_id, observed, identity):
     if flash is not True:
         return refusal("backup-drive-ask-failed")
     request = stage_request(device, flash)
     results = {}
+    _ensure_backup_mountpoint()
     for name, action in (("plan", _setup.plan), ("key-create", _setup.key_create),
                          ("format", _setup.format), ("seat", _setup.seat)):
         if name == "key-create":
