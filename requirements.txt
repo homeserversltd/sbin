@@ -2,3 +2,4 @@ speedtest-cli
 cryptography
 textual
 rich
+PyYAML
