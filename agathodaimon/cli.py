@@ -26,6 +26,10 @@ class _EnvelopeStdin(StringIO):
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT.parent) not in sys.path: sys.path.insert(0, str(ROOT.parent))
+STAFF_SITE_PACKAGES = (Path(os.environ.get("CADUCEUS_STAFF_VENV", "/var/lib/caduceus/venv"))
+                       / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages")
+if STAFF_SITE_PACKAGES.is_dir() and str(STAFF_SITE_PACKAGES) not in sys.path:
+    sys.path.append(str(STAFF_SITE_PACKAGES))
 from agathodaimon import _envelope
 sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
