@@ -1399,6 +1399,17 @@ def _share_step(receipt: dict[str, Any], role: str, *, exclude_role: bool,
         cause = error.signal_name if isinstance(error, Refusal) else "rebuild-raised"
         result = None
         failed = True
+    if (not failed and role == "backup" and isinstance(result, dict)
+            and result.get("ok") is False
+            and result.get("firstMissingSignal") == "agathodaimon-drive-shares-smb-conf-unavailable"):
+        receipt["shareStep"] = {
+            "ok": True, "role": role, "share": share, "step": step,
+            "action": "skipped-no-samba", "served": False, "written": False,
+            "reloaded": False, "shares": [],
+        }
+        receipt["shares"] = []
+        _record(receipt, step, True, served=False, written=False, reloaded=False, skipped="no-samba")
+        return
     if not failed and (not isinstance(result, dict) or result.get("ok") is not True):
         cause = result.get("firstMissingSignal") if isinstance(result, dict) else "rebuild-raised"
         failed = True
