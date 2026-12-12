@@ -148,6 +148,7 @@
     "settings/ssh/status",
     "settings/ssh/unit/resolve",
     "settings/ssh/verify",
+    "shell/login",
     "sound/follow",
     "storage/backup-box-pairing/admit-the-homeserver-ask-to-hold-a-backup-drive-on-this-box-checking-the-drive-first",
     "storage/backup/box-sync/folders",

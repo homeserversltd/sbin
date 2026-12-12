@@ -199,6 +199,7 @@
     "settings/ssh/status",
     "settings/ssh/unit/resolve",
     "settings/ssh/verify",
+    "shell/login",
     "storage/backup/backblaze/bucket-add",
     "storage/backup/backblaze/bucket-credentials",
     "storage/backup/backblaze/bucket-items/add",
