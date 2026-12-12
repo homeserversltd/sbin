@@ -241,9 +241,30 @@ def _ensure_backup_mountpoint():
         pass
 
 
+def _close_unmounted_backup_mapper(device):
+    mapper = runtime.ROLE["backup"]["mapper"]
+    mapper_path = f"/dev/mapper/{mapper}"
+    matches = [row for row in disk_census() if row.get("type") == "disk"
+               and os.path.realpath(row.get("path", "")) == os.path.realpath(device)]
+    if len(matches) != 1 or mounted(matches[0]):
+        return None
+    has_mapper = any(node.get("type") == "crypt" and node.get("path") == mapper_path
+                     for node in descendants(matches[0]))
+    if not has_mapper:
+        return None
+    result = runtime._run([runtime.CRYPTSETUP, "close", mapper], timeout=60,
+                          step="close-stale-backup-mapper", suppress_output=True)
+    if result.returncode != 0:
+        return refusal("agathodaimon-nas-mapper-conflict", "mapper-preflight")
+    return None
+
+
 def stamp(device, flash, intent_id, observed, identity):
     if flash is not True:
         return refusal("backup-drive-ask-failed")
+    closed = _close_unmounted_backup_mapper(device)
+    if closed is not None:
+        return closed
     request = stage_request(device, flash)
     results = {}
     _ensure_backup_mountpoint()
