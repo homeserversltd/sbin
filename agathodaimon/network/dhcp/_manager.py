@@ -59,7 +59,7 @@ class DhcpManager:
     """Read and mutate Kea DHCP state through the preserved atomic updater."""
 
     CONFIG_PATH = Path("/etc/kea/kea-dhcp4.conf")
-    LEASES_PATH = "/api/v1/network/dhcp/leases"
+    LEASES_PATH = "/api/v1/network/kea-dhcp/list-the-dhcp-leases-from-the-kea-lease-file"
     SERVICE = "kea-dhcp4-server"
 
     def __init__(
@@ -450,7 +450,6 @@ class DhcpManager:
 
     def get_leases(self) -> list[dict[str, Any]]:
         trace_active = _load_trace.context_active()
-        request: UrlRequest | None = None
         try:
             with _load_trace.span(
                 "agathodaimon.network.dhcp.leases.prepare",
@@ -479,20 +478,19 @@ class DhcpManager:
                     if not address.is_loopback:
                         raise ValueError("caduceus.bind must identify a local listener")
                 url = f"{parsed.scheme}://127.0.0.1:{parsed.port}{self.LEASES_PATH}"
-                if trace_active:
-                    request = UrlRequest(url)
-            if request is not None:
+                request = UrlRequest(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+            if trace_active:
                 try:
                     for name, value in _load_trace.loopback_headers().items():
                         request.add_header(name, value)
                 except (TypeError, ValueError, UnicodeError):
-                    request = UrlRequest(url)
+                    request = UrlRequest(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
             with _load_trace.span(
                 "agathodaimon.network.dhcp.leases.loopback",
                 road="loopback-caduceus",
                 source_state="native-kea-lease-files",
             ):
-                with urlopen(request if request is not None else url, timeout=10) as response:
+                with urlopen(request, timeout=10) as response:
                     envelope = json.loads(response.read().decode("utf-8"))
                 _load_trace.merge_reply_context(envelope)
         except (HTTPError, URLError, TimeoutError) as exc:
