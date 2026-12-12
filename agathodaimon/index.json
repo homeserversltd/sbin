@@ -28,6 +28,7 @@
     "owner-group",
     "screen-supervisor",
     "screen",
-    "sound"
+    "sound",
+    "shell"
   ]
 }
