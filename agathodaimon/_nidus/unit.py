@@ -52,6 +52,10 @@ def reload(unit: str, *, runner: CommandRunner | None = None) -> subprocess.Comp
     return systemctl("reload", unit, runner=runner)
 
 
+def reload_or_restart(unit: str, *, runner: CommandRunner | None = None) -> subprocess.CompletedProcess[str]:
+    return systemctl("reload-or-restart", unit, runner=runner)
+
+
 def is_active(unit: str, *, runner: CommandRunner | None = None) -> subprocess.CompletedProcess[str]:
     return systemctl("is-active", unit, runner=runner)
 

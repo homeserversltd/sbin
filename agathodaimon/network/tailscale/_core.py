@@ -144,7 +144,7 @@ def _run(argv: Sequence[str], timeout: float, *, stdin: str | None = None) -> su
 
 def _reload_nginx() -> subprocess.CompletedProcess[str] | None:
     try:
-        return unit.systemctl("reload", "nginx", runner=lambda argv: _run_group(argv, timeout=30))
+        return unit.reload_or_restart("nginx", runner=lambda argv: _run_group(argv, timeout=30))
     except (OSError, subprocess.SubprocessError):
         return None
 

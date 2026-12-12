@@ -87,7 +87,7 @@ def _reload_nginx() -> subprocess.CompletedProcess[str]:
         binary = argv[0] if os.environ.get("CADUCEUS_SYSTEMCTL_BIN") else Path(argv[0]).name
         return _run([binary, *argv[1:]], timeout=30)
 
-    return unit.systemctl("reload", "nginx", runner=run_reload)
+    return unit.reload_or_restart("nginx", runner=run_reload)
 
 
 def _profile_path() -> Path:
@@ -1862,7 +1862,7 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
             legacy_remaining=legacy_present,
             replacement_written=False,
             plan=["stage-nginx", "validate-nginx", "activate-nginx"],
-            commands=[["nginx", "-t"], ["systemctl", "reload", "nginx"]],
+            commands=[["nginx", "-t"], ["systemctl", "reload-or-restart", "nginx"]],
             hestia_seat="present" if seat else "absent",
             skipped_fields=skipped_fields,
         )
