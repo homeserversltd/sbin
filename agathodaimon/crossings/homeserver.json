@@ -261,6 +261,7 @@
     "storage/shares/converge",
     "storage/upload/ingress",
     "storage/vault/open/unlock",
+    "storage/vault/skeleton/verify",
     "storage/vault/policy/read",
     "storage/vault/policy/write",
     "thyrsus/admit",

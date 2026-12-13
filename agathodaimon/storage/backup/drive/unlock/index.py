@@ -125,6 +125,17 @@ def _routine():
         if (b"caduceus-public-action-not-allowed" not in output
                 and b"route-not-found" not in output and b"404 Not Found" not in output):
             _fail("backup-drive-automount-failed")
+        return
+    try:
+        release = runtime._run(["/usr/local/bin/caduceus", "release", "nas-backup"],
+                               timeout=15, step="backup-automount-release")
+    except runtime.Refusal:
+        _fail("backup-drive-automount-failed")
+    if release.returncode:
+        output = release.stdout + release.stderr
+        if not any(token in output for token in (b"caduceus-public-action-not-allowed", b"route-not-found",
+                                                  b"404 Not Found", b"not-found", b"not-held")):
+            _fail("backup-drive-automount-failed")
 
 
 def _finish(result, part):

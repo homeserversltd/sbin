@@ -1,0 +1,4 @@
+{
+  "children": ["verify"],
+  "sclerite": {"name": "all", "features": {}}
+}

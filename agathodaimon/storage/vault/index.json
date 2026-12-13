@@ -1,7 +1,8 @@
 {
   "children": [
     "open",
-    "policy"
+    "policy",
+    "skeleton"
   ],
   "sclerite": {
     "name": "all",
