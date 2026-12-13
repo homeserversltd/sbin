@@ -8,7 +8,6 @@ import posixpath
 import pwd
 import grp
 import re
-import secrets
 import shutil
 import signal
 import stat
@@ -756,16 +755,30 @@ def _create_key(receipt: dict[str, Any], service_role: str, info: dict[str, Any]
             if existing is None:
                 if service_role != "nas":
                     raise Refusal("agathodaimon-nas-key-record-changed", "key-preflight")
-                password = secrets.token_hex(32)
-                input_data = bytearray(f'username="nas"\npassword="{password}"\n'.encode("utf-8"))
-                del password
+                password = bytearray()
+                input_data = bytearray()
                 try:
-                    # Rust crypto has no create-exclusive arm (main.rs:1920-1950).
-                    # Native newkey without --replace uses O_EXCL, matching the old
-                    # C encrypt_service_credentials(..., exclusive) path (:996-1012).
+                    try:
+                        with open(runtime_path("/root/key/skeleton.key"), "rb") as source:
+                            password.extend(source.read(513))
+                    except OSError:
+                        raise Refusal("agathodaimon-nas-key-create-failed", "key-create") from None
+                    if password.endswith(b"\n"):
+                        del password[-1:]
+                    if not password or len(password) > 511 or any(c in password for c in b'\0\r\n"'):
+                        raise Refusal("agathodaimon-nas-key-create-failed", "key-create")
+                    try:
+                        password.decode("utf-8")
+                    except UnicodeDecodeError:
+                        raise Refusal("agathodaimon-nas-key-create-failed", "key-create") from None
+                    input_data.extend(b'username="nas"\npassword="')
+                    input_data.extend(password)
+                    input_data.extend(b'"\n')
+                    # Without --replace, native newkey uses exclusive creation.
                     result = custody_call("newkey", _run, [KEYMAN, "newkey", "--stdin", service_role],
-                                  input_data=bytes(input_data), step="key-create")
+                                          input_data=input_data, step="key-create")
                 finally:
+                    _zero(password)
                     _zero(input_data)
                 created = _read_key_file(path)
                 accepted = result.returncode == 0 and _keyman_receipt(result, "newkey", service_role)
