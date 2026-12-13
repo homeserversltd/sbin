@@ -926,9 +926,6 @@ def _profile_for_crossing() -> tuple[str, bool]:
         return "specula", True
     if not isinstance(value, dict):
         return "specula", True
-    kernel = value.get("kernel")
-    if isinstance(kernel, dict) and kernel.get("engine_component") == "harmonia-monad":
-        return "specula", True
     profile = normalize_profile(value.get("profile"))
     if profile in ("homeserver", "homesi", "homeconsole", "hometv"):
         return profile, True
