@@ -1231,13 +1231,25 @@ def _trust_refresh_command(arch: bool, store: Path) -> tuple[str, list[str], str
 
 def _trust_bundle_readback(system_bundle: Path, anchor: Path) -> bool:
     try:
-        result = nidus_run(
-            ["openssl", "verify", "-CAfile", str(system_bundle), str(anchor)],
-            timeout=None,
-        )
-    except OSError:
+        anchor_pem = anchor.read_text(encoding="ascii").strip()
+        bundle_pem = system_bundle.read_bytes().decode("ascii", errors="replace")
+        anchor_digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(anchor_pem)).digest()
+    except (OSError, UnicodeError, ValueError):
         return False
-    return result.returncode == 0
+
+    blocks = re.finditer(
+        r"-----BEGIN CERTIFICATE-----(?:(?!-----BEGIN CERTIFICATE-----).)*?-----END CERTIFICATE-----",
+        bundle_pem,
+        re.DOTALL,
+    )
+    for block in blocks:
+        try:
+            der = ssl.PEM_cert_to_DER_cert(block.group())
+        except (UnicodeError, ValueError):
+            continue
+        if hashlib.sha256(der).digest() == anchor_digest:
+            return True
+    return False
 
 
 def _trust_file_bytes(path: Path) -> bytes | None:
