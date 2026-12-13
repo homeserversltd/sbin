@@ -237,16 +237,29 @@ def ensure_root(*, dry_run: bool = False, renewal_authority: str | None = None) 
     key = directory / "ca.key.pem"
     exists = ca.exists() or key.exists()
     valid = ca.is_file() and key.is_file() and _root_valid(ca, key)
-    if valid:
-        return _receipt("ensure_root", changed=False, dry_run=dry_run, ca_fingerprint=_fingerprint(ca), ca_not_after=_not_after(ca), proof="existing-valid-ring")
-    if exists and not renewal_authority:
+    if not valid and exists and not renewal_authority:
         raise RuntimeError("agathodaimon-house-ca-ring-replacement-refused")
-    if dry_run:
+    if not valid and dry_run:
         plan = ["renew-house-root"] if exists else ["create-house-root"]
         return _receipt("ensure_root", changed=False, dry_run=True, renewal_authority=bool(renewal_authority), plan=plan)
-    directory.mkdir(parents=True, exist_ok=True)
-    _make_root(directory, ca, key)
-    return _receipt("ensure_root", changed=True, renewed=exists, ca_fingerprint=_fingerprint(ca), ca_not_after=_not_after(ca), proof="root-readback")
+    if not valid:
+        directory.mkdir(parents=True, exist_ok=True)
+        _make_root(directory, ca, key)
+    fingerprint = _assert_ca_only(ca)
+    changed = not valid
+    if not dry_run:
+        for platform in sorted(PLATFORMS):
+            bundle = _bundle_path(platform)
+            try:
+                current = _assert_ca_only(bundle, _bundle_metadata(platform)["encoding"])
+            except (FileNotFoundError, ValueError, RuntimeError, subprocess.CalledProcessError):
+                current = None
+            if current != fingerprint:
+                _export_bundle_file(ca, platform)
+                changed = True
+    if valid:
+        return _receipt("ensure_root", changed=changed, dry_run=dry_run, ca_fingerprint=fingerprint, ca_not_after=_not_after(ca), proof="existing-valid-ring")
+    return _receipt("ensure_root", changed=changed, renewed=exists, ca_fingerprint=fingerprint, ca_not_after=_not_after(ca), proof="root-readback")
 
 
 def _rotation_portals() -> dict[str, tuple[list[str], list[str]]]:
@@ -963,34 +976,67 @@ def _assert_trust_install_ca_only(path: Path, encoding: str = "pem") -> str:
     return _assert_ca_only(path, encoding)
 
 
-def bundle_export(platform: str = "linux", *, dry_run: bool = False) -> dict[str, Any]:
+def _ca_bytes_fingerprint(content: bytes, encoding: str) -> str:
+    if b"PRIVATE KEY" in content:
+        raise RuntimeError("agathodaimon-cert-private-key-leaked")
+    command = ["openssl", "x509", "-inform", encoding.upper(), "-noout", "-text", "-fingerprint", "-sha256"]
+    result = nidus_run(command, input=content, text=False, check=True).stdout.decode("ascii")
+    if "CA:TRUE" not in result:
+        raise ValueError("agathodaimon-cert-bundle-not-ca")
+    return result.splitlines()[-1].split("=", 1)[-1]
+
+
+def _bundle_bytes(source: Path, encoding: str) -> tuple[bytes, str]:
+    content = source.read_bytes()
+    fingerprint = _ca_bytes_fingerprint(content, "pem")
+    if encoding == "der":
+        content = nidus_run(["openssl", "x509", "-outform", "DER"], input=content, text=False, check=True).stdout
+    if _ca_bytes_fingerprint(content, encoding) != fingerprint:
+        raise RuntimeError("agathodaimon-cert-bundle-fingerprint-mismatch")
+    return content, fingerprint
+
+
+def _export_bundle_file(source: Path, platform: str) -> str:
     metadata = _bundle_metadata(platform)
+    content, fingerprint = _bundle_bytes(source, metadata["encoding"])
+    out = _bundle_path(platform)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    nidus_write.atomic_replace(out, content, 0o644)
+    return fingerprint
+
+
+def bundle_export(platform: str = "linux", *, dry_run: bool = False) -> dict[str, Any]:
+    _bundle_metadata(platform)
     root = ensure_root(dry_run=dry_run)
     out = _bundle_path(platform)
     if dry_run:
         return _receipt("bundle_export", changed=False, dry_run=True, platform=platform, ca_fingerprint=root.get("ca_fingerprint"), plan=["verify-root-ca", "export-ca-only"])
     source = cert_dir() / "ca.pem"
-    fingerprint = _assert_ca_only(source)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    if metadata["encoding"] == "der":
-        _run(["openssl", "x509", "-in", str(source), "-outform", "DER", "-out", str(out)])
-    else:
-        shutil.copyfile(source, out)
-    exported = _assert_ca_only(out, metadata["encoding"])
-    if exported != fingerprint:
-        raise RuntimeError("agathodaimon-cert-bundle-fingerprint-mismatch")
-    out.chmod(0o644)
-    return _receipt("bundle_export", changed=True, platform=platform, path=str(out), ca_fingerprint=fingerprint, bundle_fingerprint=exported, ca_only=True, proof="openssl-ca-readback")
+    fingerprint = _export_bundle_file(source, platform)
+    return _receipt("bundle_export", changed=True, platform=platform, path=str(out), ca_fingerprint=fingerprint, bundle_fingerprint=fingerprint, ca_only=True, proof="openssl-ca-readback")
 
 
 def bundle_read(platform: str) -> dict[str, Any]:
     """Auxiliary public bundle reader."""
     metadata = _bundle_metadata(platform)
     bundle = _bundle_path(platform)
-    if not bundle.is_file():
-        raise ValueError("agathodaimon-cert-bundle-missing")
-    fingerprint = _assert_ca_only(bundle, metadata["encoding"])
-    return _receipt("bundle_read", changed=False, platform=platform, filename=metadata["filename"], mime_type=metadata["mime_type"], fingerprint=fingerprint, content_base64=base64.b64encode(bundle.read_bytes()).decode("ascii"), proof="ca-only-readback")
+    source = cert_dir() / "ca.pem"
+    try:
+        root_fp = _assert_ca_only(source)
+    except (FileNotFoundError, ValueError, RuntimeError, subprocess.CalledProcessError):
+        root_fp = None
+    try:
+        content = bundle.read_bytes()
+        fingerprint = _ca_bytes_fingerprint(content, metadata["encoding"])
+    except (FileNotFoundError, ValueError, RuntimeError, subprocess.CalledProcessError):
+        fingerprint = None
+    if fingerprint is None or (root_fp is not None and fingerprint != root_fp):
+        if root_fp is None:
+            raise ValueError("agathodaimon-cert-bundle-missing")
+        content, fingerprint = _bundle_bytes(source, metadata["encoding"])
+        if fingerprint != root_fp:
+            raise RuntimeError("agathodaimon-cert-bundle-fingerprint-mismatch")
+    return _receipt("bundle_read", changed=False, platform=platform, filename=metadata["filename"], mime_type=metadata["mime_type"], fingerprint=fingerprint, content_base64=base64.b64encode(content).decode("ascii"), proof="ca-only-readback")
 
 
 def _expected_root_fingerprint() -> str:
