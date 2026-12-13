@@ -159,6 +159,7 @@
     "storage/backup/drive/eject",
     "storage/backup/drive/format",
     "storage/backup/drive/status",
+    "storage/backup/drive/sync",
     "storage/backup/drive/unlock",
     "storage/backup/drive/verify-legitimacy",
     "storage/backup/forgejo/credential",
