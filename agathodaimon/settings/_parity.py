@@ -8,6 +8,7 @@ import os
 import pwd
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -393,7 +394,8 @@ def _set_region(field: str, value: Any, receipt: _shared.Receipt) -> None:
         assignment = "LC_MEASUREMENT=" + ("C.UTF-8" if value == "metric" else "en_US.UTF-8")
     path = _etc() / "locale.conf"
     receipt.backup(path)
-    argv = ["localectl", "set-locale", assignment]
+    binary = shutil.which("update-locale") or "/usr/sbin/update-locale"
+    argv = [binary, f"--locale-file={path}", assignment]
     if os.environ.get("CADUCEUS_SETTINGS_DRY_RUN") == "1":
         receipt.commands.append({"argv": argv, "dryRun": True})
         return
