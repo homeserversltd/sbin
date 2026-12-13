@@ -16,6 +16,7 @@ from ._attendance import GATE, PIN_REFUSALS
 
 PLUG = {"id": "backups", "title": "Backups", "icon": "drive-harddisk-symbolic", "order": 47, "parent": None}
 DRIVE_DOOR = "/api/v1/storage/backup/drive/card"
+UNLOCK_DOOR = "/api/v1/storage/backup/drive/unlock"
 PENDING_DOOR = notifications._PENDING_NOTIFICATIONS_DOOR
 PAIR_DOOR = notifications._PAIR_YES_DOOR
 FOLDERS_DOOR = "/api/v1/storage/backup/box-sync/folders"
@@ -75,8 +76,13 @@ def project_drive(card: dict[str, Any]) -> dict[str, Any]:
     for drive in candidates:
         if not isinstance(drive, dict):
             continue
+        device = drive.get("device")
+        locked = (drive.get("hasRoleLabel") is True and isinstance(device, str)
+                  and _DEVICE.fullmatch(device) is not None and device not in ("/dev/.", "/dev/.."))
         rows.append({"model": drive.get("model") or "USB drive", "size": _size(drive.get("sizeBytes")),
-                     "description": "Blank — ready to format" if drive.get("blank") is True
+                     "device": device if locked else None,
+                     "description": "Locked backup drive" if locked else
+                     "Blank — ready to format" if drive.get("blank") is True
                      else "Has files — will erase when paired"})
     return {"state": "candidates", "drives": rows} if rows else {
         "state": "empty", "message": "No USB backup drive plugged in yet."}
@@ -343,6 +349,60 @@ def _link_home(pin: str) -> str:
     if 200 <= status < 300 and _backup_receipt_ok(receipt, LINK_DOOR) and not signal:
         return ""
     return _link_refusal(signal)
+
+
+def _unlock_drive(device: str, password: str | None, prompt_pin: Callable[[], str | None]) -> tuple[bool, str]:
+    """Send the secret only to local Caduceus, without redirects or proxying."""
+    try:
+        url = urlsplit(_common.CADUCEUS_URL)
+        host = url.hostname or ""
+        if (url.scheme not in ("http", "https") or url.username is not None or url.password is not None
+                or url.path not in ("", "/") or url.query or url.fragment
+                or not (host == "localhost" or ipaddress.ip_address(host).is_loopback)):
+            return False, "backup-drive-unlock-unavailable"
+        connect = HTTPSConnection if url.scheme == "https" else HTTPConnection
+        for attempt in range(2):
+            fields = {"device": device}
+            if password is not None:
+                fields["passphrase"] = password
+            body = bytearray(json.dumps(fields), "utf-8")
+            fields.clear()
+            connection = connect(host, url.port, timeout=240)
+            try:
+                try:
+                    connection.request("POST", UNLOCK_DOOR, body=body,
+                                       headers={"Content-Type": "application/json", **GATE.headers()})
+                finally:
+                    wipe_bytes(body)
+                with connection.getresponse() as response:
+                    status = response.status
+                    receipt = json.loads(response.read(256 * 1024))
+            finally:
+                connection.close()
+            if not isinstance(receipt, dict):
+                break
+            signal = _common._refusal_signal(receipt)
+            if signal in PIN_REFUSALS and attempt == 0:
+                GATE.ask(prompt_pin)
+                continue
+            return 200 <= status < 300 and _common._receipt_ok(receipt), signal
+    except (HTTPException, OSError, ValueError, RecursionError, RuntimeError):
+        pass
+    finally:
+        password = None
+    return False, "backup-drive-unlock-unavailable"
+
+
+def _unlock_message(signal: str) -> str:
+    return {
+        "backup-drive-passphrase-wrong": "That password did not match. Try again.",
+        "backup-drive-absent": "Plug in the backup drive and try again.",
+        "backup-drive-choice-required": "The backup drive could not be identified. Refresh and try again.",
+        "backup-drive-key-store-failed": "The password could not be saved in this device's vault. Try again.",
+        "backup-drive-not-luks2": "This drive is not a supported encrypted backup drive.",
+        "backup-drive-not-xfs": "This drive does not contain a supported backup filesystem.",
+        "backup-drive-mount-failed": "The backup drive could not be mounted. Try again.",
+    }.get(signal, "The backup drive could not be unlocked. Try again.")
 
 
 def _copy_numbers(receipt: dict[str, Any]) -> str:
@@ -971,6 +1031,68 @@ def build_widget() -> Any:
         listing.append(item)
         return item
 
+    def prompt_drive_password() -> str | None:
+        def present(finish: Callable[[Any], None]) -> None:
+            dialog = Adw.AlertDialog(
+                heading="Unlock backup drive",
+                body="Enter the password for this backup drive. It will be saved in this device's vault so it unlocks automatically on boot.")
+            entry = Gtk.PasswordEntry(show_peek_icon=False, placeholder_text="Backup drive password")
+            entry.update_property([Gtk.AccessibleProperty.LABEL], ["Backup drive password"])
+            dialog.set_extra_child(entry)
+            dialog.add_response("cancel", "Cancel")
+            dialog.add_response("unlock", "Unlock")
+            dialog.set_default_response("unlock")
+            dialog.set_close_response("cancel")
+
+            def response(_dialog: Any, answer: str) -> None:
+                value = entry.get_text() if answer == "unlock" else None
+                entry.set_text("")
+                finish(value)
+
+            dialog.connect("response", response)
+            entry.connect("activate", lambda _entry: (dialog.emit("response", "unlock"), dialog.close()))
+            state["dialog"] = dialog
+            dialog.present(page)
+            entry.grab_focus()
+        return dialog_wait(present)
+
+    def unlock(device: str, button: Any) -> None:
+        if state["busy"] or not state["alive"]:
+            return
+        state["busy"] = True
+        button.set_sensitive(False)
+        notice.set_text("Unlocking backup drive…")
+
+        def run() -> None:
+            try:
+                success, signal = _unlock_drive(device, None, prompt_pin)
+                if not success and signal == "backup-drive-passphrase-required":
+                    password = prompt_drive_password()
+                    if password is None:
+                        message = ""
+                    elif not password:
+                        message = "Enter the backup drive password and try again."
+                    else:
+                        try:
+                            success, signal = _unlock_drive(device, password, prompt_pin)
+                        finally:
+                            password = None
+                        message = "" if success else _unlock_message(signal)
+                else:
+                    message = "" if success else _unlock_message(signal)
+            except Exception:
+                success = False
+                message = "The backup drive could not be unlocked. Try again."
+
+            def finish() -> bool:
+                state["busy"] = False
+                if state["alive"]:
+                    notice.set_text(message)
+                    refresh()
+                return False
+            GLib.idle_add(finish)
+        threading.Thread(target=run, daemon=True).start()
+
     def render(model: dict[str, Any]) -> None:
         clear_listing()
         drive = model["drive"]
@@ -995,6 +1117,13 @@ def build_widget() -> Any:
             plug_step = row("Plug a USB drive into this box.", plug_subtitle)
             if seen:
                 add_tick(plug_step, "Seen")
+                for candidate in drive["drives"]:
+                    if candidate["device"] is not None:
+                        item = row(candidate["model"], f"{candidate['size']} · {candidate['description']}")
+                        button = Gtk.Button(label="Unlock backup drive", valign=Gtk.Align.CENTER,
+                                            sensitive=not state["busy"])
+                        item.add_suffix(button)
+                        button.connect("clicked", lambda control, device=candidate["device"]: unlock(device, control))
 
             asked = bool(model["asks"])
             add_step = row("On your HomeServer, open Backups and add this box.", "Asked" if asked else "")
