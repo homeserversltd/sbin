@@ -338,7 +338,7 @@ def build_widget() -> Any:
                 retry.set_visible(True)
             elif not keys:
                 notice.set_title("No keys yet")
-                notice.set_subtitle("Add keys for your scripts. Read them locally with cli.py keyman secret get <name> --raw.")
+                notice.set_subtitle("Add keys for your scripts.")
             else:
                 notice.set_visible(False)
                 for name, about in keys:
