@@ -17,8 +17,15 @@ PROFILES = ("homeserver", "homeconsole", "hometv", "homesi", "specula")
 
 
 def normalize_profile(profile: Any) -> Any:
-    """Resolve the field's legacy HomeTV profile identifier at the read seat."""
-    return "hometv" if profile == "tv" else profile
+    """Resolve named product profile suffixes and the legacy HomeTV identifier."""
+    if not isinstance(profile, str):
+        return profile
+    base = profile.split("-", 1)[0]
+    if base == "tv":
+        return "hometv"
+    if base in ("homeserver", "homesi", "homeconsole", "hometv"):
+        return base
+    return profile
 
 
 CROSSING_SCHEMA = "appliance.crossings.v1"
