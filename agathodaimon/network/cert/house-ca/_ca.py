@@ -1201,7 +1201,7 @@ def _trust_refresh_command(arch: bool, store: Path) -> tuple[str, list[str], str
     root = _root()
     rooted = root.resolve() != Path("/").resolve()
     program = "update-ca-trust" if arch else "update-ca-certificates"
-    arguments: list[str] = ["extract"] if arch else []
+    arguments: list[str] = ["extract"] if arch else ["--fresh"]
     if not arch:
         if rooted:
             arguments.extend(["--sysroot", str(root)])
