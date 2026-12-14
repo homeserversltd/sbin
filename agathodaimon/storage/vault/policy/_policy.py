@@ -9,6 +9,7 @@ import subprocess
 from typing import Any, Sequence
 
 from agathodaimon import _envelope
+from agathodaimon._nidus import run as nidus_run, write as nidus_write
 
 _POLICY_SCHEMA = "caduceus.vault_policy.v1"
 _LEGACY_POLICY_SCHEMA = "fulcrum.keyman.vault_policy.v1"
@@ -241,7 +242,7 @@ def _atomic_replace_file(
         if not _same_snapshot(expected, current) or current_content != expected_content:
             conflict = True
             raise OSError(f"vault-{name}-document-changed")
-        os.replace(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        nidus_write.rename_at(directory_fd, temporary, directory_fd, name)
         temporary = None
         renamed = True
         os.fsync(directory_fd)
@@ -466,11 +467,12 @@ def _backing_device(mapper_stat: os.stat_result) -> str | None:
 
 def _crypttab_uuid(device: str) -> str | None:
     try:
-        result = subprocess.run(
+        result = nidus_run.run(
             ["/usr/sbin/blkid", "-s", "UUID", "-o", "value", device],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            discard_stderr=True,
+            timeout=None,
+            text=False,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):

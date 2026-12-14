@@ -9,6 +9,7 @@ import time
 import uuid
 
 from agathodaimon._nidus.receipt import emit
+from agathodaimon._nidus.write import rename_at
 from agathodaimon import _envelope
 from agathodaimon.thyrsus._common import _rooted
 from agathodaimon.unit import _control
@@ -79,7 +80,7 @@ def _store(token, receipt):
         finally:
             if fd >= 0:
                 os.close(fd)
-        os.replace(name, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        rename_at(directory, name, directory, path.name)
         staged = False
         receipt["mutationPerformed"] = True
         receipt["file"] = TOKEN

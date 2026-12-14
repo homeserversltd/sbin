@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.lock import household_config_held
+from agathodaimon._nidus import run as nidus_run, write as nidus_write
 
 _RECORD = re.compile(rb'^username="([^"\r\n]+)"\r?\npassword="([^"\r\n]*)"\r?\n?$', re.DOTALL)
 _MAX_CONFIG_BYTES = 1024 * 1024
@@ -318,7 +319,7 @@ def _update_config_pin(
             raise CaduceusAccessRefused("agathodaimon-config-concurrent-update") from exc
         if current_raw != original_raw or _stat_signature(current_stat) != _stat_signature(original_stat):
             raise CaduceusAccessRefused("agathodaimon-config-concurrent-update")
-        os.replace(temporary_name, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        nidus_write.rename_at(directory_fd, temporary_name, directory_fd, name)
         temporary_name = None
         os.fsync(directory_fd)
     except CaduceusAccessRefused:
@@ -416,11 +417,12 @@ def _keyman(operation: str, payload: bytearray, *, read_output: bool = False) ->
             command = [str(binary), "crypto", "decrypt", input_argument, output_argument]
         else:
             raise CaduceusAccessRefused("agathodaimon-keyman-operation-refused")
-        result = subprocess.run(
+        result = nidus_run.run(
             command,
             input=bytes(payload),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            discard_stdout=True,
+            discard_stderr=True,
+            text=False,
             check=False,
             timeout=15,
         )

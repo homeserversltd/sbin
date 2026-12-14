@@ -31,6 +31,7 @@ from agathodaimon._envelope import (
 )
 from agathodaimon.keyman._common import REDACTED, _scrub
 from agathodaimon._nidus.receipt import emit, now_iso
+from agathodaimon._nidus import run as nidus_run, write as nidus_write
 
 FORGE = "git.home.arpa"
 SERVICE = "thyrsus_forgejo"
@@ -160,7 +161,7 @@ def _store_runtime_token(token, receipt):
                     os.close(descriptor)
         for entry in staged:
             directory, name, destination, place = entry
-            os.replace(name, destination, src_dir_fd=directory, dst_dir_fd=directory)
+            nidus_write.rename_at(directory, name, directory, destination)
             entry[1] = None
             receipt["places_written"].append(place)
             receipt["mutationPerformed"] = True
@@ -327,8 +328,12 @@ def _git(repo, arguments, *, environment=None, inherited=(), capture=True, http_
             **_git_identity(repo),
         )
         if not http_status:
-            return subprocess.run(command, timeout=45, check=False, **options)
-        process = subprocess.Popen(command, start_new_session=True, **options)
+            run_options = dict(options)
+            run_options.pop("stdout")
+            run_options.pop("stderr")
+            return nidus_run.run(command, timeout=45, check=False, text=False,
+                                 discard_stdout=not capture, discard_stderr=True, **run_options)
+        process = nidus_run.popen(command, start_new_session=True, **options)
         status_code: list[int | None] = [None]
         error_stream = process.stderr
         assert error_stream is not None
