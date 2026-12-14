@@ -136,6 +136,15 @@ def _profile() -> str:
     return normalize_profile(os.environ.get("CADUCEUS_PROFILE", "homeserver"))
 
 
+def _headless_profile() -> bool:
+    try:
+        profile = json.loads(_profile_path().read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    syzygy = profile.get("syzygy") if isinstance(profile, dict) else None
+    return isinstance(syzygy, dict) and "gui_face" in syzygy and syzygy["gui_face"] is None
+
+
 def _csr_identity() -> tuple[str, list[str]]:
     """Read this body's CSR claim from its appliance declaration."""
     profile: dict[str, Any] = {}
@@ -1445,7 +1454,7 @@ def trust_install(
     program, refresh_command, executable = _trust_refresh_command(arch, store)
     refresh_needed = not store_current
     bridge_before, bridge_module = _browser_bridge(arch)
-    bridge_enabled = _profile() != "homeserver"
+    bridge_enabled = _profile() != "homeserver" and not _headless_profile()
     already_current = state_current and anchor_current and store_current and not ring_changed and (not bridge_enabled or bridge_before == "bridged")
     if already_current:
         reason = "already-current"
