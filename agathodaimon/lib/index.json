@@ -1,6 +1,5 @@
 {
   "children": [
-    "receipts",
     "attendance",
     "bind_derived",
     "sacred_credential",

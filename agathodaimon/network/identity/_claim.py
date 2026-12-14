@@ -14,7 +14,7 @@ from agathodaimon._nidus.lock import IDENTITY_LOCK, held, identity_lock_path
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.network.dhcp._manager import DhcpError, DhcpManager, normalize_mac
 from agathodaimon.network.dns._manager import DnsError, DnsManager
-from agathodaimon.lib.receipts import emit
+from agathodaimon._nidus.receipt import emit
 
 
 class IdentityError(RuntimeError):

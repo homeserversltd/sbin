@@ -7,7 +7,7 @@ from typing import Any
 from agathodaimon import _envelope
 from agathodaimon._deed import send
 from agathodaimon.hermes.model import _common
-from agathodaimon.lib.receipts.index import emit
+from agathodaimon._nidus.receipt import emit
 
 
 def main(arguments=None):

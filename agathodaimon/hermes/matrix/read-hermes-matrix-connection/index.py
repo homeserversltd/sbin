@@ -1,7 +1,7 @@
 """Read the default Hermes profile's Matrix posture without exposing credentials."""
 from agathodaimon import _envelope
 from agathodaimon.hermes.matrix import _common
-from agathodaimon.lib.receipts.index import emit
+from agathodaimon._nidus.receipt import emit
 
 
 def main(arguments=None):

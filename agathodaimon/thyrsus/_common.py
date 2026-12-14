@@ -30,7 +30,7 @@ from agathodaimon._envelope import (
     EnvelopeError, Request, appliance_runtime_path, attach, read,
 )
 from agathodaimon.keyman._common import REDACTED, _scrub
-from agathodaimon.lib.receipts.index import emit, now_iso
+from agathodaimon._nidus.receipt import emit, now_iso
 
 FORGE = "git.home.arpa"
 SERVICE = "thyrsus_forgejo"

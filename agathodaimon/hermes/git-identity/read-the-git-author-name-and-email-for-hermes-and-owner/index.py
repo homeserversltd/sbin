@@ -5,7 +5,7 @@ from importlib import import_module
 import subprocess
 
 from agathodaimon import _envelope
-from agathodaimon.lib.receipts.index import emit
+from agathodaimon._nidus.receipt import emit
 
 _common = import_module("agathodaimon.hermes.git-identity._common")
 

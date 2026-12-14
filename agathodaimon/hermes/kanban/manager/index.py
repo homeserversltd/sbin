@@ -16,7 +16,7 @@ from agathodaimon._deed import send
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.hermes.kanban import decision
-from agathodaimon.lib.receipts.index import emit
+from agathodaimon._nidus.receipt import emit
 
 KEY = "kanban.dispatch_in_gateway"
 ROUTINE = "hermes-kanban-beat"

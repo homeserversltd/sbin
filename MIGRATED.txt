@@ -33,9 +33,9 @@ sslKey.sh (sbin)                        sbin network/cert/refresh (native port; 
 core, JSON mode and TUI (linker)        sbin linker/* and linker tui (old linker repo retained)
 
 Duplicated in August 2026 by a move, so the old root path came back 2026-10-08:
-factoryFallback.sh (sbin)               agathodaimon/appliance/report/factoryFallback.sh
+factoryFallback.sh (sbin)               agathodaimon/appliance/factory-fallback/factoryFallback.sh
 setupNAS.sh (sbin)                      agathodaimon/storage/disk-doors/setupNAS.sh
-safe-nas-sync.sh (sbin)                 agathodaimon/storage/backup/safe-nas-sync.sh
+safe-nas-sync.sh (sbin)                 removed from agathodaimon/storage/backup/ (root legacy copy retained)
 homeserver-forgejo-migrate.py (sbin)    agathodaimon/storage/backup/homeserver-forgejo-migrate.py
 
 Not migrated yet: src/ non-PIA modules, teardown_standalone.py (vault).

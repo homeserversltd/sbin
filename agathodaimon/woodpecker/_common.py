@@ -8,7 +8,7 @@ import stat
 import time
 import uuid
 
-from agathodaimon.lib.receipts.index import emit
+from agathodaimon._nidus.receipt import emit
 from agathodaimon import _envelope
 from agathodaimon.thyrsus._common import _rooted
 from agathodaimon.unit import _control

@@ -24,7 +24,7 @@ from agathodaimon import _load_trace
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
-from agathodaimon.lib.receipts.index import emit
+from agathodaimon._nidus.receipt import emit
 
 OWNER_USER = "owner"
 DEFAULT_OWNER_HOME = "/home/owner"
