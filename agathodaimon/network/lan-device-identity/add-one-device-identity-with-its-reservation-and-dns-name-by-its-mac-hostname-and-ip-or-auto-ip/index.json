@@ -13,16 +13,16 @@
     }
   },
   "ouroboros": {
-    "observe": "network/identity/device/plan",
+    "observe": "network/lan-device-identity/verify-whether-a-device-identity-would-take-by-its-mac-hostname-and-ip-without-writing",
     "arguments": {"mac": {"$ref": "request.payload.mac"}, "hostname": {"$ref": "request.payload.hostname"}, "ip": {"$ref": "request.payload.ip"}, "move": {"$ref": "request.payload.move"}},
     "deadline_seconds": 20,
     "reobserve_deadline_seconds": 10
   },
   "serve": [
-    {"stage_id": "reserve", "snake": "network/dhcp/add-reservation", "arguments": {"hw_address": {"$ref": "request.payload.mac"}, "ip_address": {"$ref": "stages.observe.receipt.result.plan.ip"}, "hostname": {"$ref": "request.payload.hostname"}}, "deadline_seconds": 30},
-    {"stage_id": "name", "snake": "network/dns/device-name/create", "arguments": {"hostname": {"$ref": "request.payload.hostname"}, "ip": {"$ref": "stages.reserve.receipt.result.ip-address"}, "move": {"$ref": "request.payload.move"}}, "depends_on": ["reserve"], "deadline_seconds": 30}
+    {"stage_id": "reserve", "snake": "network/kea-dhcp/add-one-reservation-by-its-mac-with-its-ip-and-hostname", "arguments": {"hw_address": {"$ref": "request.payload.mac"}, "ip_address": {"$ref": "stages.observe.receipt.result.plan.ip"}, "hostname": {"$ref": "request.payload.hostname"}}, "deadline_seconds": 30},
+    {"stage_id": "name", "snake": "network/unbound-dns-device-name/add-one-device-name-by-its-hostname-and-ip", "arguments": {"hostname": {"$ref": "request.payload.hostname"}, "ip": {"$ref": "stages.reserve.receipt.result.ip-address"}, "move": {"$ref": "request.payload.move"}}, "depends_on": ["reserve"], "deadline_seconds": 30}
   ],
   "rescue": [
-    {"stage_id": "remove", "snake": "network/dhcp/remove-reservation", "arguments": {"identifier": {"$ref": "stages.reserve.receipt.result.created"}}, "on_refusal_of": ["name"], "deadline_seconds": 20}
+    {"stage_id": "remove", "snake": "network/kea-dhcp/remove-one-reservation-by-its-identifier", "arguments": {"identifier": {"$ref": "stages.reserve.receipt.result.created"}}, "on_refusal_of": ["name"], "deadline_seconds": 20}
   ]
 }

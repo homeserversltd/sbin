@@ -13,11 +13,11 @@
     "name": "gateway",
     "features": {
       "all": {
-        "band": true,
+        "band": false,
         "verbs": [],
         "routes": [],
         "administrative": {
-          "band": true,
+          "band": false,
           "verbs": [],
           "routes": []
         }

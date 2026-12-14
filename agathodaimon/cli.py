@@ -1380,7 +1380,6 @@ def _administrative_candidate(target: str | None) -> bool:
         return False
     candidates = {
             "local-ai/slot",
-            "appliance/service",
             "appliance/sudo-passwordless",
             "storage/nas/attach",
             "storage/nas/detach",
@@ -1461,8 +1460,6 @@ def _admin_mutation_request(target: str, remainder: list[str], envelope: dict | 
     operation = _envelope_operation(envelope, remainder)
     if _display_startup_reapplication_without_pin(target, remainder, envelope):
         return False
-    if target == "appliance/service":
-        return operation not in {"read", "get", "show", "list", "observed", "status"}
     if target == "appliance/sudo-passwordless":
         return operation not in {"read", "status", "get"}
     return True
@@ -1520,7 +1517,7 @@ def _administrative_pin_admits(
     startup_envelope = None if startup_unenveloped else envelope
     if _display_startup_reapplication_without_pin(target, remainder, startup_envelope):
         return True
-    if target in {"local-ai/slot", "transmission/keys", "appliance/service",
+    if target in {"local-ai/slot", "transmission/keys",
                   "appliance/sudo-passwordless"}:
         if not _admin_mutation_request(target, remainder, envelope):
             return True
