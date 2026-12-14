@@ -4,7 +4,8 @@
     "bind_derived",
     "sacred_credential",
     "source_map",
-    "keyman_export"
+    "keyman_export",
+    "firewall_held"
   ],
   "sclerite": {
     "name": "all",
