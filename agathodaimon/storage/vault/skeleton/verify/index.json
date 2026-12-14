@@ -2,5 +2,5 @@
   "hand": "envelope",
   "mutation_allowed": false,
   "envelope": {"stdin": "json", "keys": ["passphrase"], "unknown_fields": "skipped"},
-  "sclerite": {"name": "all", "features": {}}
+  "sclerite": {"name": "all", "features": {"all": {"band": true}}}
 }
