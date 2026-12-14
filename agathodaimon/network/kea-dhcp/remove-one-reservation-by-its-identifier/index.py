@@ -1,6 +1,11 @@
 """DHCP remove-reservation. Fields: identifier."""
-from agathodaimon._nidus.alias import run_stop
+from agathodaimon import _envelope
+from agathodaimon.network.dhcp import _stop
 
 
 def main(argv=None):
-    return run_stop("network/dhcp/remove-reservation", argv)
+    try:
+        request = _envelope.read_fields('identifier')
+    except _envelope.EnvelopeError:
+        return _stop.invalid()
+    return _stop.run(request, lambda manager, identifier: manager.remove_reservation(identifier), ('identifier',), boundary=False)
