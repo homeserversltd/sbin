@@ -1,8 +1,5 @@
 {
   "children": [
-    "status",
-    "adblock",
-    "blocklist-update",
-    "upstream"
+    "adblock"
   ]
 }

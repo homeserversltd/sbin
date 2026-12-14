@@ -1,8 +1,5 @@
 {
   "children": [
-    "radio",
-    "device",
-    "connection",
-    "network"
+    "radio"
   ]
 }

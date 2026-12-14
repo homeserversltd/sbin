@@ -7,11 +7,11 @@
       "nmcli": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/network/device/wifi/disconnect"],
         "administrative": {
           "band": true,
           "verbs": [],
-          "routes": []
+          "routes": ["POST /api/v1/network/device/wifi/disconnect"]
         }
       }
     }

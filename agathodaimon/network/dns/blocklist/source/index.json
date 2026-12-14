@@ -1,7 +1,0 @@
-{
-  "kind": "collection",
-  "children": [
-    "add",
-    "remove"
-  ]
-}
