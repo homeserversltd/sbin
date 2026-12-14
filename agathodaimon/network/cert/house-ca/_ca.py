@@ -2084,7 +2084,7 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
 
 
 def constituent_lock(portal: str, lan_ip: str, aliases: Sequence[str] = (), *, dry_run: bool = False) -> dict[str, Any]:
-    from agathodaimon.network.dns._manager import DnsManager, create_alias
+    from agathodaimon.lib.unbound_dns.index import DnsManager, create_alias
 
     ip = str(ipaddress.ip_address(lan_ip))
     names, ips = _split_sans([portal, *aliases])
@@ -2291,7 +2291,7 @@ def portal_admit(portal: str, lan_ip: str, upstream: str | None, aliases: Sequen
 
 
 def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict[str, Any]:
-    from agathodaimon.network.dns._manager import DnsManager
+    from agathodaimon.lib.unbound_dns.index import DnsManager
 
     if _profile() != "homeserver":
         return _refusal("portal_retire", "agathodaimon-portal-retire-refused", portal=portal, failed_child="profile-gate")
@@ -2328,7 +2328,7 @@ def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict
             raise RuntimeError("agathodaimon-portal-retire-staging-exists")
         if vhost.exists():
             vhost_preimage = (vhost.read_bytes(), vhost.stat().st_mode & 0o777)
-            os.replace(vhost, aside)
+            nidus_write.rename(vhost, aside)
         _run(["nginx", "-t"], timeout=30)
         _reload_nginx()
         children.append({"child": failed, "ok": True})
@@ -2389,7 +2389,7 @@ def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict
         if vhost_preimage is not None:
             try:
                 if aside.exists():
-                    os.replace(aside, vhost)
+                    nidus_write.rename(aside, vhost)
                 else:
                     nidus_write.atomic_replace(vhost, *vhost_preimage)
                 _run(["nginx", "-t"], timeout=30)

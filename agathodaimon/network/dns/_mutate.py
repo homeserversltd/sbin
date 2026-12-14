@@ -1,7 +1,7 @@
 """Shared managed DNS mutation operations for the alias and fixed stops."""
 from pathlib import Path
 
-from agathodaimon.network.dns._manager import DnsError
+from agathodaimon.lib.unbound_dns.index import DnsError
 
 
 def device_name(manager, action, hostname, ip):

@@ -288,7 +288,7 @@ def _parse_unbound(data: bytes, global_zones: Sequence[str]) -> dict[str, dict[s
 
 def _resolver_addresses() -> tuple[str, ...]:
     try:
-        from agathodaimon.network.dns._resolver import ResolverControl
+        from agathodaimon.lib.unbound_dns.resolver import ResolverControl
         presets = ResolverControl.PRESETS
         if not isinstance(presets, dict) or not presets:
             raise ValueError("resolver presets are unavailable")

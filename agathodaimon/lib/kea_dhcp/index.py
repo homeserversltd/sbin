@@ -312,7 +312,7 @@ class DhcpManager:
         yield from options(dhcp)
 
     def taken_addresses(self, dns=None, exempt_name: str | None = None) -> set[str]:
-        from agathodaimon.network.dns._manager import DnsError, DnsManager
+        from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
 
         config = self.get_config()
         taken = {item["ip-address"] for item in self.get_reservations()}
@@ -355,7 +355,7 @@ class DhcpManager:
             start, end = self._get_reserved_range()
             raise DhcpError(f"IP address is outside the reserved range ({start} - {end})")
         else:
-            from agathodaimon.network.dns._manager import DnsError, DnsManager
+            from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
             try:
                 canonical = DnsManager.canonical_name(hostname) if hostname else None
             except DnsError as exc:
@@ -420,7 +420,7 @@ class DhcpManager:
 
     @identity_locked
     def update_reservation_hostname(self, identifier: str, hostname: str) -> dict[str, Any]:
-        from agathodaimon.network.dns._manager import DnsError, DnsManager
+        from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
 
         self.changed = False
         self.mutation_performed = False

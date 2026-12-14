@@ -1,7 +1,7 @@
 """DNS status stop."""
 import json
 from agathodaimon import _envelope
-from agathodaimon.network.dns._manager import DnsError, DnsManager
+from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
 
 
 def main(argv=None):

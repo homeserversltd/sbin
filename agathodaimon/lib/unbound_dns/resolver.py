@@ -11,7 +11,7 @@ from typing import Any, Sequence
 from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import identity_locked
 from agathodaimon._nidus.write import WriteError, write
-from agathodaimon.network.dns._manager import CommandRunner, DnsError, DnsManager
+from agathodaimon.lib.unbound_dns.index import CommandRunner, DnsError, DnsManager
 
 class ResolverControl:
     """Bounded owner for the resolver-control portion of Unbound configuration."""

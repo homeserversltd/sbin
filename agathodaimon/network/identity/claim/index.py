@@ -3,7 +3,7 @@ import json
 
 from agathodaimon import _envelope
 from agathodaimon.lib.kea_dhcp.index import DhcpError
-from agathodaimon.network.dns._manager import DnsError
+from agathodaimon.lib.unbound_dns.index import DnsError
 from agathodaimon.network.identity._claim import IdentityClaimCoordinator, IdentityError
 
 

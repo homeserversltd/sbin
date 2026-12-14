@@ -4,7 +4,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from agathodaimon.lib.kea_dhcp.index import DhcpManager, DhcpError, normalize_mac
-from agathodaimon.network.dns._manager import DnsManager, DnsError
+from agathodaimon.lib.unbound_dns.index import DnsManager, DnsError
 
 
 def plan_identity(payload, dhcp=None, dns=None):

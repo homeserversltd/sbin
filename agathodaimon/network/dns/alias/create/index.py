@@ -3,7 +3,7 @@ import json
 from agathodaimon import _envelope
 from agathodaimon._nidus.refusal import named_signal
 from agathodaimon.network.dns import _mutate
-from agathodaimon.network.dns._manager import DnsError, DnsManager
+from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
 
 
 def _failure(exc):

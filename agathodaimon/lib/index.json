@@ -6,7 +6,8 @@
     "source_map",
     "keyman_export",
     "firewall_held",
-    "kea_dhcp"
+    "kea_dhcp",
+    "unbound_dns"
   ],
   "sclerite": {
     "name": "all",

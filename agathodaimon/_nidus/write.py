@@ -33,6 +33,10 @@ def _digest(data: bytes | None) -> str | None:
     return hashlib.sha256(data).hexdigest() if data is not None else None
 
 
+def rename(src: str | Path, dst: str | Path) -> None:
+    os.replace(src, dst)
+
+
 def atomic_replace(
     path: Path,
     data: bytes,
