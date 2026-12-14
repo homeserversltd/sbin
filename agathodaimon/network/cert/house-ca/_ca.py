@@ -9,10 +9,12 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import grp
 import hashlib
 import ipaddress
 import json
 import os
+import pwd
 import re
 import secrets
 import shutil
@@ -2172,11 +2174,20 @@ def state_commit(transition: dict[str, Any], *, dry_run: bool = False) -> dict[s
     return _receipt("state_commit", changed=True, state_generation=value["generation"], proof="atomic-state-readback")
 
 
+def _state_owner() -> tuple[int, int] | None:
+    if os.geteuid() != 0:
+        return None
+    try:
+        return pwd.getpwnam("caduceus").pw_uid, grp.getgrnam("caduceus").gr_gid
+    except KeyError:
+        return None
+
+
 def _write_state(existing: dict[str, Any]) -> None:
     path = state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     data = (json.dumps(existing, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    nidus_write.atomic_replace(path, data, 0o600, prefix=".state.")
+    nidus_write.atomic_replace(path, data, 0o640, owner=_state_owner(), prefix=".state.")
 
 
 def _portal_route_preflight(portal: str, upstream: str | None, tailnet_port: Any, locations: Any, max_body_size: Any = None, read_timeout: Any = None, notes: dict[str, Any] | None = None, aliases: Sequence[str] | None = None, require_tailnet_name: bool = True) -> tuple[dict[str, Any], str | None]:
