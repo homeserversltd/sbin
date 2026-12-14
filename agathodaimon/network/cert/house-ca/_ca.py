@@ -262,6 +262,44 @@ def ensure_root(*, dry_run: bool = False, renewal_authority: str | None = None) 
     return _receipt("ensure_root", changed=changed, renewed=exists, ca_fingerprint=fingerprint, ca_not_after=_not_after(ca), proof="root-readback")
 
 
+def _cert_dir_leaves(directory: Path) -> dict[str, tuple[list[str], list[str]]]:
+    """Discover paired standing portal leaves and retain their DNS/IP SANs."""
+    leaves = {}
+    for path in sorted(directory.glob("*.home.arpa.pem")):
+        identity = path.name.removesuffix(".pem").lower()
+        key = directory / f"{identity}.key.pem"
+        if (path.name.startswith(".") or path.name in {"ca.pem", "home.arpa.pem"}
+                or path.name.endswith(".key.pem") or path.is_symlink() or not path.is_file()
+                or not identity.endswith(".home.arpa") or _leaf_stem(identity) != identity
+                or path.name != f"{identity}.pem" or key.is_symlink() or not key.is_file()):
+            continue
+        try:
+            extension = _run(["openssl", "x509", "-in", str(path), "-noout", "-ext", "subjectAltName"]).stdout
+            lines = extension.splitlines()
+            found_dns, found_ips = [], []
+            if lines:
+                if len(lines) < 2 or not lines[0].startswith("X509v3 Subject Alternative Name:"):
+                    continue
+                for item in " ".join(lines[1:]).split(","):
+                    item = item.strip()
+                    if item.startswith("DNS:") and item[4:]:
+                        found_dns.append(item[4:])
+                    elif item.startswith("IP Address:"):
+                        found_ips.append(str(ipaddress.ip_address(item[11:])))
+                    else:
+                        raise ValueError("agathodaimon-cert-san-invalid")
+            aliases, ips = _split_sans([*(d for d in found_dns if d.lower() != identity), *found_ips])
+            if len(ips) != len(set(found_ips)):
+                continue
+            names, identity_ips = _split_sans([identity])
+            if names != [identity] or identity_ips:
+                continue
+            leaves[identity] = (aliases, ips)
+        except (OSError, ValueError, UnicodeError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            continue
+    return leaves
+
+
 def _rotation_portals() -> dict[str, tuple[list[str], list[str]]]:
     path = state_path()
     ledger = json.loads(path.read_text()).get(SCHEMA, {}) if path.is_file() else {}
@@ -280,6 +318,8 @@ def _rotation_portals() -> dict[str, tuple[list[str], list[str]]]:
         if row.get("tailnet_port") is not None and tailnet_name:
             san_aliases.append(tailnet_name)
         leaves[identity] = (san_aliases, [str(ipaddress.ip_address(lan_ip))])
+    for identity, sans in _cert_dir_leaves(cert_dir()).items():
+        leaves.setdefault(identity, sans)
     return leaves
 
 
