@@ -3,7 +3,18 @@
   "hand": "envelope",
   "sclerite": {
     "name": "all",
-    "features": {}
+    "features": {
+      "all": {
+        "band": true,
+        "verbs": [],
+        "routes": [],
+        "administrative": {
+          "band": false,
+          "verbs": [],
+          "routes": []
+        }
+      }
+    }
   },
   "mutation_allowed": "seat"
 }
