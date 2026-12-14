@@ -1,14 +1,8 @@
 """House CA rotate-ca stop."""
-import importlib.util
 import json
-from pathlib import Path
 from agathodaimon import _envelope
 
-_spec = importlib.util.spec_from_file_location("_house_ca", Path(__file__).parents[1] / "_ca.py")
-if _spec is None or _spec.loader is None:
-    raise ImportError("cannot load house-ca primitives")
-ca = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ca)
+from agathodaimon.lib.house_ca import index as ca
 
 def boolean(payload, name):
     value = payload.get(name, False)

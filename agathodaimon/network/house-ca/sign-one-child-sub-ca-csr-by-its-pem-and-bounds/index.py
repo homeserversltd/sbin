@@ -1,7 +1,5 @@
 """Sign one child sub-CA CSR with the HomeServer's standing root."""
-from importlib import import_module
-
-ca = import_module("agathodaimon.network.cert.house-ca._ca")
+from agathodaimon.lib.house_ca import index as ca
 
 
 def main(argv=None):

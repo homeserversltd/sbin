@@ -657,13 +657,7 @@ def _restore(path: Path, image: Image, restore_temp: Path | None = None, owned: 
 
 
 def _house_ca_module() -> Any:
-    path = Path(__file__).resolve().parent.parent / "cert" / "house-ca" / "_ca.py"
-    spec = importlib.util.spec_from_file_location("agathodaimon.network.cert.house_ca.native", path)
-    if spec is None or spec.loader is None:
-        raise Refused("tailscale-tailnet-house-ca-unavailable")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module("agathodaimon.lib.house_ca.index")
 
 
 def _live_tailnet() -> tuple[str, str]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import grp
 import hashlib
 import http.client
-import importlib.util
+import importlib
 import ipaddress
 import json
 import os
@@ -19,7 +19,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import _launcher as launcher
+if __package__:
+    from . import _launcher as launcher
+else:
+    import _launcher as launcher
 
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
@@ -89,10 +92,12 @@ class OwnForgeHandler(urllib.request.HTTPSHandler):
         return self.do_open(connection, req, context=self._context)
 
 def own_forge_context():
-    path = Path(__file__).resolve().parents[1] / 'network/cert/house-ca/_ca.py'
-    spec = importlib.util.spec_from_file_location('_xenia_house_ca', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        module = importlib.import_module('agathodaimon.lib.house_ca.index')
+    except ModuleNotFoundError as error:
+        if error.name not in ('agathodaimon.lib.house_ca', 'agathodaimon.lib.house_ca.index'):
+            raise
+        raise FileNotFoundError('house-ca primitives unavailable') from error
     ca = module.cert_dir() / 'ca.pem'
     if ca.is_file() and os.access(ca, os.R_OK):
         return ssl.create_default_context(cafile=str(ca))

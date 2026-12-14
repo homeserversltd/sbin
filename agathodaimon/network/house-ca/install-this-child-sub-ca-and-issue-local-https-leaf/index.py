@@ -1,7 +1,5 @@
 """Install the child sub-CA and issue this child's HTTPS leaf."""
-from importlib import import_module
-
-ca = import_module("agathodaimon.network.cert.house-ca._ca")
+from agathodaimon.lib.house_ca import index as ca
 
 
 def main(argv=None):

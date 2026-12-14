@@ -7,7 +7,8 @@
     "keyman_export",
     "firewall_held",
     "kea_dhcp",
-    "unbound_dns"
+    "unbound_dns",
+    "house_ca"
   ],
   "sclerite": {
     "name": "all",
