@@ -89,7 +89,7 @@ def _store(password):
             finally:
                 with source.getbuffer() as buffer:
                     buffer[:] = b"\0" * len(buffer)
-        from agathodaimon.keyman._common import _scrub
+        from agathodaimon.lib.keyman_custody.common import _scrub
         ok_key, mutation_key = _scrub({"ok": None, "mutationPerformed": None}, {password.decode("utf-8")})
         if not (isinstance(answer, dict) and answer.get(ok_key) is True
                 and answer.get(mutation_key) is True and rc == (0 if ok_key == "ok" else 1)):

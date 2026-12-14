@@ -14,7 +14,8 @@ from importlib import import_module
 
 from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
 from agathodaimon._nidus.lock import held, identity_lock_path
-from agathodaimon.keyman.custody import call as custody_call
+from agathodaimon.lib.keyman_custody.custody import call as custody_call
+from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.keyman_export.index import (
     KEYMAN, MISSING_KEY, KeymanExportError, exchange_session, export_credential,
 )
@@ -59,7 +60,7 @@ def newkey(name, username, password):
             finally:
                 with source.getbuffer() as buffer:
                     buffer[:] = b"\0" * len(buffer)
-        from agathodaimon.keyman._common import _scrub
+        from agathodaimon.lib.keyman_custody.common import _scrub
         secrets = {password.decode("utf-8")}
         ok_key, mutation_key = _scrub({"ok": None, "mutationPerformed": None}, secrets)
         return (isinstance(answer, dict) and answer.get(ok_key) is True
@@ -71,9 +72,9 @@ def newkey(name, username, password):
 def delete(root, name):
     session = exchange_session(scratch_root=root, exporter=KEYMAN, native=True) if root else exchange_session(native=True)
     with session:
-        result = custody_call("delete", subprocess.run, [KEYMAN, "delete", name],
+        result = custody_call("delete", nidus_run, [KEYMAN, "delete", name],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=30, check=False, close_fds=True)
+                              timeout=30, check=False, text=False)
         answer = json.loads(result.stdout)
         return (result.returncode == 0 and isinstance(answer, dict) and answer.get("ok") is True
                 and answer.get("operation") == "delete" and answer.get("service") == name

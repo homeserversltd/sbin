@@ -17,7 +17,7 @@ from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
 from agathodaimon._nidus.lock import held, household_config_held, identity_lock_path
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace_at
-from agathodaimon.keyman._common import _scrub
+from agathodaimon.lib.keyman_custody.common import _scrub
 
 _CONFIG = import_module("agathodaimon.update.module-toggle.index")
 _BAND = "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note"

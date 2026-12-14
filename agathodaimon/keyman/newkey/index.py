@@ -12,7 +12,7 @@ import time
 import warnings
 from typing import Any
 
-from agathodaimon.keyman._common import (
+from agathodaimon.lib.keyman_custody.common import (
     BACKEND,
     MAX_OUTPUT,
     PREFIX,
@@ -21,6 +21,7 @@ from agathodaimon.keyman._common import (
     _scrub,
 )
 from agathodaimon.lib.keyman_export.index import KeymanExportError, exchange_session
+from agathodaimon._nidus.run import popen as nidus_popen
 
 _MAX_SERVICE_NAME = 238
 _MAX_FIELD_VALUE = 511
@@ -417,12 +418,12 @@ def _root_reexec(args: list[str]) -> tuple[bytearray, int] | None:
         *args,
     ]
     try:
-        process = subprocess.Popen(
+        process = nidus_popen(
             argv,
             stdin=None if interactive else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            close_fds=True,
+            text=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -523,12 +524,12 @@ def _write_passthrough(output: bytearray) -> None:
 
 def _run_child(argv: list[str], body: bytearray) -> dict[str, Any] | None:
     try:
-        process = subprocess.Popen(
+        process = nidus_popen(
             argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            close_fds=True,
+            text=False,
             start_new_session=True,
         )
     except (OSError, subprocess.SubprocessError):
@@ -811,7 +812,7 @@ def main(argv=None):
                 if replace:
                     child_argv.append("--replace")
                 dispatch_begun = True
-                from agathodaimon.keyman.custody import call as custody_call
+                from agathodaimon.lib.keyman_custody.custody import call as custody_call
                 child_result = custody_call("newkey", _run_child, child_argv, body)
                 receipt = _backend_outcome(
                     child_result,

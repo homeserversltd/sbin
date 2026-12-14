@@ -29,7 +29,7 @@ from agathodaimon import _envelope
 from agathodaimon._envelope import (
     EnvelopeError, Request, appliance_runtime_path, attach, read,
 )
-from agathodaimon.keyman._common import REDACTED, _scrub
+from agathodaimon.lib.keyman_custody.common import REDACTED, _scrub
 from agathodaimon._nidus.receipt import emit, now_iso
 from agathodaimon._nidus import run as nidus_run, write as nidus_write
 

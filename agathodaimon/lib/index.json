@@ -8,7 +8,8 @@
     "firewall_held",
     "kea_dhcp",
     "unbound_dns",
-    "house_ca"
+    "house_ca",
+    "keyman_custody"
   ],
   "sclerite": {
     "name": "all",

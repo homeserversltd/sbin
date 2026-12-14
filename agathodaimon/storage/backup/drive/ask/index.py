@@ -17,7 +17,8 @@ import time
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY, exchange_session, export_credential
 from agathodaimon._deed import send
 from agathodaimon._nidus.path import appliance_runtime_path
-from agathodaimon.keyman.custody import call as custody_call
+from agathodaimon.lib.keyman_custody.custody import call as custody_call
+from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.storage.backup.mirror.pull.index import seat
 
 KEYMAN = "/vault/keyman/keyman"
@@ -96,9 +97,9 @@ def new_pair(mac, credential, context):
         session = (exchange_session(scratch_root=str(context[0]), exporter=keyman)
                    if context else exchange_session(native=True))
         with session:
-            result = custody_call("newkey", subprocess.run, [keyman, "newkey", "--stdin", "backup_pair", "--replace"],
+            result = custody_call("newkey", nidus_run, [keyman, "newkey", "--stdin", "backup_pair", "--replace"],
                                     input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    env=env, timeout=15, check=False, close_fds=True)
+                                    env=env, timeout=15, check=False, text=False)
         if result.returncode != 0:
             raise ValueError("backup-drive-keyman-failed")
     finally:
