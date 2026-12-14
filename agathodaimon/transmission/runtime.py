@@ -49,8 +49,6 @@ KEYMAN = "/vault/keyman/keyman"
 _KEY_EXPORT_TIMEOUT = 15.0
 _KEY_EXPORT_POLL_INTERVAL = 0.05
 IP = "/usr/sbin/ip"
-# Kept for the existing down, rollback-stop and keys callers outside this lane.
-SYSTEMCTL = "/usr/bin/systemctl"
 SYSCTL = "/usr/sbin/sysctl"
 NFT = "/usr/sbin/nft"
 CURL = "/usr/bin/curl"

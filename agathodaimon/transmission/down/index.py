@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.transmission import runtime as rt
 
 
@@ -67,8 +68,9 @@ def dispatch(request: Any) -> dict[str, Any]:
         if not isinstance(tunnel_interface, str) or not rt._IFACE_RE.fullmatch(tunnel_interface):
             raise rt.TransmissionError("transmission-provider-interface-invalid", "tunnel-preflight")
         result["tunnelInterfaceBeforeStop"] = tunnel_interface
-        stopped = rt.run([rt.SYSTEMCTL, "stop", rt.NATIVE_UNIT],
-                         timeout=180, step="native-stop")
+        stopped = systemctl("stop", rt.NATIVE_UNIT,
+                            runner=lambda argv: rt.run(["/usr/bin/systemctl", *argv[1:]],
+                                                       timeout=180, step="native-stop"))
         if stopped.returncode != 0:
             raise rt.TransmissionError("transmission-native-stop-failed", "daemon",
                                        {"nativeUnit": rt.NATIVE_UNIT,

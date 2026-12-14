@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from agathodaimon._envelope import EnvelopeError, attach, read
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.settings.samba import _acts as samba
 
 SWITCH_UNITS = (*samba.UNITS, ("wsdd2", "wsdd2.service"))
@@ -29,9 +30,12 @@ def _apply(enabled: bool) -> dict[str, Any]:
         signal = "none"
         returncode = None
         try:
-            result = samba._run(
-                [samba.SYSTEMCTL, command, "--now", unit],
-                f"agathodaimon-settings-samba-{name}-{command}-launch-failed",
+            result = systemctl(
+                command, "--now", unit,
+                runner=lambda argv: samba._run(
+                    ["/usr/bin/systemctl", *argv[1:]],
+                    f"agathodaimon-settings-samba-{name}-{command}-launch-failed",
+                ),
             )
             returncode = result.returncode
             units_acted_on.append(unit)

@@ -76,7 +76,7 @@ def _render(shares):
 
 
 def _reload_samba():
-    result = runtime._run([runtime.SYSTEMCTL, "reload", "smbd.service"], step="reload")
+    result = runtime._systemctl("reload", "smbd.service", step="reload")
     if result.returncode:
         raise runtime.Refusal("agathodaimon-drive-shares-reload-failed", "reload", result.returncode)
 

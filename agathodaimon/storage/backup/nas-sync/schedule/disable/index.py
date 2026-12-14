@@ -14,8 +14,8 @@ def perform(*, request=None):
     attempted = False
     try:
         runtime._require_root(receipt)
-        check = runtime._run([runtime.SYSTEMCTL, "show", "agathodaimon-nas-sync.timer",
-                              "--property=LoadState", "--property=ActiveState", "--property=UnitFileState"],
+        check = runtime._systemctl("show", "agathodaimon-nas-sync.timer",
+                              "--property=LoadState", "--property=ActiveState", "--property=UnitFileState",
                              step="schedule-readback")
         if check.returncode:
             raise runtime.Refusal("agathodaimon-nas-schedule-unobservable", "schedule-readback", check.returncode)
@@ -31,14 +31,19 @@ def perform(*, request=None):
         else:
             attempted = True
             service = runtime.runtime_path("/etc/systemd/system/agathodaimon-nas-sync.service")
-            for command in ([runtime.SYSTEMCTL, "disable", "--now", "agathodaimon-nas-sync.timer"],
-                            ["/usr/bin/rm", "-f", str(service), str(timer)],
-                            [runtime.SYSTEMCTL, "daemon-reload"]):
-                result = runtime._run(command, step="schedule-disable", timeout=60)
+            for kind, failure_action, command in (
+                ("unit", "disable", ("disable", "--now", "agathodaimon-nas-sync.timer")),
+                ("rm", "-f", ("/usr/bin/rm", "-f", str(service), str(timer))),
+                ("unit", "daemon-reload", ("daemon-reload",)),
+            ):
+                if kind == "unit":
+                    result = runtime._systemctl(*command, step="schedule-disable", timeout=60)
+                else:
+                    result = runtime._run(command, step="schedule-disable", timeout=60)
                 if result.returncode:
-                    raise runtime.Refusal("schedule-update-command-failed:" + command[1], "schedule-disable", result.returncode)
-            active = runtime._run([runtime.SYSTEMCTL, "show", "agathodaimon-nas-sync.timer", "--property=ActiveState", "--value"], step="schedule-disable", timeout=60)
-            enabled = runtime._run([runtime.SYSTEMCTL, "is-enabled", "agathodaimon-nas-sync.timer"], step="schedule-disable", timeout=60)
+                    raise runtime.Refusal("schedule-update-command-failed:" + failure_action, "schedule-disable", result.returncode)
+            active = runtime._systemctl("show", "agathodaimon-nas-sync.timer", "--property=ActiveState", "--value", step="schedule-disable", timeout=60)
+            enabled = runtime._systemctl("is-enabled", "agathodaimon-nas-sync.timer", step="schedule-disable", timeout=60)
             if active.returncode != 0:
                 raise runtime.Refusal("systemctl-readback-failed:show", "schedule-disable")
             if enabled.returncode not in {0, 1, 4}:

@@ -10,7 +10,6 @@ from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 
-SYSTEMCTL = "/usr/bin/systemctl"
 UNITS = (("smbd", "smbd.service"), ("nmbd", "nmbd.service"))
 LOAD_STATES = {"loaded", "masked", "merged", "stub"}
 ACTIVE_STATES = {

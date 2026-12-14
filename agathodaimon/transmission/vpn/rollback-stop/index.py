@@ -1,4 +1,5 @@
 """Rollback using unit/start's own witness, never an earlier snapshot."""
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.transmission import runtime as rt
 
 
@@ -23,7 +24,9 @@ def main(argv=None):
             result.update(ok=True, firstMissingSignal="none", reason="native-unit-already-active-or-transitioning")
         elif before in ("inactive", "failed"):
             mutation_attempted = True
-            stopped = rt.run([rt.SYSTEMCTL, "stop", rt.NATIVE_UNIT], timeout=180, step="rollback-native-stop")
+            stopped = systemctl("stop", rt.NATIVE_UNIT,
+                                runner=lambda argv: rt.run(["/usr/bin/systemctl", *argv[1:]],
+                                                           timeout=180, step="rollback-native-stop"))
             result["mutationPerformed"] = True
             state = rt.unit_state(rt.NATIVE_UNIT, step="rollback-readback")
             result["nativeState"] = state

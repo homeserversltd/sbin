@@ -9,6 +9,7 @@ import stat
 from collections.abc import Mapping
 from typing import Any
 
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon.transmission import runtime as rt
 from agathodaimon.lib.keyman_export.index import _mount_rows
 
@@ -558,9 +559,9 @@ def _restart_native_if_active(receipt: dict[str, Any], unit_state: str,
     )
     process_result = None
     try:
-        process_result = rt.run(
-            [rt.SYSTEMCTL, "restart", rt.NATIVE_UNIT],
-            timeout=180, step=step,
+        process_result = systemctl(
+            "restart", rt.NATIVE_UNIT,
+            runner=lambda argv: rt.run(["/usr/bin/systemctl", *argv[1:]], timeout=180, step=step),
         )
         return_code = process_result.returncode
         if return_code != 0:
