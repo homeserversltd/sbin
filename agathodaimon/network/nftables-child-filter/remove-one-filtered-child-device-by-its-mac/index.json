@@ -7,11 +7,11 @@
       "firewall": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/network/firewall/children/:mac"],
         "administrative": {
           "band": true,
           "verbs": [],
-          "routes": []
+          "routes": ["DELETE /api/v1/network/firewall/children/{mac}"]
         }
       }
     }

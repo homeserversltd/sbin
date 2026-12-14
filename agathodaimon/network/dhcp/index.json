@@ -1,5 +1,5 @@
 {
-  "children": ["config", "validate", "add-reservation", "remove-reservation", "update-reservation-ip", "update-pool-boundary"],
+  "children": ["config", "validate"],
   "sclerite": {
     "name": "kea",
     "features": {

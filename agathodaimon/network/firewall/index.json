@@ -1,5 +1,5 @@
 {
-  "children": ["register", "unregister", "whitelist", "way"],
+  "children": [],
   "sclerite": {
     "features": {
       "firewall": {

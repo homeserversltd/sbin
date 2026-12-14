@@ -1,8 +1,3 @@
 {
-  "children": [
-    "up",
-    "down",
-    "authkey",
-    "tailnet"
-  ]
+  "children": []
 }

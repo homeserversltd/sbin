@@ -8,7 +8,7 @@
       "gateway": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/network/neighbors"],
         "administrative": {
           "band": false,
           "verbs": [],
