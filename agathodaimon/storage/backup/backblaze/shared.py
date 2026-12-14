@@ -7,7 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from agathodaimon import _envelope
-from agathodaimon.storage.backup.backblaze._store import base64, datetime, timezone, errno, fcntl, hashlib, json, os, re, select, signal, socket, stat, struct, subprocess, tempfile, time, NoReturn, urllib, KeymanExportError, exchange_session, export_credential, NAME, SKIP, SKELETON, KEYMAN, Refusal, fail
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
+from agathodaimon.storage.backup.backblaze._store import base64, datetime, timezone, errno, hashlib, json, os, re, select, signal, socket, stat, struct, subprocess, tempfile, time, NoReturn, urllib, KeymanExportError, exchange_session, export_credential, NAME, SKIP, SKELETON, KEYMAN, Refusal, fail
 
 ACTUATORS = {name: 'backblaze-' + name for name in ('bucket-add', 'bucket-credentials', 'bucket-verify', 'bucket-remove', 'bucket-items', 'bucket-save', 'bucket-run', 'status', 'snapshots')}
 
@@ -178,7 +179,10 @@ def main_for(verb, request_override=None, return_result=False, deed_verb=None):
             try:
                 lock_path = config_lock_path()
                 fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    acquire_fd(fd, blocking=False)
+                except LockUnavailable:
+                    fail('config', 'config-update-active')
                 result = dispatch(verb, request.get('metadata'), scheduled=scheduled, deed_verb=deed_verb)
             except BlockingIOError:
                 fail('config', 'config-update-active')

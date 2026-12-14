@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import errno
-import fcntl
 import json
 import os
 import re
@@ -12,6 +11,9 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 
 
 class Refusal(Exception):
@@ -58,7 +60,13 @@ def main():
         if not stat.S_ISREG(st.st_mode) or st.st_uid != 0:
             raise Refusal("mirror-serve-lock-invalid")
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_fd(fd, blocking=False)
+        except LockUnavailable as exc:
+            cause = exc.__cause__
+            assert isinstance(cause, BlockingIOError)
+            if cause.errno in (errno.EACCES, errno.EAGAIN):
+                raise Refusal("mirror-serve-lock-busy") from cause
+            raise cause
         except OSError as exc:
             if exc.errno in (errno.EACCES, errno.EAGAIN):
                 raise Refusal("mirror-serve-lock-busy") from exc

@@ -1,12 +1,12 @@
 """The shared sync gate and its cross-process, PID-1-owned holder."""
 from __future__ import annotations
 
-import fcntl
 import os
 import re
 import time
 import uuid
 
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon.storage.nas import deed, runtime
 
 UNIT = "homeserver-nas-sync-hold.service"
@@ -54,9 +54,9 @@ def _exclusive_free():
     fd = None
     try:
         fd = os.open(runtime.sync_lock_path(), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o640)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acquire_fd(fd, blocking=False)
         return True
-    except BlockingIOError:
+    except (LockUnavailable, BlockingIOError):
         return False
     except OSError:
         raise runtime.Refusal("agathodaimon-nas-sync-lock-unobservable", "sync-lock-readback") from None

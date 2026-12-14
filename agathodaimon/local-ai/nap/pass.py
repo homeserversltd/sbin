@@ -1,7 +1,6 @@
 """One pass over the owning account's native memory store."""
 from __future__ import annotations
 
-import fcntl
 import ipaddress
 import json
 import logging
@@ -16,6 +15,9 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 
 def normalize_filter(spec):
     if spec is None:
@@ -452,8 +454,8 @@ def main():
                 if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
                     raise ValueError("history-unavailable")
                 try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as error:
+                    acquire_fd(lock.fileno() if hasattr(lock, "fileno") else lock, blocking=False)
+                except LockUnavailable as error:
                     raise ValueError("pass-already-running") from error
                 run(sys.argv[1], counts, floor, sys.argv[3], sys.argv[4] == "dry", marks, gists, gist_every, filter_spec)
         ok = counts["unresolved"] == 0

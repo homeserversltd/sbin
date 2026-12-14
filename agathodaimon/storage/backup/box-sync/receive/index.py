@@ -1,6 +1,5 @@
 """Receive a paired box's additive rsync stream into its own NAS directory."""
 from contextlib import contextmanager
-import fcntl
 from importlib import import_module
 import json
 import os
@@ -12,6 +11,8 @@ import stat
 import sys
 import time
 from typing import NoReturn
+
+from agathodaimon._nidus.lock import acquire_fd
 
 _home = import_module("agathodaimon.storage.backup.local-folders.list.index")
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -36,7 +37,7 @@ def _receive_lock(root):
             current = os.fstat(fd)
             if not stat.S_ISREG(current.st_mode) or current.st_uid != os.geteuid() or current.st_nlink != 1:
                 raise Refusal(_FAILED)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_fd(fd, blocking=False)
             yield fd
         finally:
             os.close(fd)

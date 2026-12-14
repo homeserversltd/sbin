@@ -1,6 +1,5 @@
 """Read or replace the folders this box has selected for NAS collection."""
 from contextlib import contextmanager
-import fcntl
 from importlib import import_module
 import json
 import os
@@ -11,7 +10,7 @@ import time
 
 from agathodaimon._envelope import attach, read
 from agathodaimon._nidus import json_splice
-from agathodaimon._nidus.lock import HouseholdConfigLockUnavailable, household_config_held
+from agathodaimon._nidus.lock import HouseholdConfigLockUnavailable, acquire_fd, household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
 
@@ -108,7 +107,7 @@ def _box_lock():
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise OSError("box-sync lock is not a regular file")
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            acquire_fd(fd, blocking=True)
             yield
         finally:
             os.close(fd)

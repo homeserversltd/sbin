@@ -1,7 +1,8 @@
 from __future__ import annotations
-import errno,fcntl,json,os,re,shlex,stat,subprocess,sys,time
+import errno,json,os,re,shlex,stat,subprocess,sys,time
 from pathlib import Path
 from agathodaimon import _envelope
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.storage.nas import deed
 
@@ -175,7 +176,12 @@ def acquire_lock():
   if not stat.S_ISREG(st.st_mode) or st.st_uid != 0:
    os.close(fd); raise Refusal("single-instance-lock-invalid")
  except OSError as e: raise Refusal("single-instance-lock-unavailable:"+bounded(e)) from e
- try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ try: acquire_fd(fd,blocking=False)
+ except LockUnavailable as e:
+  os.close(fd); cause=e.__cause__
+  assert isinstance(cause,BlockingIOError)
+  if cause.errno in (errno.EACCES,errno.EAGAIN): raise Refusal("single-instance-lock-contended") from cause
+  raise Refusal("single-instance-lock-unavailable:"+bounded(cause)) from cause
  except OSError as e:
   os.close(fd)
   if e.errno in (errno.EACCES,errno.EAGAIN): raise Refusal("single-instance-lock-contended") from e
