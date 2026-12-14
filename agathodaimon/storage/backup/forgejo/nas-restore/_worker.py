@@ -5,7 +5,6 @@ import configparser
 import ctypes
 import errno
 import base64
-import fcntl
 import ipaddress
 import json
 import os
@@ -26,7 +25,10 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 from agathodaimon import _deed, _envelope, _seat
+from agathodaimon._nidus import run as nidus_run
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.write import rename_at
 from agathodaimon.storage.nas import runtime as _nas
 
 
@@ -321,8 +323,8 @@ def acquire(cfg):
             os.close(fd)
             raise Failure("launch-failed")
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
+            acquire_fd(fd, blocking=False)
+        except LockUnavailable as error:
             os.close(fd)
             raise Failure("busy") from error
         return fd
@@ -332,9 +334,9 @@ def acquire(cfg):
 
 def _run_raw(args, reason, timeout=15):
     try:
-        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, check=False, timeout=timeout,
-                                env={"PATH": "/usr/bin:/bin", "LANG": "C", "PGCONNECT_TIMEOUT": "3"})
+        result = nidus_run.run(args, stdin=subprocess.DEVNULL, discard_stderr=True,
+                               text=False, check=False, timeout=timeout,
+                               env={"PATH": "/usr/bin:/bin", "LANG": "C", "PGCONNECT_TIMEOUT": "3"})
         if result.returncode:
             raise Failure(reason)
         return bytearray(result.stdout)
@@ -350,9 +352,9 @@ def _forge_cli(args, reason, timeout=90):
         raise Failure(reason, kept=("token-left",))
     child = None
     try:
-        child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, start_new_session=True,
-                                 env={"PATH": "/usr/bin:/bin", "LANG": "C", "PGCONNECT_TIMEOUT": "3"})
+        child = nidus_run.popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True,
+                                env={"PATH": "/usr/bin:/bin", "LANG": "C", "PGCONNECT_TIMEOUT": "3"})
         try:
             output, _ = child.communicate(timeout=timeout)
             succeeded = child.returncode == 0
@@ -925,9 +927,9 @@ def _load_dump(cfg, source):
             args = ["/usr/sbin/runuser", "-u", cfg["os_user"], "--", cfg["psql"],
                     "-X", "-v", "ON_ERROR_STOP=1", "--no-password", "--host", cfg["host"],
                     "--port", cfg["port"], "--username", "postgres", "--dbname", "forgejo_restore"]
-            process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL,
-                                       env={"PATH": "/usr/bin:/bin", "LANG": "C", "PGCONNECT_TIMEOUT": "3"})
+            process = nidus_run.popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL,
+                                      env={"PATH": "/usr/bin:/bin", "LANG": "C", "PGCONNECT_TIMEOUT": "3"})
             try:
                 with process.stdin as dest, os.fdopen(fd, "rb", closefd=False) as src:
                     dest.write(b"SET ROLE git;\n")
@@ -956,17 +958,17 @@ def _copy_tree(cfg, source, name, destination):
         gid = cfg["file_group"] if isinstance(cfg["file_group"], int) else grp.getgrnam(cfg["file_group"]).gr_gid
         args = ["/usr/bin/rsync", "-rlpt", "--chown=" + str(uid) + ":" + str(gid),
                 "/proc/self/fd/" + str(source_dir) + "/", "/proc/self/fd/" + str(dest_dir) + "/"]
-        result = subprocess.run(args, pass_fds=(source_dir, dest_dir), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300,
-                                env={"PATH": "/usr/bin:/bin", "LANG": "C"}, check=False)
+        result = nidus_run.run(args, pass_fds=(source_dir, dest_dir), stdin=subprocess.DEVNULL,
+                               discard_stdout=True, discard_stderr=True, timeout=300, text=False,
+                               env={"PATH": "/usr/bin:/bin", "LANG": "C"}, check=False)
         if result.returncode:
             raise Failure("copy-failed")
         # -h / physical traversal changes links themselves, never their targets.
-        chown = subprocess.run(["/usr/bin/chown", "-R", "-h", str(uid) + ":" + str(gid),
-                                "/proc/self/fd/" + str(dest_dir) + "/."],
-                               pass_fds=(dest_dir,), stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=300, check=False)
+        chown = nidus_run.run(["/usr/bin/chown", "-R", "-h", str(uid) + ":" + str(gid),
+                               "/proc/self/fd/" + str(dest_dir) + "/."],
+                              pass_fds=(dest_dir,), stdin=subprocess.DEVNULL,
+                              discard_stdout=True, discard_stderr=True,
+                              timeout=300, text=False, check=False)
         if chown.returncode:
             raise Failure("copy-failed")
         os.fchown(dest_dir, uid, gid)
@@ -1017,7 +1019,7 @@ def _rekey_config(cfg, custom):
                       cfg["file_group"] if isinstance(cfg["file_group"], int) else grp.getgrnam(cfg["file_group"]).gr_gid)
             os.fchmod(dst.fileno(), 0o640)
             os.fsync(dst.fileno())
-        os.replace(temporary, "app.ini", src_dir_fd=parent, dst_dir_fd=parent)
+        rename_at(parent, temporary, parent, "app.ini")
         temporary = None
     finally:
         skeleton[:] = b"\0" * len(skeleton)
@@ -1221,7 +1223,7 @@ def _reset_woodpecker_env(cfg):
     original = bytearray()
     rendered = bytearray()
     try:
-        fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acquire_fd(parent, blocking=False)
         fd = os.open(path.name, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 65536:

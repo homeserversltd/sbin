@@ -28,6 +28,20 @@ class LockUnavailable(OSError):
     """A named lock could not be acquired or released."""
 
 
+def acquire_fd(fd: int, *, shared: bool = False, blocking: bool = True) -> None:
+    """Acquire a borrowed descriptor's lock until released or closed."""
+    operation = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    try:
+        fcntl.flock(fd, operation | (0 if blocking else fcntl.LOCK_NB))
+    except BlockingIOError as exc:
+        raise LockUnavailable("lock-unavailable:fd") from exc
+
+
+def release_fd(fd: int) -> None:
+    """Release a lock acquired on a borrowed descriptor."""
+    fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 @contextmanager
 def flock_fd(fd: int, *, blocking: bool = True, shared: bool = False) -> Iterator[int]:
     """Lock a borrowed descriptor for the duration of the context."""
