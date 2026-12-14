@@ -1,8 +1,6 @@
 {
   "children": [
-    "backblaze-config",
     "backblaze",
-    "backblaze-recover",
     "nas-sync",
     "mirror",
     "drive",

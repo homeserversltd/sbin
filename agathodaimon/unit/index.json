@@ -1,6 +1,5 @@
 {
   "children": [
-    "control",
     "start",
     "stop",
     "restart",

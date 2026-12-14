@@ -61,9 +61,7 @@ def _stamp_receipt(receipt, target):
 
 ALIASES = {"cert": ("network", "cert"), "vault": ("storage", "vault"), "upload": ("storage", "upload"), "nas": ("storage", "nas"), "backup": ("storage", "backup"), "forgejo": ("storage", "backup", "forgejo"), "time": ("settings", "datetime")}
 SERVICE_ALIASES = {
-    "service-control": ("portals", "service-control"),
     "staff-daemon": ("python", "staff-daemon"),
-    "disk-doors": ("storage", "disk-doors"),
     "ssh-exposure": ("settings", "ssh"),
     "desktop-cache": ("settings", "default-apps", "desktop-cache"),
     "rebis-profile-retire": ("update", "profile-retire"),
@@ -1384,7 +1382,6 @@ def _administrative_candidate(target: str | None) -> bool:
             "local-ai/slot",
             "appliance/service",
             "appliance/sudo-passwordless",
-            "portals/service-control",
             "storage/nas/attach",
             "storage/nas/detach",
             "storage/nas/setup",
@@ -1464,11 +1461,8 @@ def _admin_mutation_request(target: str, remainder: list[str], envelope: dict | 
     operation = _envelope_operation(envelope, remainder)
     if _display_startup_reapplication_without_pin(target, remainder, envelope):
         return False
-    read_only = {"get", "read", "status", "list", "show", "observed", "validate", "verify"}
     if target == "appliance/service":
         return operation not in {"read", "get", "show", "list", "observed", "status"}
-    if target == "portals/service-control":
-        return operation not in read_only and not (operation and operation.endswith("-status"))
     if target == "appliance/sudo-passwordless":
         return operation not in {"read", "status", "get"}
     return True
@@ -1527,7 +1521,7 @@ def _administrative_pin_admits(
     if _display_startup_reapplication_without_pin(target, remainder, startup_envelope):
         return True
     if target in {"local-ai/slot", "transmission/keys", "appliance/service",
-                  "portals/service-control", "appliance/sudo-passwordless"}:
+                  "appliance/sudo-passwordless"}:
         if not _admin_mutation_request(target, remainder, envelope):
             return True
     if _boolean_word(_intent_seat(ROOT / target), "exousia") is False:
@@ -2130,17 +2124,11 @@ def _main(argv, folder, seats, intents):
         if remainder or (not sys.stdin.isatty() and sys.stdin.read()):
             _front_answer("agathodaimon-noun-has-no-act", "walk-noun", path, remainder[0] if remainder else None); return 2
         print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
-    if children and not has_index and not chord and remainder and remainder[0] != "--help":
-        _front_answer("unknown-verb", "walk-verb", path, remainder[0]); return 2
-    if not chord and ((remainder==["--help"] and (children or not has_index)) or (not remainder and children and not has_index)):
+    if not chord and remainder == ["--help"] and children:
         print(json.dumps({"noun":original[0],"verbs":children},indent=2))
         if has_index:
             _help(path)
         return 0
-    if not has_index and not chord:
-        if not remainder:
-            print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
-        _front_answer("unknown-verb", "walk-verb", path, remainder[0]); return 2
     if remainder == ["--help"]: _help(path); return 0
     try:
         envelope, pin_present, pin = _capture_piped_envelope()
