@@ -1,7 +1,19 @@
 """DNS status stop."""
-
-from agathodaimon._nidus.alias import run_stop
+import json
+from agathodaimon import _envelope
+from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
 
 
 def main(argv=None):
-    return run_stop("network/dns/status", argv)
+    try:
+        request = _envelope.read_fields()
+    except _envelope.EnvelopeError as exc:
+        receipt = {"ok": False, "mutationPerformed": False, "firstMissingSignal": str(exc)}
+    else:
+        try:
+            receipt = DnsManager().read_status()
+        except DnsError as exc:
+            receipt = {"ok": False, "mutationPerformed": False, "firstMissingSignal": str(exc)}
+        receipt = _envelope.attach(receipt, request)
+    print(json.dumps(receipt, separators=(",", ":")))
+    return 0 if receipt["ok"] else 1

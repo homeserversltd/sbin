@@ -1,7 +1,15 @@
 """DNS blocklist add stop."""
-
-from agathodaimon._nidus.alias import run_stop
+import json
+from agathodaimon import _envelope
+from agathodaimon.network.dns._blocklist import execute
 
 
 def main(argv=None):
-    return run_stop("network/dns/blocklist/source/add", argv)
+    try:
+        request = _envelope.read_fields('url', secret=('url',))
+        result = execute('add', request.payload.get('url'))
+        result = _envelope.attach(result, request)
+    except _envelope.EnvelopeError as exc:
+        result = {'ok': False, 'mutationPerformed': False, 'firstMissingSignal': str(exc)}
+    print(json.dumps(result, separators=(',', ':')))
+    return 0 if result['ok'] else 1
