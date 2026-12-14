@@ -5,7 +5,8 @@
     "sacred_credential",
     "source_map",
     "keyman_export",
-    "firewall_held"
+    "firewall_held",
+    "kea_dhcp"
   ],
   "sclerite": {
     "name": "all",

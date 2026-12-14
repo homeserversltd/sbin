@@ -21,7 +21,7 @@ from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import held_dir
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import atomic_replace_at
-from agathodaimon.network.dhcp._manager import DhcpError, DhcpManager
+from agathodaimon.lib.kea_dhcp.index import DhcpError, DhcpManager
 
 DEFAULT_POLICY = Path("/etc/unbound/unbound.conf.d/agathodaimon-child-policy.conf")
 DEFAULT_UNBOUND_CONFIG = Path("/etc/unbound/unbound.conf")

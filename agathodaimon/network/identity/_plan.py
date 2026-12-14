@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from agathodaimon.network.dhcp._manager import DhcpManager, DhcpError, normalize_mac
+from agathodaimon.lib.kea_dhcp.index import DhcpManager, DhcpError, normalize_mac
 from agathodaimon.network.dns._manager import DnsManager, DnsError
 
 

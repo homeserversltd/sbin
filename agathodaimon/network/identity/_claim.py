@@ -12,7 +12,7 @@ from typing import Any, Sequence
 from agathodaimon import _load_trace
 from agathodaimon._nidus.lock import IDENTITY_LOCK, held, identity_lock_path
 from agathodaimon._nidus.write import atomic_replace
-from agathodaimon.network.dhcp._manager import DhcpError, DhcpManager, normalize_mac
+from agathodaimon.lib.kea_dhcp.index import DhcpError, DhcpManager, normalize_mac
 from agathodaimon.network.dns._manager import DnsError, DnsManager
 from agathodaimon._nidus.receipt import emit
 
