@@ -491,7 +491,7 @@ def issue_leaf(identity: str = "home.arpa", dns_names: Sequence[str] = (), ip_ad
     config.write_text("[req]\nprompt=no\ndistinguished_name=dn\nreq_extensions=ext\n[dn]\nO=HomeServer\nCN=" + identity + "\n[ext]\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=@alt\n[alt]\n" + "\n".join(alt) + "\n")
     try:
         _run(["openssl", "req", "-new", "-newkey", "rsa:3072", "-nodes", "-keyout", str(key), "-out", str(csr), "-config", str(config)])
-        _run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(directory / "ca.pem"), "-CAkey", str(directory / "ca.key.pem"), "-CAcreateserial", "-out", str(leaf), "-days", "824", "-sha256", "-extfile", str(config), "-extensions", "ext"])
+        _run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(directory / "ca.pem"), "-CAkey", str(directory / "ca.key.pem"), "-CAcreateserial", "-out", str(leaf), "-days", "397", "-sha256", "-extfile", str(config), "-extensions", "ext"])
         _run(["openssl", "verify", "-CAfile", str(directory / "ca.pem"), str(leaf)])
     finally:
         csr.unlink(missing_ok=True)
@@ -548,7 +548,7 @@ def sign_csr(csr_pem: Any) -> dict[str, Any]:
         if actual != requested or len(set(actual)) != len(actual):
             raise ValueError("agathodaimon-cert-csr-san-mismatch")
         config.write_text("[ext]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=" + ",".join(item.replace("dns:", "DNS:").replace("ip address:", "IP:") for item in requested) + "\n")
-        _run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(directory / "ca.pem"), "-CAkey", str(directory / "ca.key.pem"), "-CAcreateserial", "-out", str(leaf), "-days", "824", "-sha256", "-extfile", str(config), "-extensions", "ext"])
+        _run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(directory / "ca.pem"), "-CAkey", str(directory / "ca.key.pem"), "-CAcreateserial", "-out", str(leaf), "-days", "397", "-sha256", "-extfile", str(config), "-extensions", "ext"])
         _run(["openssl", "verify", "-CAfile", str(directory / "ca.pem"), str(leaf)])
         return _receipt("csr_sign", changed=True, identity=identity, sans=dns + ips, leaf_pem=leaf.read_text(), ca_pem=(directory / "ca.pem").read_text(), ca_fingerprint=_fingerprint(directory / "ca.pem"), leaf_fingerprint=_fingerprint(leaf), leaf_expiry=_not_after(leaf), proof="csr-chain-verified")
 
@@ -898,7 +898,7 @@ def install_child_sub_ca_and_leaf(fqdn: str, lan_ip: str, sub_ca_pem: str, ca_pe
         subject = _child_subject(names[0])
         csr = _child_request(staged_key, subject, names, address)
         _child_issue(csr, sub_ca, sub_key, staged_leaf, _CHILD_LEAF_EXTENSIONS +
-                     "subjectAltName=" + _child_sans(names, address) + "\n", 365, subject=subject)
+                     "subjectAltName=" + _child_sans(names, address) + "\n", 397, subject=subject)
         leaf_pem = staged_leaf.read_bytes()
         candidate = [(directory / root_ca.name, root_pem.encode(), 0o644),
                      (directory / sub_ca.name, sub_pem.encode(), 0o644),

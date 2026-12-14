@@ -582,7 +582,7 @@ def refresh_legacy_certificate(
         _write_new(stage_names[1], b"", 0o600, 0, 0, owned=owned_temporaries)
         _write_new(stage_names[2], config_text, 0o600, 0, 0, owned=owned_temporaries)
         generated = _run([
-            OPENSSL, "req", "-x509", "-nodes", "-days", "824", "-newkey", "rsa:4096",
+            OPENSSL, "req", "-x509", "-nodes", "-days", "397", "-newkey", "rsa:4096",
             "-keyout", str(stage_names[0]), "-out", str(stage_names[1]),
             "-config", str(stage_names[2]), "-extensions", "ext", "-sha256",
         ], 120)
