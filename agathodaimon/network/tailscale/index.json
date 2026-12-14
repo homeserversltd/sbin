@@ -1,6 +1,5 @@
 {
   "children": [
-    "status",
     "up",
     "down",
     "authkey",

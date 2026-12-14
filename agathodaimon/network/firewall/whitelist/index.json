@@ -1,6 +1,5 @@
 {
   "children": [
-    "get",
     "set"
   ]
 }

@@ -46,8 +46,6 @@
     "network/rebis/toggle",
     "network/time-upstream",
     "network/wake-on-lan/ask-one-lan-device-by-its-ip-whether-it-answers-by-ping",
-    "network/wake-on-lan/probe",
-    "network/wake-on-lan/send",
     "network/wake-on-lan/send-a-wake-on-lan-magic-packet-to-one-lan-device-by-its-mac-and-broadcast",
     "notify/act",
     "notify/post",

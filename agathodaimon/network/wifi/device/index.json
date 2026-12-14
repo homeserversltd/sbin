@@ -1,7 +1,5 @@
 {
   "children": [
-    "connect",
-    "disconnect",
-    "ipv4"
+    "disconnect"
   ]
 }
