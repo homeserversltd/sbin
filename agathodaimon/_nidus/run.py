@@ -14,6 +14,9 @@ def run(
     encoding: str | None = None, errors: str | None = None,
     kill_group: bool = False, discard_stdout: bool = False,
     discard_stderr: bool = False, text: Literal[True] = True, check: bool = False,
+    pass_fds: Sequence[int] = (), user: str | int | None = None,
+    group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
 ) -> subprocess.CompletedProcess[str]: ...
 
 
@@ -25,6 +28,9 @@ def run(
     encoding: str | None = None, errors: str | None = None,
     kill_group: bool = False, discard_stdout: bool = False,
     discard_stderr: bool = False, text: Literal[False], check: bool = False,
+    pass_fds: Sequence[int] = (), user: str | int | None = None,
+    group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]: ...
 
 
@@ -36,6 +42,9 @@ def run(
     encoding: str | None = None, errors: str | None = None,
     kill_group: bool = False, discard_stdout: bool = False,
     discard_stderr: bool = False, text: bool, check: bool = False,
+    pass_fds: Sequence[int] = (), user: str | int | None = None,
+    group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]: ...
 
 
@@ -53,10 +62,16 @@ def run(
     discard_stderr: bool = False,
     text: bool = True,
     check: bool = False,
+    pass_fds: Sequence[int] = (),
+    user: str | int | None = None,
+    group: str | int | None = None,
+    extra_groups: Sequence[str | int] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     """Capture streams as text by default; optionally discard, use bytes or check."""
     if not text and (encoding is not None or errors is not None):
         raise ValueError("encoding and errors cannot be used in bytes mode")
+    options = _process_options(pass_fds, user, group, extra_groups, cwd)
     argv = list(command)
     stdout_target = subprocess.DEVNULL if discard_stdout else subprocess.PIPE
     stderr_target = subprocess.DEVNULL if discard_stderr else subprocess.PIPE
@@ -65,6 +80,7 @@ def run(
             argv, stdout=stdout_target, stderr=stderr_target, text=text,
             timeout=timeout, check=check, input=input, stdin=stdin, env=env,
             encoding=encoding, errors=errors,
+            **options,
         )
 
     if input is not None:
@@ -75,6 +91,7 @@ def run(
     with subprocess.Popen(
         argv, stdin=stdin, stdout=stdout_target, stderr=stderr_target,
         text=text, env=env, encoding=encoding, errors=errors, start_new_session=True,
+        **options,
     ) as process:
         try:
             stdout, stderr = process.communicate(input, timeout=timeout)
@@ -89,3 +106,38 @@ def run(
         if check and process.returncode:
             raise subprocess.CalledProcessError(process.returncode, argv, output=stdout, stderr=stderr)
         return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+
+def _process_options(pass_fds, user, group, extra_groups, cwd):
+    options = {}
+    if pass_fds:
+        options["pass_fds"] = pass_fds
+    if user is not None:
+        options["user"] = user
+    if group is not None:
+        options["group"] = group
+    if extra_groups is not None:
+        options["extra_groups"] = extra_groups
+    if cwd is not None:
+        options["cwd"] = cwd
+    return options
+
+
+def popen(
+    command: Sequence[str], *, stdin=None, stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE, env=None, text: bool = False,
+    encoding: str | None = None, errors: str | None = None,
+    pass_fds: Sequence[int] = (), user: str | int | None = None,
+    group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
+    cwd: str | os.PathLike[str] | None = None, start_new_session: bool = False,
+) -> subprocess.Popen:
+    """Start a process with caller-owned streaming pipes."""
+    if not text and (encoding is not None or errors is not None):
+        raise ValueError("encoding and errors cannot be used in bytes mode")
+    options = _process_options(pass_fds, user, group, extra_groups, cwd)
+    if start_new_session:
+        options["start_new_session"] = True
+    return subprocess.Popen(
+        list(command), stdin=stdin, stdout=stdout, stderr=stderr, env=env,
+        text=text, encoding=encoding, errors=errors, **options,
+    )

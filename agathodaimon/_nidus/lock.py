@@ -28,6 +28,23 @@ class LockUnavailable(OSError):
     """A named lock could not be acquired or released."""
 
 
+@contextmanager
+def flock_fd(fd: int, *, blocking: bool = True, shared: bool = False) -> Iterator[int]:
+    """Lock a borrowed descriptor for the duration of the context."""
+    operation = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    try:
+        fcntl.flock(fd, operation | (0 if blocking else fcntl.LOCK_NB))
+    except OSError as exc:
+        raise LockUnavailable("lock-unavailable:fd") from exc
+    try:
+        yield fd
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+
+
 class IdentityLockUnavailable(LockUnavailable):
     """The named household lock could not be acquired or released."""
 

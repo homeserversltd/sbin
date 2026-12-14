@@ -15,7 +15,7 @@ import stat
 import tempfile
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 class WriteError(RuntimeError):
@@ -35,6 +35,14 @@ def _digest(data: bytes | None) -> str | None:
 
 def rename(src: str | Path, dst: str | Path) -> None:
     os.replace(src, dst)
+
+
+def rename_at(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> None:
+    """Rename single filenames relative to already-open directories."""
+    for name in (src, dst):
+        if not name or name in (".", "..") or "/" in name or "\x00" in name:
+            raise ValueError("name must be a single filename")
+    os.replace(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
 
 
 def atomic_replace(
@@ -78,6 +86,7 @@ def atomic_replace_at(
     *,
     prefix: str | None = None,
     fsync_dir: bool = False,
+    before_replace: Callable[[int, str], None] | None = None,
 ) -> None:
     """Replace a basename in an already-open directory without resolving its path."""
     if not name or name in (".", "..") or "/" in name or "\x00" in name:
@@ -108,6 +117,8 @@ def atomic_replace_at(
                 os.fsync(fd)
         finally:
             os.close(fd)
+        if before_replace is not None:
+            before_replace(dir_fd, tmp_name)
         os.replace(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
         with suppress(FileNotFoundError):
