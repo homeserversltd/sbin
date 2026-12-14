@@ -244,26 +244,45 @@ def _caduceus_base_url() -> str:
     return f"{parsed.scheme}://{host}:{parsed.port}"
 
 
-def _load_seat(schema_id: str, base: str) -> dict[str, Any]:
+def _load_seat_local(schema_id: str) -> dict[str, Any] | None:
+    from agathodaimon._nidus.path import appliance_runtime_path
+
+    try:
+        with (appliance_runtime_path("seats") / f"{schema_id}.json").open("rb") as source:
+            raw = source.read(64 * 1024 + 1)
+    except OSError:
+        return None
+    if len(raw) > 64 * 1024:
+        raise ValueError("schema-seat-too-large")
+    seat = json.loads(raw.decode("utf-8"))
+    if not isinstance(seat, dict) or seat.get("schema") != schema_id:
+        raise ValueError("schema-seat-identity-mismatch")
+    return seat
+
+
+def _load_seat(schema_id: str) -> dict[str, Any]:
     with _SCHEMA_LOCK:
         cached = _SCHEMA_CACHE.get(schema_id)
         if cached is not None:
             _SCHEMA_CACHE.move_to_end(schema_id)
             return cached
-    request = UrlRequest(
-        f"{base}/api/v1/appliance/caduceus-schema-registry/read-one-schema-seat-by-its-id",
-        data=json.dumps({"id": schema_id}).encode("utf-8"),
-        headers={"Accept": "application/json", "Content-Type": "application/json"},
-        method="POST",
-    )
-    with urlopen(request, timeout=2.0) as response:
-        raw = response.read(64 * 1024 + 1)
-    if len(raw) > 64 * 1024:
-        raise ValueError("schema-seat-too-large")
-    answer = json.loads(raw.decode("utf-8"))
-    seat = answer.get("seat") if isinstance(answer, dict) and answer.get("ok") is True else None
-    if not isinstance(seat, dict) or seat.get("schema") != schema_id:
-        raise ValueError("schema-seat-identity-mismatch")
+    seat = _load_seat_local(schema_id)
+    if seat is None:
+        base = _caduceus_base_url()
+        request = UrlRequest(
+            f"{base}/api/v1/appliance/caduceus-schema-registry/read-one-schema-seat-by-its-id",
+            data=json.dumps({"id": schema_id}).encode("utf-8"),
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=2.0) as response:
+            raw = response.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            raise ValueError("schema-seat-too-large")
+        answer = json.loads(raw.decode("utf-8"))
+        seat = answer.get("seat") if isinstance(answer, dict) and answer.get("ok") is True else None
+        if not isinstance(seat, dict) or seat.get("schema") != schema_id:
+            raise ValueError("schema-seat-identity-mismatch")
     with _SCHEMA_LOCK:
         _SCHEMA_CACHE[schema_id] = seat
         _SCHEMA_CACHE.move_to_end(schema_id)
@@ -272,17 +291,20 @@ def _load_seat(schema_id: str, base: str) -> dict[str, Any]:
     return seat
 
 
+def warm_schema_seats() -> bool:
+    """Load both static seats in the daemon before its children fork."""
+    try:
+        _load_seat(LOAD_CONTEXT_SCHEMA)
+        _load_seat(BENCHMARK_SCHEMA)
+        return True
+    except Exception:
+        return False
+
+
 def _load_limits() -> tuple[dict[str, int], str | None]:
     try:
-        with _SCHEMA_LOCK:
-            context_seat = _SCHEMA_CACHE.get(LOAD_CONTEXT_SCHEMA)
-            benchmark_seat = _SCHEMA_CACHE.get(BENCHMARK_SCHEMA)
-        if context_seat is None or benchmark_seat is None:
-            base = _caduceus_base_url()
-            if context_seat is None:
-                context_seat = _load_seat(LOAD_CONTEXT_SCHEMA, base)
-            if benchmark_seat is None:
-                benchmark_seat = _load_seat(BENCHMARK_SCHEMA, base)
+        context_seat = _load_seat(LOAD_CONTEXT_SCHEMA)
+        benchmark_seat = _load_seat(BENCHMARK_SCHEMA)
         budgets = context_seat.get("budgets")
         if not isinstance(budgets, Mapping):
             raise ValueError("context-seat-budgets-missing")

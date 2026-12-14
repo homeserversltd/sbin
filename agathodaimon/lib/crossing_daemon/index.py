@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from agathodaimon import cli
+from agathodaimon import _load_trace, cli
 
 SCHEMA = 'caduceus.staff.crossing.v1'
 REQUEST_LIMIT = 256 * 1024
@@ -361,6 +361,7 @@ class CrossingDaemon:
             os.chmod(self.path, 0o600)
             if os.geteuid() == 0:
                 set_socket_acl(self.path)
+            _load_trace.warm_schema_seats()
             server.listen(64)
             server.settimeout(1)
             while not self.stop.is_set():
