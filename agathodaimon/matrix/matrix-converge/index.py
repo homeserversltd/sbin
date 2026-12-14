@@ -27,9 +27,8 @@ def require_floor() -> None:
     missing = [package for package in FLOOR if nidus_run(["dpkg-query", "-W", "-f=${db:Status-Status}", package], timeout=None).stdout.strip() != "installed"]
     if missing:
         raise RuntimeError("matrix-floor-missing:" + ",".join(missing))
-    for path, signal in ((Path("/usr/share/element-web/index.html"), "element-web-index"), (Path("/usr/share/element-web/.artifact-sha256"), "element-web-artifact-sha256")):
-        if not path.is_file():
-            raise RuntimeError("matrix-floor-missing:" + signal)
+    if not Path("/usr/share/element-web/index.html").is_file():
+        raise RuntimeError("matrix-floor-missing:element-web-index")
 
 
 def atomic_text(path: Path, text: str, mode: int = 0o644) -> None:
@@ -82,7 +81,7 @@ def update_portals(config_url: str) -> dict:
 
 
 def converge(plan: bool, config_url: str, state_root: Path, check: bool = False) -> dict:
-    paths = {"secret": Path("/etc/matrix-synapse/conf.d/90-birth-secrets.yaml"), "nginx": (Path("/etc/nginx/sites-available/matrix.home.arpa"), Path("/etc/nginx/sites-enabled/matrix.home.arpa"), Path("/etc/nginx/sites-available/agora.home.arpa"), Path("/etc/nginx/sites-enabled/agora.home.arpa")), "unbound": (Path("/etc/unbound/unbound.conf"), Path("/etc/unbound/unbound.conf.d/matrix.conf"))}
+    paths = {"secret": Path("/etc/matrix-synapse/conf.d/90-birth-secrets.yaml"), "nginx": (Path("/etc/nginx/sites-available/matrix.home.arpa"), Path("/etc/nginx/sites-enabled/matrix.home.arpa"), Path("/etc/nginx/sites-available/agora.home.arpa"), Path("/etc/nginx/sites-enabled/agora.home.arpa"), Path("/etc/nginx/conf.d/agathodaimon-matrix-home-arpa.conf"), Path("/etc/nginx/conf.d/agathodaimon-agora-home-arpa.conf"), Path("/etc/nginx/conf.d/agora-chat-redirect.conf")), "unbound": (Path("/etc/unbound/unbound.conf"), Path("/etc/unbound/unbound.conf.d/matrix.conf"))}
     planned = {"floor": list(FLOOR), "secret": str(paths["secret"]), "validate": [["nginx", "-t"], ["unbound-checkconf"], ["logrotate", "--debug", "/etc/logrotate.d/matrix-synapse"]], "config": config_url, "fingerprintState": str(state_root)}
     if plan: return {"ok": True, "planned": True, "changed": None, "plan": planned, "firstMissingSignal": "none"}
     if check:
