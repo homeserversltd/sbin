@@ -23,6 +23,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, NoReturn, Sequence, cast
 
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
+from agathodaimon._nidus.run import popen as nidus_popen
 from agathodaimon._nidus.unit import systemctl as nidus_systemctl
 from agathodaimon.lib.keyman_export.index import (
     EXPORT_LOCK_TIMEOUT,
@@ -188,8 +190,8 @@ def drive_guard():
             if not stat.S_ISREG(st.st_mode) or st.st_uid != 0:
                 raise OSError("unsafe lock file")
             try:
-                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
+                acquire_fd(fd, shared=True, blocking=False)
+            except LockUnavailable:
                 raise Refusal("sync-hold-refused-running", "sync-lock") from None
             try:
                 fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 0, os.SEEK_SET)
@@ -336,7 +338,7 @@ def _run(argv: Sequence[str], *, input_data: bytes | bytearray | None = None, ti
     command_step = _safe_step(step or os.path.basename(command[0]))
     process: subprocess.Popen[bytes] | None = None
     try:
-        process = subprocess.Popen(
+        process = nidus_popen(
             command,
             stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL if suppress_output else subprocess.PIPE,

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import configparser
 import ctypes
-import fcntl
 import grp
 import ipaddress
 import os
@@ -22,6 +21,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 from agathodaimon import _deed
+from agathodaimon._nidus import run as nidus_run
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.unit import systemctl
 
 PREFIX = "forgejo-nas-export-"
@@ -80,8 +81,8 @@ def acquire(cfg):
         os.close(fd)
         raise Failure("launch-failed", "refused")
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        acquire_fd(fd, blocking=False)
+    except LockUnavailable:
         os.close(fd)
         raise Failure("busy", "refused")
     return fd
@@ -95,8 +96,10 @@ def mounted(path):
 
 def call(args, failure, timeout=None, **kwargs):
     try:
-        p = subprocess.run(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=timeout, check=False, **kwargs)
+        if kwargs.get("stdout") is None:
+            kwargs["stdout"] = 1
+        p = nidus_run.run(args, stdin=subprocess.DEVNULL, discard_stderr=True,
+                          timeout=timeout, check=False, text=False, **kwargs)
         if p.returncode:
             raise Failure(failure)
         return p
@@ -137,8 +140,8 @@ def launch(wait=False):
         cmd += ["--", sys.executable, str(Path(__file__).resolve()), "--worker"]
         if wait:
             try:
-                completed = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                           stderr=subprocess.PIPE, check=False, env={**os.environ, "LC_ALL": "C"})
+                completed = nidus_run.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          timeout=None, text=False, check=False, env={**os.environ, "LC_ALL": "C"})
             except OSError:
                 raise Failure("launch-failed", "refused")
             match = re.search(rb"^Finished with result: ([a-z0-9-]+)\s*$", completed.stderr, re.M)

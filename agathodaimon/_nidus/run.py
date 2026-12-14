@@ -5,6 +5,7 @@ import signal
 import subprocess
 from typing import IO, Literal, Mapping, Sequence, overload
 
+_CAPTURE_STDERR = object()
 
 @overload
 def run(
@@ -16,7 +17,7 @@ def run(
     discard_stderr: bool = False, text: Literal[True] = True, check: bool = False,
     pass_fds: Sequence[int] = (), user: str | int | None = None,
     group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
-    cwd: str | os.PathLike[str] | None = None,
+    cwd: str | os.PathLike[str] | None = None, stdout=None, stderr=_CAPTURE_STDERR,
 ) -> subprocess.CompletedProcess[str]: ...
 
 
@@ -30,7 +31,7 @@ def run(
     discard_stderr: bool = False, text: Literal[False], check: bool = False,
     pass_fds: Sequence[int] = (), user: str | int | None = None,
     group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
-    cwd: str | os.PathLike[str] | None = None,
+    cwd: str | os.PathLike[str] | None = None, stdout=None, stderr=_CAPTURE_STDERR,
 ) -> subprocess.CompletedProcess[bytes]: ...
 
 
@@ -44,7 +45,7 @@ def run(
     discard_stderr: bool = False, text: bool, check: bool = False,
     pass_fds: Sequence[int] = (), user: str | int | None = None,
     group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
-    cwd: str | os.PathLike[str] | None = None,
+    cwd: str | os.PathLike[str] | None = None, stdout=None, stderr=_CAPTURE_STDERR,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]: ...
 
 
@@ -67,14 +68,20 @@ def run(
     group: str | int | None = None,
     extra_groups: Sequence[str | int] | None = None,
     cwd: str | os.PathLike[str] | None = None,
+    stdout=None,
+    stderr=_CAPTURE_STDERR,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     """Capture streams as text by default; optionally discard, use bytes or check."""
     if not text and (encoding is not None or errors is not None):
         raise ValueError("encoding and errors cannot be used in bytes mode")
+    if stdout is not None and discard_stdout:
+        raise ValueError("stdout and discard_stdout cannot both be used")
+    if stderr is not _CAPTURE_STDERR and discard_stderr:
+        raise ValueError("stderr and discard_stderr cannot both be used")
     options = _process_options(pass_fds, user, group, extra_groups, cwd)
     argv = list(command)
-    stdout_target = subprocess.DEVNULL if discard_stdout else subprocess.PIPE
-    stderr_target = subprocess.DEVNULL if discard_stderr else subprocess.PIPE
+    stdout_target = stdout if stdout is not None else (subprocess.DEVNULL if discard_stdout else subprocess.PIPE)
+    stderr_target = stderr if stderr is not _CAPTURE_STDERR else (subprocess.DEVNULL if discard_stderr else subprocess.PIPE)
     if not kill_group:
         return subprocess.run(
             argv, stdout=stdout_target, stderr=stderr_target, text=text,
@@ -130,6 +137,7 @@ def popen(
     pass_fds: Sequence[int] = (), user: str | int | None = None,
     group: str | int | None = None, extra_groups: Sequence[str | int] | None = None,
     cwd: str | os.PathLike[str] | None = None, start_new_session: bool = False,
+    preexec_fn=None,
 ) -> subprocess.Popen:
     """Start a process with caller-owned streaming pipes."""
     if not text and (encoding is not None or errors is not None):
@@ -137,6 +145,8 @@ def popen(
     options = _process_options(pass_fds, user, group, extra_groups, cwd)
     if start_new_session:
         options["start_new_session"] = True
+    if preexec_fn is not None:
+        options["preexec_fn"] = preexec_fn
     return subprocess.Popen(
         list(command), stdin=stdin, stdout=stdout, stderr=stderr, env=env,
         text=text, encoding=encoding, errors=errors, **options,

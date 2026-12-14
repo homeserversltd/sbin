@@ -1,7 +1,6 @@
 """Run the kanban beat in the Hermes account, not the staff caller's account."""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -14,6 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from agathodaimon.hermes.kanban import decision
 from agathodaimon._deed import send
+from agathodaimon._nidus import run as nidus_run
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 
 NO_ACTION = {'hold-record-state', 'noop', 'skip', 'inspect-running-do-not-steal-pan', 'hold-blocked'}
 
@@ -26,8 +27,8 @@ def _cli(*args, profile='default', on_start=None):
            'HERMES_PROFILE': profile, 'PYTHONDONTWRITEBYTECODE': '1'}
     command = [decision.hermes_cli(), '-p', profile, *args]
     if on_start is None:
-        return subprocess.run(command, capture_output=True, text=True, env=env)
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        return nidus_run.run(command, timeout=None, text=True, env=env)
+    proc = nidus_run.popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
     try:
         on_start()
     except Exception:
@@ -264,8 +265,8 @@ def run(payload, *, locked=False):
                 handle = lock.open('rb')
         if handle is not None:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                acquire_fd(handle.fileno(), blocking=False)
+            except LockUnavailable:
                 response['firstMissingSignal'] = 'hermes-kanban-busy'
                 return response
         if board is not None:
@@ -333,7 +334,7 @@ def _events(payload):
 def _launch(payload):
     failed = {'ok': False, 'boards': [], 'beats': 0, 'event_through': None,
               'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'}
-    proc = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--background'],
+    proc = nidus_run.popen([sys.executable, '-B', str(Path(__file__).resolve()), '--background'],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             text=True, start_new_session=True)
     try:
@@ -358,8 +359,8 @@ def _background(payload):
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open('a+b') as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            acquire_fd(handle.fileno(), blocking=False)
+        except LockUnavailable:
             response['firstMissingSignal'] = 'hermes-kanban-busy'
             print(json.dumps(response), flush=True)
             return

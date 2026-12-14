@@ -4,7 +4,6 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import configparser
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -21,7 +20,8 @@ from urllib.parse import urlsplit, unquote
 # Direct execution by the transient service and dynamic staff loading share a root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 from agathodaimon._nidus.path import appliance_runtime_path
-from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
+from agathodaimon._nidus.run import popen as nidus_popen, run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.storage.backup.backblaze import shared as backblaze
 
@@ -140,8 +140,8 @@ def database_rows(database):
              "COALESCE((SELECT json_agg(json_build_array(l.repository_id,l.oid)) "
              "FROM lfs_meta_object l),'[]'::json) AS lfs) t")
     try:
-        proc = subprocess.run(["/usr/sbin/runuser", "-u", "postgres", "--", "/usr/bin/psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", query],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, check=False)
+        proc = nidus_run(["/usr/sbin/runuser", "-u", "postgres", "--", "/usr/bin/psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", query],
+                         stdin=subprocess.DEVNULL, discard_stderr=True, text=False, timeout=12, check=False)
         if proc.returncode:
             refuse("database", "forgejo-inventory-unavailable")
         value = json.loads(proc.stdout)
@@ -225,8 +225,8 @@ def exclusions(paths, skips, uuids, lfs_oids):
 
 def run_short(args, timeout=5):
     try:
-        return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+        return nidus_run(args, stdin=subprocess.DEVNULL, discard_stderr=True,
+                         text=False, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         refuse("launch", "systemd-unavailable")
 
@@ -244,8 +244,8 @@ def launch(bucket):
         # A stable existing inode serializes the admission window without a state file.
         with APP_INI.open("rb") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                acquire_fd(lock.fileno(), blocking=False)
+            except LockUnavailable:
                 refuse("launch", "backup-already-active")
             current = _systemctl("list-units", "--all", "--plain", "--no-legend",
                                  "--state=active,activating,reloading,deactivating", UNIT_PREFIX + "*.service",
@@ -267,7 +267,10 @@ def launch(bucket):
 
 def checked(args, step, **kwargs):
     try:
-        result = subprocess.run(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, **kwargs)
+        stdout = kwargs.pop("stdout", None)
+        result = nidus_run(args, stdin=subprocess.DEVNULL, stdout=1 if stdout is None else stdout,
+                           stderr=kwargs.pop("stderr", subprocess.DEVNULL),
+                           timeout=kwargs.pop("timeout", None), text=False, check=False, **kwargs)
     except OSError:
         refuse(step, step + "-unavailable")
     if result.returncode:
@@ -282,7 +285,9 @@ def backup_child(args, **kwargs):
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
     child = None
     try:
-        child = subprocess.Popen(args, start_new_session=True,
+        kwargs.setdefault("stdout", None)
+        kwargs.setdefault("stderr", None)
+        child = nidus_popen(args, start_new_session=True,
                                  preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, previous),
                                  **kwargs)
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
@@ -454,7 +459,7 @@ def backup(bucket):
         signal.alarm(deadline_seconds)
         lock_path = backblaze.config_lock_path()
         config_lock = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        fcntl.flock(config_lock, fcntl.LOCK_SH)
+        acquire_fd(config_lock, shared=True)
         try:
             row, skips = read_config(bucket, appliance_runtime_path("config"))
         finally:
@@ -462,7 +467,7 @@ def backup(bucket):
             config_lock = None
         paths = forgejo_paths(APP_INI, WORK)
         operation_lock = APP_INI.open('rb')
-        fcntl.flock(operation_lock, fcntl.LOCK_EX)
+        acquire_fd(operation_lock.fileno())
         try:
             env, application_key = backblaze.restic_environment(row)
             secrets.append(application_key)
