@@ -21,6 +21,7 @@ _PENDING_NOTIFICATIONS_DOOR = (
     "/api/v1/appliance/household-notification-ledger/"
     "list-the-pending-household-notifications-by-reading-the-ledger-or-asking-the-gateway"
 )
+_SEAT_IDENTITY_DOOR = "/api/v1/network/ruyi-staff-roster/read-the-identity-of-this-seat-by-its-own-mac-with-optional-stats"
 _HOUSE_CA_STATUS_DOOR = "/api/v1/network/house-ca/status-the-house-ca-root-and-leaf-certificates-and-their-validity"
 _PAIR_YES_DOOR = ("/api/v1/storage/backup-box-pairing/"
                   "admit-the-homeserver-ask-to-hold-a-backup-drive-on-this-box-checking-the-drive-first")
@@ -150,7 +151,7 @@ def _refusal(value: dict[str, Any]) -> str:
 
 def _own_mac() -> str:
     try:
-        status, receipt = _get_json("/api/v1/ruyi?seat=1", CADUCEUS_URL)
+        status, receipt = _post_json(_SEAT_IDENTITY_DOOR, {"seat": "1"}, CADUCEUS_URL)
         if status != 200 or not receipt or receipt.get("ok") is not True or receipt.get("service") != "caduceus":
             return ""
         seat = receipt.get("seat")
