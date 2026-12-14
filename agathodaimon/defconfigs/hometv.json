@@ -8,7 +8,8 @@
     "gtk4",
     "keyman",
     "backup-drive",
-    "clock-follower"
+    "clock-follower",
+    "pid2-unit"
   ],
   "choices": {}
 }

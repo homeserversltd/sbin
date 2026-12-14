@@ -21,6 +21,9 @@
     "appliance/journal-vacuum/verify",
     "appliance/power/poweroff",
     "appliance/power/reboot",
+    "appliance/restart",
+    "appliance/restartable",
+    "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
     "appliance/service/disable",
     "appliance/service/enable",
     "appliance/service/reload",
@@ -134,6 +137,12 @@
     "storage/vault/policy/read",
     "storage/vault/policy/write",
     "storage/vault/skeleton/verify",
+    "unit/disable",
+    "unit/enable",
+    "unit/restart",
+    "unit/start",
+    "unit/status",
+    "unit/stop",
     "update/module-mode",
     "update/module-toggle",
     "update/rollback-dismiss",
@@ -303,6 +312,30 @@
       "household-time"
     ],
     [
+      "unit",
+      "disable"
+    ],
+    [
+      "unit",
+      "enable"
+    ],
+    [
+      "unit",
+      "restart"
+    ],
+    [
+      "unit",
+      "start"
+    ],
+    [
+      "unit",
+      "status"
+    ],
+    [
+      "unit",
+      "stop"
+    ],
+    [
       "update",
       "service"
     ],
@@ -319,6 +352,8 @@
     "/api/v1/access/sudo/mode",
     "/api/v1/appliance/power/poweroff",
     "/api/v1/appliance/power/reboot",
+    "/api/v1/appliance/restart-listed",
+    "/api/v1/appliance/restartable",
     "/api/v1/cert/status",
     "/api/v1/cert/trust-fetch",
     "/api/v1/cert/trust-install",
@@ -379,6 +414,9 @@
       "appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id",
       "appliance/power/poweroff",
       "appliance/power/reboot",
+      "appliance/restart",
+      "appliance/restartable",
+      "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
       "appliance/service/disable",
       "appliance/service/enable",
       "appliance/service/reload",
@@ -521,6 +559,8 @@
       "/api/v1/access/sudo/mode",
       "/api/v1/appliance/power/poweroff",
       "/api/v1/appliance/power/reboot",
+      "/api/v1/appliance/restart-listed",
+      "/api/v1/appliance/restartable",
       "/api/v1/cert/trust-fetch",
       "/api/v1/cert/trust-install",
       "/api/v1/network/bandwidth/measure",
