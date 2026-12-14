@@ -1,7 +1,7 @@
 """Read the IPv4 neighbor table on lan0. Fields: none."""
 
-from agathodaimon._nidus.alias import run_stop
+from agathodaimon.network.neighbor import _table
 
 
 def main(argv=None):
-    return run_stop("network/neighbor/read", argv)
+    return _table.answer(_table.read)
