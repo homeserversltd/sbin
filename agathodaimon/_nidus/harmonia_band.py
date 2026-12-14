@@ -75,21 +75,94 @@ def _null_stdin() -> None:
             os.close(descriptor)
 
 
+def _envelope_command(envelope: Any, allowed_argv: Callable[[list[str]], bool]) -> list[str]:
+    """Check the kernel and the stop's existing authority without rebuilding the envelope."""
+    if not isinstance(envelope, dict):
+        raise Refusal("harmonia-press-envelope-invalid")
+    intent_id = envelope.get("intent_id")
+    transition = envelope.get("transition")
+    if (
+        envelope.get("schema") != "harmonia.command.v1"
+        or not isinstance(intent_id, str)
+        or _INTENT_ID.fullmatch(intent_id) is None
+        or not isinstance(transition, str)
+        or not transition
+        or "version" not in envelope
+        or "timestamp" not in envelope
+    ):
+        raise Refusal("harmonia-press-envelope-kernel-invalid")
+
+    flags = envelope.get("flags")
+    flags = flags if isinstance(flags, dict) else {}
+    target = envelope.get("target")
+    target = target if isinstance(target, dict) else {}
+    # Match Harmonia's plain-name-first, null-falls-back flag lookup.
+    apply = flags.get("apply")
+    if apply is None:
+        apply = flags.get("--apply")
+    applying = apply is True
+    if transition == "update-check":
+        if applying:
+            raise Refusal("harmonia-press-envelope-transition-refused")
+        authority_argv = [_HARMONIA, "update", "--check"]
+    elif transition == "update":
+        authority_argv = [_HARMONIA, "update"] + (["--apply"] if applying else [])
+    elif transition == "update-module":
+        module = flags.get("module")
+        profile = target.get("profile_index_json")
+        # Missing target is the primitive; this value is only for the
+        # allowlist check, never substituted into the forwarded envelope.
+        if profile is None:
+            profile = "/etc/harmonia/profiles/local/index.json"
+        if not isinstance(module, str) or not isinstance(profile, str):
+            raise Refusal("harmonia-press-envelope-transition-refused")
+        authority_argv = [_HARMONIA, "update-module", profile, "--module", module]
+        if applying:
+            authority_argv.append("--apply")
+    elif transition == "interactable/list":
+        if applying:
+            raise Refusal("harmonia-press-envelope-transition-refused")
+        authority_argv = [_HARMONIA, "interactable", "list", "--json"]
+    elif transition in ("interactable/run", "interactable/silence", "interactable/unsilence"):
+        identifier = target.get("id")
+        if not isinstance(identifier, str):
+            raise Refusal("harmonia-press-envelope-transition-refused")
+        authority_argv = [_HARMONIA, "interactable", transition.split("/", 1)[1], identifier]
+    else:
+        raise Refusal("harmonia-press-envelope-transition-refused")
+    if not allowed_argv(authority_argv):
+        raise Refusal("harmonia-press-envelope-transition-refused")
+    return [_HARMONIA, "--envelope", json.dumps(envelope, separators=(",", ":"))]
+
+
 def main(allowed_argv: Callable[[list[str]], bool]) -> int:
     try:
         payload, payload_intent_id, outer_intent_id = _request_object()
-        if "argv" not in payload or "invocation_id" not in payload:
+        if "invocation_id" not in payload:
             raise Refusal("harmonia-press-request-invalid")
-        command = payload["argv"]
         invocation_id = payload["invocation_id"]
-        if not isinstance(command, list) or any(not isinstance(item, str) for item in command):
-            raise Refusal("harmonia-press-argv-invalid")
-        if not allowed_argv(command):
-            raise Refusal("harmonia-press-argv-invalid")
+        envelope_mode = "envelope" in payload
+        if envelope_mode:
+            command = _envelope_command(payload["envelope"], allowed_argv)
+        else:
+            if "argv" not in payload:
+                raise Refusal("harmonia-press-request-invalid")
+            command = payload["argv"]
+            if not isinstance(command, list) or any(not isinstance(item, str) for item in command):
+                raise Refusal("harmonia-press-argv-invalid")
+            if len(command) == 3 and command[:2] == [_HARMONIA, "--envelope"]:
+                try:
+                    envelope = json.loads(command[2])
+                except (ValueError, RecursionError):
+                    raise Refusal("harmonia-press-envelope-invalid") from None
+                command = _envelope_command(envelope, allowed_argv)
+                envelope_mode = True
+            elif not allowed_argv(command):
+                raise Refusal("harmonia-press-argv-invalid")
         if not isinstance(invocation_id, str) or _INVOCATION_ID.fullmatch(invocation_id) is None:
             raise Refusal("harmonia-press-invocation-id-invalid")
         # Interactables share this runner, but do not consume intent IDs.
-        if len(command) >= 2 and command[1] in ("update", "update-module"):
+        if not envelope_mode and len(command) >= 2 and command[1] in ("update", "update-module"):
             # Only an explicit payload ID must satisfy the Harmonia option grammar.
             intent_id = payload_intent_id
             if intent_id is not None:
