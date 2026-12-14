@@ -21,7 +21,6 @@ SERVICE_ALIASES = {
     "disk-doors": ("storage", "disk-doors"),
     "ssh-exposure": ("settings", "ssh"),
     "desktop-cache": ("settings", "default-apps", "desktop-cache"),
-    "rebis-profile-retire": ("update", "profile-retire"),
 }
 
 def _index(path: Path) -> dict:

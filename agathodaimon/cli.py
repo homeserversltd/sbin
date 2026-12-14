@@ -64,7 +64,6 @@ SERVICE_ALIASES = {
     "staff-daemon": ("python", "staff-daemon"),
     "ssh-exposure": ("settings", "ssh"),
     "desktop-cache": ("settings", "default-apps", "desktop-cache"),
-    "rebis-profile-retire": ("update", "profile-retire"),
 }
 
 def _index(path: Path) -> dict:
