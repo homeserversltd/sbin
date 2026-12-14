@@ -12,11 +12,11 @@ import stat
 import sys
 import time
 import unicodedata
-from uuid import uuid4
 
 from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
 from agathodaimon._nidus.lock import held, household_config_held, identity_lock_path
 from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.keyman._common import _scrub
 
 _CONFIG = import_module("agathodaimon.update.module-toggle.index")
@@ -77,31 +77,17 @@ def _config_snapshot(directory, filename):
 
 
 def _replace_config(directory, filename, raw, meta, updated):
-    # Same-directory staging and fsyncs, with mode set *after* fchown (which
-    # can clear permission bits). No backup, and no following a config symlink.
-    staged = ".config." + uuid4().hex
-    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                 0o600, dir_fd=directory)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(updated)
-            stream.flush()
-            os.fchown(stream.fileno(), meta.st_uid, meta.st_gid)
-            os.fchmod(stream.fileno(), stat.S_IMODE(meta.st_mode))
-            os.fsync(stream.fileno())
+    def _verify_unchanged(_dir_fd, _tmp_name):
         try:
-            current, current_meta = _config_snapshot(directory, filename)
+            current, current_meta = _config_snapshot(_dir_fd, filename)
         except FileNotFoundError:
             raise Refusal("config-changed") from None
         if current != raw or _identity(meta) != _identity(current_meta):
             raise Refusal("config-changed")
-        os.replace(staged, filename, src_dir_fd=directory, dst_dir_fd=directory)
-        os.fsync(directory)
-    finally:
-        try:
-            os.unlink(staged, dir_fd=directory)
-        except FileNotFoundError:
-            pass
+
+    atomic_replace_at(directory, filename, updated, stat.S_IMODE(meta.st_mode),
+                      (meta.st_uid, meta.st_gid), prefix=".config.", fsync_dir=True,
+                      before_replace=_verify_unchanged)
 
 
 def _register(raw, name):
