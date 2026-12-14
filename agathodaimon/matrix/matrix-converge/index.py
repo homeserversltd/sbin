@@ -23,12 +23,17 @@ def result(argv: list[str], **kwargs: object) -> dict:
     return {"argv": argv, "exit": completed.returncode, "stdout": completed.stdout.strip(), "stderr": completed.stderr.strip(), **kwargs}
 
 
+def require_web_client_floor(roots: Sequence[Path]) -> bool:
+    if any((root / "index.html").is_file() and (root / ".artifact-sha256").is_file() for root in roots):
+        return True
+    raise RuntimeError("matrix-floor-missing:agora-web-client")
+
+
 def require_floor() -> None:
     missing = [package for package in FLOOR if nidus_run(["dpkg-query", "-W", "-f=${db:Status-Status}", package], timeout=None).stdout.strip() != "installed"]
     if missing:
         raise RuntimeError("matrix-floor-missing:" + ",".join(missing))
-    if not Path("/usr/share/element-web/index.html").is_file():
-        raise RuntimeError("matrix-floor-missing:element-web-index")
+    require_web_client_floor((Path("/usr/share/cinny"), Path("/usr/share/element-web")))
 
 
 def atomic_text(path: Path, text: str, mode: int = 0o644) -> None:
