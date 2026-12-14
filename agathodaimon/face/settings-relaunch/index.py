@@ -6,6 +6,7 @@ import os
 import pwd
 import select
 import signal
+import sys
 import time
 from pathlib import Path
 
@@ -149,8 +150,10 @@ def _wait_for_window(environment: dict[str, str], previous: set[int], uid: int) 
     raise FaceError("face-settings-relaunch-window-unobserved")
 
 
-def relaunch() -> dict:
+def relaunch(check: bool = False) -> dict:
     receipt = {"ok": True, "relaunched": 0, "kept": 0, "firstMissingSignal": "none", "_attempted": False}
+    if check:
+        receipt["stale"] = 0
     def failure(name: str) -> None:
         receipt["ok"] = False
         if receipt["firstMissingSignal"] == "none":
@@ -172,6 +175,20 @@ def relaunch() -> dict:
             except (OSError, ValueError, IndexError):
                 failure("face-settings-relaunch-process-observation-failed")
         if not candidates:
+            if check and receipt["ok"]:
+                receipt["outcome"] = "current"
+            return receipt
+        if check:
+            newest = _newest_file()
+            ticks = os.sysconf("SC_CLK_TCK")
+            boot_ns = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            for _pid, _parent, started in candidates:
+                if boot_ns + (started + 1) * 1_000_000_000 // ticks >= newest:
+                    receipt["kept"] += 1
+                else:
+                    receipt["stale"] += 1
+            if receipt["ok"]:
+                receipt["outcome"] = "stale" if receipt["stale"] else "current"
             return receipt
         # Lock the existing seat directory, not a state file, across concurrent presses.
         with held_dir("face-settings-relaunch", path=GUI):
@@ -224,10 +241,28 @@ def relaunch() -> dict:
     return receipt
 
 
+def _check_requested(argv) -> bool:
+    if argv is not None and "--check" in argv:
+        return True
+    try:
+        if sys.stdin.isatty():
+            return False
+        raw = sys.stdin.read().strip()
+        if not raw:
+            return False
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return False
+        payload = data.get("payload")
+        return data.get("check") is True or (isinstance(payload, dict) and payload.get("check") is True)
+    except (OSError, ValueError, UnicodeError):
+        return False
+
+
 def main(argv=None) -> int:
     started = time.monotonic()
     try:
-        result = relaunch()
+        result = relaunch(check=_check_requested(sys.argv[1:] if argv is None else argv))
     except Exception:
         result = {"ok": False, "relaunched": 0, "kept": 0,
                   "firstMissingSignal": "face-settings-relaunch-unexpected-failure", "_attempted": False}

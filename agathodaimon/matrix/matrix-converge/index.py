@@ -81,10 +81,23 @@ def update_portals(config_url: str) -> dict:
     return {"portalsConverged": not drift, "portalDrift": drift}
 
 
-def converge(plan: bool, config_url: str, state_root: Path) -> dict:
+def converge(plan: bool, config_url: str, state_root: Path, check: bool = False) -> dict:
     paths = {"secret": Path("/etc/matrix-synapse/conf.d/90-birth-secrets.yaml"), "nginx": (Path("/etc/nginx/sites-available/matrix.home.arpa"), Path("/etc/nginx/sites-enabled/matrix.home.arpa"), Path("/etc/nginx/sites-available/agora.home.arpa"), Path("/etc/nginx/sites-enabled/agora.home.arpa")), "unbound": (Path("/etc/unbound/unbound.conf"), Path("/etc/unbound/unbound.conf.d/matrix.conf"))}
     planned = {"floor": list(FLOOR), "secret": str(paths["secret"]), "validate": [["nginx", "-t"], ["unbound-checkconf"], ["logrotate", "--debug", "/etc/logrotate.d/matrix-synapse"]], "config": config_url, "fingerprintState": str(state_root)}
     if plan: return {"ok": True, "planned": True, "changed": None, "plan": planned, "firstMissingSignal": "none"}
+    if check:
+        try:
+            require_floor()
+            secret_missing = not paths["secret"].exists()
+            nginx = reload_if_material_changed("nginx", paths["nginx"], state_root, True)
+            unbound = reload_if_material_changed("unbound", paths["unbound"], state_root, True)
+            drifted = secret_missing or bool(nginx["changed"]) or bool(unbound["changed"])
+            return {"ok": True, "checked": True, "planned": False, "changed": False,
+                    "outcome": "stale" if drifted else "current", "secretMissing": secret_missing,
+                    "fingerprints": [nginx, unbound], "firstMissingSignal": "none"}
+        except RuntimeError as error:
+            return {"ok": False, "checked": True, "planned": False, "changed": False,
+                    "firstMissingSignal": str(error)}
     try:
         require_floor()
         secret_created = ensure_secret(paths["secret"])
@@ -101,6 +114,7 @@ def converge(plan: bool, config_url: str, state_root: Path) -> dict:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agathodaimon-matrix-converge")
     parser.add_argument("--plan", action="store_true")
+    parser.add_argument("--check", action="store_true")
     parser.add_argument("--config-url", default=os.environ.get("CADUCEUS_CONFIG_URL", "http://127.0.0.1:3014"))
     parser.add_argument("--state-root", type=Path, default=Path(os.environ.get("CADUCEUS_MATRIX_STATE_ROOT", "/var/lib/harmonia/state")))
     try:
@@ -113,7 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-matrix-matrix-converge-arguments-invalid",
                           "mutationPerformed": False}))
         return 2
-    value = converge(args.plan, args.config_url.rstrip("/"), args.state_root)
+    value = converge(args.plan, args.config_url.rstrip("/"), args.state_root, args.check)
     print(json.dumps(value, sort_keys=True)); return 0 if value["ok"] else 1
 
 if __name__ == "__main__": raise SystemExit(main())
