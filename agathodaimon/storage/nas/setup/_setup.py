@@ -1,7 +1,6 @@
 """Root-only, single-door NAS disk setup transaction."""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import posixpath
@@ -19,9 +18,15 @@ import io
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from _envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
+try:
+    from _envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
+except ModuleNotFoundError as error:
+    if error.name != "_envelope":
+        raise
+    from agathodaimon._envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
-from agathodaimon._nidus.run import run
+from agathodaimon._nidus.run import popen, run
 from agathodaimon.lib.keyman_export.index import KEYMAN, KeymanExportError, exchange_session, export_credential
 from agathodaimon.keyman.custody import call as custody_call
 from agathodaimon.storage.nas.runtime import (
@@ -144,8 +149,8 @@ def _run(argv: Sequence[str], input_data: bytes | None = None, timeout: int = 60
     safe_argv = list(command_argv(argv))
     process = None
     try:
-        process = subprocess.Popen(safe_argv, stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        process = popen(safe_argv, stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         stdout, stderr = process.communicate(input=input_data, timeout=timeout)
         return subprocess.CompletedProcess(safe_argv, process.returncode, stdout, stderr)
     except subprocess.TimeoutExpired:
@@ -2413,8 +2418,8 @@ def _perform(request: dict[str, Any]) -> dict[str, Any]:
             lock_st = os.fstat(lock_fd)
             if not stat.S_ISREG(lock_st.st_mode) or lock_st.st_uid != 0:
                 raise OSError("unsafe-lock")
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (OSError, BlockingIOError):
+            acquire_fd(lock_fd, blocking=False)
+        except (OSError, BlockingIOError, LockUnavailable):
             raise Refusal("agathodaimon-nas-transaction-lock-unavailable", "transaction-lock")
         _record(receipt, "transaction-lock", True, acquired=True)
         info = _preflight(receipt, request["device"], request["role"])
@@ -2531,8 +2536,8 @@ def key_create(request: dict[str, Any]) -> dict[str, Any]:
             lock_st = os.fstat(lock_fd)
             if not stat.S_ISREG(lock_st.st_mode) or lock_st.st_uid != 0:
                 raise OSError("unsafe-lock")
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (OSError, BlockingIOError):
+            acquire_fd(lock_fd, blocking=False)
+        except (OSError, BlockingIOError, LockUnavailable):
             raise Refusal("agathodaimon-nas-transaction-lock-unavailable", "transaction-lock")
         _record(receipt, "transaction-lock", True, acquired=True)
         info = _preflight(receipt, request["device"], request["role"], request.get("flash", False))
@@ -2594,8 +2599,8 @@ def format(request: dict[str, Any]) -> dict[str, Any]:
             lock_st = os.fstat(lock_fd)
             if not stat.S_ISREG(lock_st.st_mode) or lock_st.st_uid != 0:
                 raise OSError("unsafe-lock")
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (OSError, BlockingIOError):
+            acquire_fd(lock_fd, blocking=False)
+        except (OSError, BlockingIOError, LockUnavailable):
             raise Refusal("agathodaimon-nas-transaction-lock-unavailable", "transaction-lock")
         _record(receipt, "transaction-lock", True, acquired=True)
         info = _preflight(receipt, request["device"], request["role"], request.get("flash", False))
@@ -2713,8 +2718,8 @@ def seat(request: dict[str, Any]) -> dict[str, Any]:
             lock_st = os.fstat(lock_fd)
             if not stat.S_ISREG(lock_st.st_mode) or lock_st.st_uid != 0:
                 raise OSError("unsafe-lock")
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (OSError, BlockingIOError):
+            acquire_fd(lock_fd, blocking=False)
+        except (OSError, BlockingIOError, LockUnavailable):
             raise Refusal("agathodaimon-nas-transaction-lock-unavailable", "transaction-lock")
         _record(receipt, "transaction-lock", True, acquired=True)
         info = _seat_info(receipt, request["device"], request["role"])
@@ -2785,8 +2790,8 @@ def rollback(request: dict[str, Any]) -> dict[str, Any]:
             lock_st = os.fstat(lock_fd)
             if not stat.S_ISREG(lock_st.st_mode) or lock_st.st_uid != 0:
                 raise OSError("unsafe-lock")
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (OSError, BlockingIOError):
+            acquire_fd(lock_fd, blocking=False)
+        except (OSError, BlockingIOError, LockUnavailable):
             raise Refusal("agathodaimon-nas-transaction-lock-unavailable", "transaction-lock")
         _record(receipt, "transaction-lock", True, acquired=True)
         try:

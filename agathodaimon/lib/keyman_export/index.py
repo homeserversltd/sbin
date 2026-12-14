@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import errno
-import fcntl
 import os
 import re
 import stat
@@ -13,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, NoReturn
 
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.run import run as nidus_run
 
 KEYMAN = "/vault/keyman/keyman"
@@ -901,9 +901,9 @@ def _acquire_export_lock(fd: int) -> None:
         if remaining <= 0:
             _refuse(EXPORT_LOCK_TIMEOUT)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_fd(fd, blocking=False)
         except OSError as failure:
-            if failure.errno not in {errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR}:
+            if not isinstance(failure, LockUnavailable) and failure.errno not in {errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR}:
                 _refuse(PREFLIGHT_UNOBSERVABLE)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1045,10 +1045,10 @@ def _export(service_name: str, scratch_root: str | os.PathLike[str] | None,
                 child_environment["KEYMAN_ROOT"] = layout.child_root
             try:
                 from agathodaimon.keyman.custody import call as custody_call
-                result = custody_call("export", subprocess.run, [layout.keyman, "export", service_name],
+                result = custody_call("export", nidus_run, [layout.keyman, "export", service_name],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL, env=child_environment,
-                                        timeout=EXPORT_TIMEOUT_SECONDS, check=False, close_fds=True)
+                                        timeout=EXPORT_TIMEOUT_SECONDS, check=False, text=False)
             except subprocess.TimeoutExpired:
                 _cleanup_observed_exchange(
                     exchange_fd, service_name, _observe_exchange(exchange_fd, service_name))
