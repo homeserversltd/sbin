@@ -1,6 +1,19 @@
 """House CA bundle-read stop."""
-from agathodaimon._nidus.alias import run_stop
+import json
+from agathodaimon import _envelope
 
+from agathodaimon.lib.house_ca import index as ca
 
 def main(argv=None):
-    return run_stop("network/cert/house-ca/bundle-read", argv)
+    request = None
+    try:
+        request = _envelope.read_fields('platform')
+        p = request.payload
+        receipt = ca.bundle_read(p.get("platform"))
+    except (_envelope.EnvelopeError, OSError, ValueError, TypeError, AttributeError, RuntimeError, ca.subprocess.CalledProcessError, ca.subprocess.TimeoutExpired) as error:
+        signal = "agathodaimon-house-ca-busy" if str(error) == "agathodaimon-house-ca-busy" else ("agathodaimon-house-ca-timeout" if isinstance(error, ca.subprocess.TimeoutExpired) else "agathodaimon-house-ca-refused")
+        receipt = ca._refusal("error", signal)
+    if request is not None:
+        receipt = _envelope.attach(receipt, request)
+    print(json.dumps(receipt, separators=(",", ":")))
+    return 0 if receipt.get("ok") else 1
