@@ -181,7 +181,6 @@
     "update/module-toggle",
     "update/rollback-dismiss",
     "update/schedule",
-    "update/service",
     "update/service/off",
     "update/service/on",
     "update/service/status",
@@ -433,10 +432,6 @@
     [
       "unit",
       "stop"
-    ],
-    [
-      "update",
-      "service"
     ],
     [
       "update",

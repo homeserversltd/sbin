@@ -126,7 +126,6 @@
     "update/module-toggle",
     "update/rollback-dismiss",
     "update/schedule",
-    "update/service",
     "update/service/off",
     "update/service/on",
     "update/service/status",
@@ -244,10 +243,6 @@
     [
       "time",
       "household-time"
-    ],
-    [
-      "update",
-      "service"
     ],
     [
       "update",

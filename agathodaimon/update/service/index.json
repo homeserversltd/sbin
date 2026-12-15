@@ -1,28 +1,12 @@
 {
   "hand": "envelope",
   "children": ["off", "on", "status"],
-  "envelope": {
-    "stdin": "json",
-    "keys": [
-      "action"
-    ],
-    "actions": [
-      "on",
-      "off",
-      "status"
-    ]
-  },
   "sclerite": {
     "name": "all",
     "features": {
       "all": {
-        "band": true,
-        "verbs": [
-          [
-            "update",
-            "service"
-          ]
-        ],
+        "band": false,
+        "verbs": [],
         "routes": [
           "/api/v1/sync/now",
           "/api/v1/update/check",
