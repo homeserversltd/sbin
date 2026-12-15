@@ -33,7 +33,7 @@ def require_floor() -> None:
     missing = [package for package in FLOOR if nidus_run(["dpkg-query", "-W", "-f=${db:Status-Status}", package], timeout=None).stdout.strip() != "installed"]
     if missing:
         raise RuntimeError("matrix-floor-missing:" + ",".join(missing))
-    require_web_client_floor((Path("/usr/share/cinny"), Path("/usr/share/element-web")))
+    require_web_client_floor((Path("/usr/share/cinny"),))
 
 
 def atomic_text(path: Path, text: str, mode: int = 0o644) -> None:

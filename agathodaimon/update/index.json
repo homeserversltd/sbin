@@ -3,7 +3,6 @@
     "module-mode",
     "module-toggle",
     "rollback-dismiss",
-    "profile-refresh",
     "sources-reseed",
     "service",
     "schedule"

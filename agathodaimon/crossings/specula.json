@@ -139,6 +139,7 @@
     "network/unbound-dns-blocklist/add-one-blocklist-source-by-its-url",
     "network/unbound-dns-blocklist/converge-the-unbound-blocklist-from-its-declared-sources-now",
     "network/unbound-dns-blocklist/remove-one-blocklist-source-by-its-url",
+    "network/unbound-dns-blocklist/verify-the-unbound-blocklist-currentness",
     "network/unbound-dns-device-name/add-one-device-name-by-its-hostname-and-ip",
     "network/unbound-dns-device-name/remove-one-device-name-by-its-hostname-and-ip",
     "network/unbound-dns-drop-in/set-the-unbound-drop-in-file-by-its-target-and-its-drop-in-text",

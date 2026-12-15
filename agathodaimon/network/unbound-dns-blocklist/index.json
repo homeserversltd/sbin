@@ -2,6 +2,7 @@
   "children": [
     "add-one-blocklist-source-by-its-url",
     "converge-the-unbound-blocklist-from-its-declared-sources-now",
-    "remove-one-blocklist-source-by-its-url"
+    "remove-one-blocklist-source-by-its-url",
+    "verify-the-unbound-blocklist-currentness"
   ]
 }
