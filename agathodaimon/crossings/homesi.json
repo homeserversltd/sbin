@@ -157,7 +157,10 @@
     "storage/backup/mirror/pull",
     "storage/disk/health",
     "storage/disk/wipe",
+    "storage/drive/add",
+    "storage/drive/remove",
     "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
+    "storage/shares/converge",
     "storage/upload/ingress",
     "storage/vault/open/unlock",
     "storage/vault/policy/read",
@@ -187,6 +190,14 @@
     "woodpecker/agent-token"
   ],
   "verbs": [
+    [
+      "drive",
+      "add"
+    ],
+    [
+      "drive",
+      "remove"
+    ],
     [
       "exousia",
       "bind"
@@ -372,6 +383,10 @@
       "ssh"
     ],
     [
+      "shares",
+      "converge"
+    ],
+    [
       "thyrsus",
       "admit"
     ],
@@ -508,9 +523,12 @@
     "/api/v1/settings/ssh/status",
     "/api/v1/storage/disk/health",
     "/api/v1/storage/disk/wipe",
+    "/api/v1/storage/drive/add",
+    "/api/v1/storage/drive/remove",
     "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register",
     "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-register",
     "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
+    "/api/v1/storage/shares/converge",
     "/api/v1/storage/vault/auto-decrypt",
     "/api/v1/storage/vault/unlock",
     "/api/v1/sync/now",
@@ -605,7 +623,10 @@
       "storage/backup/mirror/pull",
       "storage/disk/health",
       "storage/disk/wipe",
+      "storage/drive/add",
+      "storage/drive/remove",
       "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
+      "storage/shares/converge",
       "storage/vault/policy/read",
       "storage/vault/policy/write",
       "thyrsus/admit",
@@ -748,6 +769,9 @@
       "/api/v1/settings/ssh/on",
       "/api/v1/storage/disk/health",
       "/api/v1/storage/disk/wipe",
+      "/api/v1/storage/drive/add",
+      "/api/v1/storage/drive/remove",
+      "/api/v1/storage/shares/converge",
       "/api/v1/storage/vault/auto-decrypt",
       "/api/v1/thyrsus/admit",
       "/api/v1/thyrsus/forge-token",
