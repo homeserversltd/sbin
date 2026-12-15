@@ -559,6 +559,19 @@ def library(local: dict, known=None) -> dict:
             "facts": facts}
 
 
+class VkMemoryType(ctypes.Structure):
+    _fields_ = [("propertyFlags", ctypes.c_uint32), ("heapIndex", ctypes.c_uint32)]
+
+
+class VkMemoryHeap(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint64), ("flags", ctypes.c_uint32)]
+
+
+class VkPhysicalDeviceMemoryProperties(ctypes.Structure):
+    _fields_ = [("memoryTypeCount", ctypes.c_uint32), ("memoryTypes", VkMemoryType * 32),
+                ("memoryHeapCount", ctypes.c_uint32), ("memoryHeaps", VkMemoryHeap * 16)]
+
+
 def _vulkan_devices() -> list[dict]:
     """Use the loader, not a software Vulkan/CPU adapter as a GPU witness."""
     class InstanceInfo(ctypes.Structure):
@@ -574,6 +587,7 @@ def _vulkan_devices() -> list[dict]:
         loader.vkCreateInstance.argtypes = [ctypes.POINTER(InstanceInfo), ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
         loader.vkEnumeratePhysicalDevices.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
         loader.vkGetPhysicalDeviceProperties.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        loader.vkGetPhysicalDeviceMemoryProperties.argtypes = [ctypes.c_void_p, ctypes.POINTER(VkPhysicalDeviceMemoryProperties)]
         loader.vkDestroyInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         if loader.vkCreateInstance(ctypes.byref(InstanceInfo(sType=1)), None, ctypes.byref(instance)) != 0:
             raise LocalAIError("local-ai-vulkan-unavailable")
@@ -589,8 +603,13 @@ def _vulkan_devices() -> list[dict]:
             loader.vkGetPhysicalDeviceProperties(handle, properties)
             _api, _driver, vendor, device, kind = struct.unpack_from("=5I", properties.raw)
             if kind in (1, 2):  # integrated or discrete GPU; never CPU or virtual/software.
+                memory = VkPhysicalDeviceMemoryProperties()
+                loader.vkGetPhysicalDeviceMemoryProperties(handle, ctypes.byref(memory))
+                device_local_bytes = sum(heap.size for heap in memory.memoryHeaps[:min(memory.memoryHeapCount, 16)]
+                                         if heap.flags & 0x1)  # VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
                 devices.append({"vendor": vendor, "device": device, "kind": kind,
-                                "name": properties.raw[20:276].split(b"\0", 1)[0].decode("utf-8", "replace")})
+                                "name": properties.raw[20:276].split(b"\0", 1)[0].decode("utf-8", "replace"),
+                                "device_local_bytes": int(device_local_bytes)})
         return devices
     except (OSError, AttributeError) as error:
         raise LocalAIError("local-ai-vulkan-unavailable") from error
@@ -693,6 +712,9 @@ def _gpu_memory() -> dict:
             return {"bytes": int(first) * 1024 ** 2, "source": "nvidia-smi:memory.total:first-gpu", "name": "NVIDIA GPU 0"}
     except OSError:
         pass
+    for device in devices:
+        if device.get("device_local_bytes", 0) > 0:
+            return {"bytes": device["device_local_bytes"], "source": "vulkan:device-local-heap", "name": device["name"]}
     raise LocalAIError("local-ai-no-gpu")
 
 
