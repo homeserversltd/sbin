@@ -10,17 +10,7 @@ These receipt-bearing staff verbs expose observation with `--check` and
 convergence with `--apply`:
 
 ```text
-agathodaimon python staff-path --check|--apply
 agathodaimon gui launcher-cache --check|--apply
-agathodaimon exousia forgejo-credential --check|--apply
 ```
 
-For `staff-path` and `forgejo-credential`, `--apply` returns its result directly
-without writing a receipt file. An apply that makes a change or fails is logged
-on a best-effort basis.
-
 The launcher cache refresh runs as `owner`.
-
-Forgejo remote/config observations and receipts never include credential
-values; the legacy credential-store path is checked and removed without reading
-its contents.

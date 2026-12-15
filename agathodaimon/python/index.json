@@ -1,7 +1,6 @@
 {
   "children": [
     "staff-daemon",
-    "staff-path",
     "crossing-daemon"
   ]
 }
