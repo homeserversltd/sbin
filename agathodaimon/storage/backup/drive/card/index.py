@@ -13,7 +13,6 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.storage.nas import runtime
 
 LSBLK = "/usr/bin/lsblk"
-SMARTCTL = "/usr/sbin/smartctl"
 ROLE = "homeserver-backup-nas"
 MOUNT = "/mnt/nas_backup"
 TRANSPORTS = frozenset(("usb", "sata", "ata", "nvme", "sas", "scsi", "mmc",
@@ -34,37 +33,6 @@ def own_box():
         return None
 
 
-def _health(disk, transport, deadline=None):
-    if deadline is None:
-        deadline = time.monotonic() + 16
-    commands = []
-    if transport == "usb":
-        commands.append(([SMARTCTL, "-d", "sat", "-A", "-j", disk], True))
-    commands.append(([SMARTCTL, "-H", "-j", disk], False))
-    for command, attributes in commands:
-        remaining = deadline - time.monotonic()
-        if remaining < 1:
-            return "unknown"
-        try:
-            result = runtime._run(command, timeout=min(8, remaining), step="smart-health")
-            data = json.loads(result.stdout)
-            if attributes:
-                table = data.get("ata_smart_attributes", {}).get("table")
-                if (isinstance(table, list) and table and
-                        all(isinstance(row, dict) and isinstance(row.get("flags"), dict)
-                            and "prefailure" in row["flags"] and "when_failed" in row
-                            for row in table)):
-                    return "failed" if any(row["flags"]["prefailure"] is True and
-                                           row["when_failed"] == "now" for row in table) else "passed"
-            else:
-                passed = data.get("smart_status", {}).get("passed")
-                if isinstance(passed, bool):
-                    return "passed" if passed else "failed"
-        except (runtime.Refusal, ValueError, TypeError, AttributeError):
-            pass
-    return "unknown"
-
-
 def _errors(disk):
     # Linux's ioerr_cnt counts failed SCSI commands of every kind, not just
     # reads.  It cannot truthfully populate the seat's read-error field.
@@ -76,7 +44,7 @@ def observe():
     deadline = time.monotonic() + 16
     result = {"ok": False, "present": False, "model": None, "sizeBytes": None,
               "usedBytes": None, "freeBytes": None, "health": "unknown",
-              "readErrors": None, "transport": None, "candidates": [],
+              "readErrors": None, "transport": None, "serial": None, "wholeDisk": None, "candidates": [],
               "firstMissingSignal": "backup-drive-card-unavailable"}
     box = own_box()
     if box is not None:
@@ -85,7 +53,7 @@ def observe():
         if os.geteuid() != 0:
             return result
         census = runtime._run([LSBLK, "--all", "--json", "--tree", "--bytes", "--paths", "--output",
-                               "PATH,TYPE,PARTLABEL,MAJ:MIN,MODEL,SIZE,TRAN,RM,FSTYPE,PTTYPE,MOUNTPOINTS"],
+                               "PATH,TYPE,PARTLABEL,MAJ:MIN,MODEL,SIZE,TRAN,RM,FSTYPE,PTTYPE,MOUNTPOINTS,SERIAL"],
                               timeout=min(4, max(0, deadline - time.monotonic())), step="drive-census")
         if census.returncode:
             return result
@@ -194,8 +162,13 @@ def observe():
         size = disk.get("size")
         if type(size) is not int or size < 0:
             size = None
+        serial = disk.get("serial")
+        if isinstance(serial, str):
+            serial = serial.strip()
+        if not isinstance(serial, str) or not re.fullmatch(r"[\x20-\x7e]{1,128}", serial):
+            serial = None
         result.update(present=True, model=model, sizeBytes=size, transport=transport,
-                      health=_health(disk["path"], disk.get("tran"), deadline), readErrors=_errors(disk["path"]))
+                      serial=serial, wholeDisk=disk["path"], readErrors=_errors(disk["path"]))
         fd = None
         try:
             # Pin the mount used for the space measurement. If it changed
@@ -215,7 +188,8 @@ def observe():
         return result
     except (OSError, runtime.Refusal, ValueError, KeyError, TypeError, UnicodeError, RecursionError):
         result.update(ok=False, present=False, model=None, sizeBytes=None, usedBytes=None,
-                      freeBytes=None, health="unknown", readErrors=None, transport=None, candidates=[],
+                      freeBytes=None, health="unknown", readErrors=None, transport=None, serial=None,
+                      wholeDisk=None, candidates=[],
                       firstMissingSignal="backup-drive-card-unavailable")
         return result
 
@@ -228,7 +202,7 @@ def main(argv=None):
     except (ValueError, UnicodeError):
         result = {"ok": False, "present": False, "model": None, "sizeBytes": None,
                   "usedBytes": None, "freeBytes": None, "health": "unknown",
-                  "readErrors": None, "transport": None, "candidates": [],
+                  "readErrors": None, "transport": None, "serial": None, "wholeDisk": None, "candidates": [],
                   "firstMissingSignal": "backup-drive-card-unavailable"}
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result["ok"] else 1
