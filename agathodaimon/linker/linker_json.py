@@ -144,9 +144,13 @@ def run(request: dict[str, Any]) -> tuple[dict[str, Any], int]:
 def main() -> int:
     try:
         request = _envelope.read(known_fields=_REQUEST_FIELDS)
-        # network/linker's caller sends a flat operation object. Even with
-        # kernel fields present, the adapter's arguments stay at the top level.
-        payload, exit_code = run(request.value if request.envelope else request.payload)
+        # Prefer envelope payload arguments when present; retain the flat
+        # top-level request for legacy callers and the primitive payload otherwise.
+        if request.envelope and isinstance(request.payload, dict) and request.payload:
+            arguments = request.payload
+        else:
+            arguments = request.value if request.envelope else request.payload
+        payload, exit_code = run(arguments)
     except Exception as error:
         message = str(error)
         if isinstance(error, _envelope.EnvelopeError):
