@@ -24,9 +24,11 @@ from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_pat
 from agathodaimon._nidus.unit import systemctl
 
 GIB = 1024 ** 3
-ROLES = {"brain": "text-to-text", "embed": "embedding", "ear": "speech-to-text", "rerank": "reranking"}
-DEFAULT_CTX = {"brain": 24576, "embed": 4096, "ear": 4608, "rerank": 8192}
-DEFAULT_PORT = {"brain": 8100, "embed": 8101, "ear": 8090, "rerank": 8103}
+ROLES = {"brain": "text-to-text", "embed": "embedding", "ear": "speech-to-text", "rerank": "reranking",
+         "eye": "vision", "mouth": "text-to-speech"}
+DEFAULT_CTX = {"brain": 24576, "embed": 4096, "ear": 4608, "rerank": 8192, "eye": 4096, "mouth": 4096}
+DEFAULT_PORT = {"brain": 8100, "embed": 8101, "ear": 8090, "rerank": 8103, "eye": 8104, "mouth": 8105}
+_OPTIONAL_SLOTS = {"rerank", "eye", "mouth"}
 FORMULA = ("blocks(model) = ceil((file_bytes + kv_bytes(ctx)) / GiB); GiB = 1073741824; "
            "file_bytes includes paired mmproj; kv_bytes(ctx) = ceil(ctx * kv_bytes_per_ctx * (k + v) / 64); "
            "k/v sixteenths per element: f16 (default) = 32, q8_0 = 17, q4_0 = 9")
@@ -104,7 +106,7 @@ def _valid_engine_flag(key: str, value) -> bool:
 def _slot(local: dict, name: str) -> dict:
     if name not in ROLES:
         raise LocalAIError("local-ai-slot-unknown")
-    if name == "rerank" and name not in local["slots"]:
+    if name in _OPTIONAL_SLOTS and name not in local["slots"]:
         raise LocalAIError("local-ai-slot-undeclared")
     value = local["slots"].get(name, {})
     if not isinstance(value, dict) or value.get("role", ROLES[name]) != ROLES[name]:
@@ -259,9 +261,16 @@ def _role(header: dict) -> str | None:
     kind = " ".join(str(values.get("general." + key, "")) for key in ("type", "kind", "name", "basename")).lower()
     if architecture == "clip" or "mmproj" in kind or "projector" in kind:
         return None
-    if (header["audio"] or any(part in architecture + " " + kind for part in
+    hay = architecture + " " + kind
+    if any(part in hay for part in ("outetts", "orpheus", "tts", "text-to-speech")):
+        return "text-to-speech"
+    if (header["audio"] or any(part in hay for part in
             ("speech", "audio", "whisper", "wavtokenizer", "parakeet"))):
         return "speech-to-text"
+    if (any(part in hay for part in ("qwen2vl", "qwen25vl", "vision", "llava", "smolvlm",
+                                      "pixtral", "minicpm-v", "internvl"))
+            or re.search(r"(?:^|[^a-z0-9])vl(?:[^a-z0-9]|$)", hay)):
+        return "vision"
     pooling = values.get(architecture + ".pooling_type", 0)
     if "embed" in kind or architecture in {"bert", "nomic-bert", "jina-bert-v2"} or (type(pooling) is int and pooling > 0):
         return "embedding"
@@ -452,23 +461,27 @@ def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: l
     name = next((name for name, expected in ROLES.items() if expected == role), None)
     if name is None:
         raise LocalAIError("local-ai-model-role-invalid")
-    configured = {"ctx": DEFAULT_CTX[name]} if name == "rerank" and name not in local["slots"] else _slot(local, name)
+    configured = {"ctx": DEFAULT_CTX[name]} if name in _OPTIONAL_SLOTS and name not in local["slots"] else _slot(local, name)
     effective = slot if slot is not None else configured
     ctx = effective["ctx"]
     mmproj = None
     mmproj_bytes = 0
-    if role == "speech-to-text":
+    if role in {"speech-to-text", "vision"}:
         mmproj = slot.get("mmproj") if slot is not None else (
             configured.get("mmproj") if configured.get("model") == filename else None)
         if mmproj is None:
             candidates = projectors if projectors is not None else [
                 item.name for item in Path(local["shelf"]).glob("*.gguf")
                 if item.name.lower().startswith("mmproj")]
-            matching = [item for item in candidates if Path(filename).stem.lower() in item.lower()]
+            stem = Path(filename).stem.lower()
+            matching = [item for item in candidates if stem in item.lower()]
+            if len(matching) != 1:
+                base_stem = re.sub(r"-(?:f16|f32|bf16|i?q\d[\w.-]*)$", "", stem)
+                matching = [item for item in candidates if base_stem in item.lower()]
             mmproj = matching[0] if len(matching) == 1 else candidates[0] if len(candidates) == 1 else None
         if mmproj is None:
             if not allow_unpaired:
-                raise LocalAIError("local-ai-speech-projector-ambiguous-or-missing")
+                raise LocalAIError("local-ai-" + ("speech" if role == "speech-to-text" else "vision") + "-projector-ambiguous-or-missing")
         else:
             projector = _model_path(local["shelf"], mmproj)
             projector_role = get_facts(mmproj)["role"] if get_facts is not None else _role(gguf_metadata(projector))
@@ -487,8 +500,9 @@ def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: l
             "blocks": (file_bytes + kv_bytes + GIB - 1) // GIB,
             "architecture": facts["architecture"], "header_bytes": facts["header_bytes"], "sheet": facts["sheet"],
             **{key: facts[key] for key in ("sidecar", "sidecar_signal") if key in facts},
-            "selectable": role != "speech-to-text" or mmproj is not None,
-            "firstMissingSignal": "local-ai-speech-projector-ambiguous-or-missing" if role == "speech-to-text" and mmproj is None else "none"}
+            "selectable": role not in {"speech-to-text", "vision"} or mmproj is not None,
+            "firstMissingSignal": ("local-ai-" + ("speech" if role == "speech-to-text" else "vision") + "-projector-ambiguous-or-missing"
+                                   if role in {"speech-to-text", "vision"} and mmproj is None else "none")}
 
 
 def library(local: dict, known=None) -> dict:
@@ -722,7 +736,7 @@ def card(local: dict, *, get_facts=None) -> dict:
     gpu = _gpu_memory()
     slots = {}
     for name in ROLES:
-        if name == "rerank" and name not in local["slots"]:
+        if name in _OPTIONAL_SLOTS and name not in local["slots"]:
             continue
         slot = _slot(local, name)
         model = slot["model"]
@@ -814,7 +828,7 @@ def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str
             "--host", host, "-ngl", "99",
             "--device", selected, "--fit", "off", "--parallel", str(parallel)]
     role = slot["role"]
-    if role == "speech-to-text":
+    if role in {"speech-to-text", "vision"}:
         argv.extend(["-mm", str(_model_path(local["shelf"], save["mmproj"]))])
     if role == "embedding":
         argv.append("--embedding")
