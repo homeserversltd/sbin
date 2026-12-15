@@ -9,6 +9,7 @@
     "linker",
     "cert",
     "wifi",
+    "bluetooth-radio",
     "tailscale",
     "rebis",
     "time-upstream",

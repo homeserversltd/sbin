@@ -8,11 +8,17 @@ from agathodaimon.network.wifi import _nmcli
 def main(argv=None):
     result = _nmcli._receipt("radio-get", True)
     result.update(
-                  present=False, enabled=False, device=None, radios=[])
+                  present=False, enabled=False, device=None, radios=[],
+                  ethernet_connected=False, ethernet_devices=[])
     if Path("/usr/bin/nmcli").exists():
         try:
-            devices = _nmcli._run_nmcli(("-t", "-f", "TYPE,DEVICE", "device"))
-            devices = _nmcli._wifi_devices(devices)
+            output = _nmcli._run_nmcli(("-t", "-f", "TYPE,DEVICE,STATE", "device"))
+            fields = [_nmcli._nmcli_fields(line) for line in output.splitlines()]
+            devices = [row[1] for row in fields if len(row) == 3 and row[0] == "wifi" and row[1]]
+            ethernet = sorted(row[1] for row in fields if len(row) == 3
+                              and row[0] == "ethernet" and row[1]
+                              and not row[1].startswith("veth") and row[2] == "connected")
+            result.update(ethernet_connected=bool(ethernet), ethernet_devices=ethernet)
             if devices:
                 result["present"] = True
                 result["device"] = devices[0]
@@ -27,6 +33,7 @@ def main(argv=None):
                     for device in devices
                 ]
         except _nmcli.WifiRefused as error:
-            result.update(ok=False, completed=False, firstMissingSignal=str(error))
+            result.update(ok=False, completed=False, firstMissingSignal=str(error),
+                          ethernet_connected=False, ethernet_devices=[])
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result["ok"] else 1

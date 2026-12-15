@@ -1,0 +1,7 @@
+{
+  "children": [
+    "read-the-bluetooth-radio-posture-present-and-enabled",
+    "set-the-bluetooth-radio-off",
+    "set-the-bluetooth-radio-on"
+  ]
+}
