@@ -177,6 +177,9 @@
     "update/rollback-dismiss",
     "update/schedule",
     "update/service",
+    "update/service/off",
+    "update/service/on",
+    "update/service/status",
     "update/sources-reseed",
     "woodpecker/agent",
     "woodpecker/agent-token"

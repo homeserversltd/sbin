@@ -1,6 +1,6 @@
 {
   "hand": "envelope",
-  "children": [],
+  "children": ["off", "on", "status"],
   "envelope": {
     "stdin": "json",
     "keys": [
