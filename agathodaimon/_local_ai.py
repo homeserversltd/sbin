@@ -687,6 +687,58 @@ def _amdgpu_integrated(card_path: Path) -> bool | None:
     return None
 
 
+def _amdgpu_marketing_name(device: int, revision: int | None) -> str | None:
+    if revision is None:
+        return None
+    for path in (Path("/usr/share/libdrm/amdgpu.ids"),
+                 Path(__file__).resolve().parent / "data" / "amdgpu.ids"):
+        try:
+            with path.open(encoding="utf-8") as source:
+                for line in source:
+                    # Indented rows identify boards, not device/revision pairs.
+                    if not line.strip() or line.lstrip().startswith("#") or line[0].isspace():
+                        continue
+                    fields = line.strip().split(",", 2)
+                    if len(fields) != 3:
+                        continue
+                    try:
+                        if int(fields[0].strip(), 16) == device and int(fields[1].strip(), 16) == revision:
+                            return fields[2].strip() or None
+                    except ValueError:
+                        continue
+        except (OSError, UnicodeError):
+            continue
+    return None
+
+
+def _pci_marketing_name(vendor: int, device: int) -> str | None:
+    try:
+        with Path("/usr/share/misc/pci.ids").open(encoding="utf-8") as source:
+            in_vendor = False
+            for line in source:
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                if not line[0].isspace():
+                    fields = line.split(None, 1)
+                    in_vendor = len(fields) == 2 and fields[0].lower() == f"{vendor:04x}"
+                elif in_vendor and line.startswith("\t") and not line.startswith("\t\t"):
+                    fields = line.strip().split(None, 1)
+                    if len(fields) == 2 and fields[0].lower() == f"{device:04x}":
+                        description = fields[1].strip()
+                        bracketed = re.search(r"\[([^\]]+)\]", description)
+                        name = bracketed.group(1).strip() if bracketed else description
+                        if vendor == 0x1002 and name.startswith("RX "):
+                            name = "AMD Radeon " + name
+                        return name or None
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
+def _is_generic_amd_name(name: str | None) -> bool:
+    return not name or "(RADV " in name or name.startswith("AMD Radeon Graphics")
+
+
 def _gpu_memory() -> dict:
     try:
         devices = _vulkan_devices()
@@ -704,6 +756,10 @@ def _gpu_memory() -> dict:
             continue
         if vendor != 0x1002:
             continue
+        try:
+            revision = int((path / "revision").read_text(), 16)
+        except (OSError, ValueError):
+            revision = None
         matching = next((row for row in devices if row["vendor"] == vendor and row["device"] == device), None)
         source = path / "mem_info_vram_total"
         integrated = _amdgpu_integrated(card_path)
@@ -718,12 +774,19 @@ def _gpu_memory() -> dict:
             except (OSError, ValueError) as error:
                 raise LocalAIError("local-ai-apu-gtt-unreadable") from error
         if vram > 0:
-            return {"bytes": vram, "source": str(source), "name": matching["name"] if matching else card_path.name}
+            name = matching["name"] if matching else None
+            if _is_generic_amd_name(name):
+                name = (_amdgpu_marketing_name(device, revision) or _pci_marketing_name(vendor, device)
+                        or name or card_path.name)
+            return {"bytes": vram, "source": str(source), "name": name}
     try:
-        code, output = _command(["/usr/bin/nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+        code, output = _command(["/usr/bin/nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
         first = output.splitlines()[0] if code == 0 and output.splitlines() else ""
-        if re.fullmatch(r"\s*\d+\s*", first) and int(first) > 0:
-            return {"bytes": int(first) * 1024 ** 2, "source": "nvidia-smi:memory.total:first-gpu", "name": "NVIDIA GPU 0"}
+        if "," in first:
+            name, memory = first.rsplit(",", 1)
+            if re.fullmatch(r"\s*\d+\s*", memory) and int(memory) > 0:
+                return {"bytes": int(memory) * 1024 ** 2, "source": "nvidia-smi:memory.total:first-gpu",
+                        "name": name.strip() or "NVIDIA GPU 0"}
     except OSError:
         pass
     for device in devices:
@@ -734,6 +797,11 @@ def _gpu_memory() -> dict:
 
 def card(local: dict, *, get_facts=None) -> dict:
     gpu = _gpu_memory()
+    configured_card = local.get("card")
+    if isinstance(configured_card, dict):
+        name = configured_card.get("name")
+        if isinstance(name, str) and name.strip():
+            gpu["name"] = name.strip()
     slots = {}
     for name in ROLES:
         if name in _OPTIONAL_SLOTS and name not in local["slots"]:
