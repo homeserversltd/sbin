@@ -16,6 +16,12 @@
         "verbs": [],
         "routes": ["/api/v1/storage/disk/wipe"],
         "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/disk/wipe"]}
+      },
+      "backup-drive": {
+        "band": true,
+        "verbs": [],
+        "routes": ["/api/v1/storage/disk/wipe"],
+        "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/disk/wipe"]}
       }
     }
   }

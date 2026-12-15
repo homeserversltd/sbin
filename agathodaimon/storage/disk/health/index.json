@@ -5,5 +5,9 @@
     "band": true, "verbs": [],
     "routes": ["/api/v1/storage/disk/health"],
     "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/disk/health"]}
+  }, "backup-drive": {
+    "band": true, "verbs": [],
+    "routes": ["/api/v1/storage/disk/health"],
+    "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/disk/health"]}
   }}}
 }
