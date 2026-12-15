@@ -486,7 +486,7 @@ def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: l
             projector = _model_path(local["shelf"], mmproj)
             projector_role = get_facts(mmproj)["role"] if get_facts is not None else _role(gguf_metadata(projector))
             if projector_role is not None and not mmproj.lower().startswith("mmproj"):
-                raise LocalAIError("local-ai-speech-projector-invalid")
+                raise LocalAIError("local-ai-" + ("speech" if role == "speech-to-text" else "vision") + "-projector-invalid")
             mmproj_bytes = projector.stat().st_size
     model_bytes = path.stat().st_size
     file_bytes = model_bytes + mmproj_bytes
