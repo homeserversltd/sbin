@@ -9,7 +9,8 @@
     "keyman",
     "backup-drive",
     "clock-follower",
-    "pid2-unit"
+    "pid2-unit",
+    "tailscale"
   ],
   "choices": {}
 }
