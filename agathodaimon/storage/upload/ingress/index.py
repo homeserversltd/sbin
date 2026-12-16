@@ -71,8 +71,15 @@ def numeric(metadata, key, default):
     return value
 
 
+def candidates(target: Path):
+    yield target
+    for number in range(1, 10001):
+        yield target.with_name(f"{target.stem} ({number}){target.suffix}")
+
+
 def main(_argv=None):
     action = "file-ingress"
+    installed = False
     try:
         request = _envelope.read(known_fields=_REQUEST_FIELDS)
         metadata = request.value.get("metadata")
@@ -87,38 +94,79 @@ def main(_argv=None):
         uid = numeric(metadata, "uid", parent_stat.st_uid)
         gid = numeric(metadata, "gid", parent_stat.st_gid)
         planned = bool(metadata.get("planned", metadata.get("dryRun", False)))
-        commands = [["copy", str(source), str(target)], ["chmod", oct(mode), str(target)], ["chown", f"{uid}:{gid}", str(target)]]
+        clobber = metadata.get("clobber", False)
+        if not isinstance(clobber, bool):
+            raise ValueError("clobber must be boolean")
+        requested_filename = target.name
+        final_target = target
+        replaced = False
         if planned:
-            return receipt(True, action, True, False, commands, None, target=str(target), spoolPath=str(source), mode=oct(mode), uid=uid, gid=gid)
-        fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
-        temp = Path(temporary)
-        try:
-            with os.fdopen(fd, "wb") as out, source.open("rb") as inp:
-                shutil.copyfileobj(inp, out)
-                out.flush()
-                os.fsync(out.fileno())
-            os.chmod(temp, mode, follow_symlinks=False)
-            os.chown(temp, uid, gid, follow_symlinks=False)
-            os.replace(temp, target)
+            if clobber:
+                replaced = os.path.lexists(target)
+            else:
+                available = next((path for path in candidates(target) if not os.path.lexists(path)), None)
+                if available is None:
+                    raise ValueError("no free upload filename")
+                final_target = available
+        else:
+            fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+            temp = Path(temporary)
+            try:
+                with os.fdopen(fd, "wb") as out, source.open("rb") as inp:
+                    shutil.copyfileobj(inp, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.chmod(temp, mode, follow_symlinks=False)
+                os.chown(temp, uid, gid, follow_symlinks=False)
+                if clobber:
+                    if target.is_symlink():
+                        raise ValueError("target must not be a symlink")
+                    replaced = os.path.lexists(target)
+                    os.replace(temp, target)
+                    installed = True
+                else:
+                    for candidate in candidates(target):
+                        try:
+                            os.link(temp, candidate)
+                            installed = True
+                        except FileExistsError:
+                            continue
+                        final_target = candidate
+                        break
+                    else:
+                        raise ValueError("no free upload filename")
+            finally:
+                try:
+                    temp.unlink()
+                except FileNotFoundError:
+                    pass
             dirfd = os.open(target.parent, os.O_DIRECTORY)
             try:
                 os.fsync(dirfd)
             finally:
                 os.close(dirfd)
-        finally:
-            try:
-                temp.unlink()
-            except FileNotFoundError:
-                pass
-        final = target.stat(follow_symlinks=False)
+        commands = [["copy", str(source), str(final_target)], ["chmod", oct(mode), str(final_target)], ["chown", f"{uid}:{gid}", str(final_target)]]
+        disposition = dict(target=str(final_target), filename=final_target.name,
+                           requestedFilename=requested_filename,
+                           renamed=final_target.name != requested_filename,
+                           replaced=replaced, clobber=clobber)
+        if planned:
+            return receipt(True, action, True, False, commands, None, spoolPath=str(source), mode=oct(mode), uid=uid, gid=gid, **disposition)
+        final = final_target.stat(follow_symlinks=False)
         if not stat.S_ISREG(final.st_mode) or stat.S_IMODE(final.st_mode) != mode or final.st_uid != uid or final.st_gid != gid:
-            return receipt(False, action, False, True, commands, "file_ingress.readback_mismatch", target=str(target), mode=oct(stat.S_IMODE(final.st_mode)), uid=final.st_uid, gid=final.st_gid)
-        return receipt(True, action, False, True, commands, None, target=str(target), mode=oct(mode), uid=uid, gid=gid, size=final.st_size)
+            return receipt(False, action, False, True, commands, "file_ingress.readback_mismatch", mode=oct(stat.S_IMODE(final.st_mode)), uid=final.st_uid, gid=final.st_gid, **disposition)
+        return receipt(True, action, False, True, commands, None, mode=oct(mode), uid=uid, gid=gid, size=final.st_size, **disposition)
     except _envelope.EnvelopeError as exc:
         error = "metadata must be an object" if str(exc) == "JSON object required" else str(exc.__cause__ or exc)
         return receipt(False, action, False, False, [], "file_ingress.validation", error=error)
     except (OSError, ValueError, TypeError) as exc:
-        return receipt(False, action, False, False, [], "file_ingress.validation", error=str(exc))
+        facts = {}
+        if installed:
+            facts = dict(target=str(final_target), filename=final_target.name,
+                         requestedFilename=requested_filename,
+                         renamed=final_target.name != requested_filename,
+                         replaced=replaced, clobber=clobber)
+        return receipt(False, action, False, installed, [], "file_ingress.validation", error=str(exc), **facts)
 
 
 if __name__ == "__main__":
