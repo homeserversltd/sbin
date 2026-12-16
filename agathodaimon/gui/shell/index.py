@@ -112,15 +112,21 @@ def ordered_plugs(registry: dict[str, Plug]) -> list[tuple[Plug, int]]:
 START_PLUG = "about-system"
 NOTIFICATIONS_PLUG = "notifications"
 MANUAL_MODULE = "manual"
+NOESIS_MODULE = "noesis"
 PRODUCT_TITLES = {"hometv": "HomeTV", "homeconsole": "HomeConsole", "homeserver": "HomeServer"}
 
 
-def _app_title() -> str:
+def _profile() -> str:
     try:
         profile = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8")).get("profile")
     except (OSError, ValueError, AttributeError):
-        profile = None
-    return f"{PRODUCT_TITLES.get(normalize_profile(profile), 'Appliance')} Settings"
+        return ""
+    normalized = normalize_profile(profile)
+    return normalized if isinstance(normalized, str) else ""
+
+
+def _app_title() -> str:
+    return f"{PRODUCT_TITLES.get(_profile(), 'Appliance')} Settings"
 
 
 def _pack_header_buttons(header: Any, widget: Any) -> bool:
@@ -648,6 +654,8 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
                 )
                 sidebar_bar.pack_end(indicator)
             sidebar_bar.pack_end(_load_module(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator())
+            if _profile() == "homesi":
+                sidebar_bar.pack_end(_load_module(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator())
             sidebar_bar.pack_end(_load_module(PLUGS_DIR / "pin_lock.py").build_indicator())
             sidebar_bar.pack_end(_load_module(PLUGS_DIR / "power.py").build_indicator())
 
