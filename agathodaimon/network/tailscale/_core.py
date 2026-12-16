@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from io import StringIO
 from pathlib import Path
 from typing import Any, Mapping, Sequence
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
 from agathodaimon._nidus import unit
@@ -40,7 +40,6 @@ LOGIN_URL = re.compile(r"https://login\.tailscale\.com/[^\s\"'<>]+")
 SECRET_MARKER = re.compile(r"tskey-", re.IGNORECASE)
 SITES_AVAILABLE = Path("/etc/nginx/sites-available")
 NGINX_CONF_D = Path("/etc/nginx/conf.d")
-OG_CONFIG = Path("/var/www/homeserver/src/config/homeserver.json")
 TAILNET_BACKUP_REMAINDER = Path("var/lib/agathodaimon/tailscale/backups")
 
 
@@ -361,52 +360,8 @@ def _tailnet_label_from_url(value: str, *, origin: bool = False) -> str:
     return labels[-3]
 
 
-def _rewrite_remote(value: str, name: str) -> str:
-    try:
-        parsed = urlsplit(value)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        _port = parsed.port
-    except ValueError as error:
-        raise Refused("tailscale-tailnet-remote-url-invalid") from error
-    labels = host.split(".")
-    if not parsed.scheme or parsed.scheme.lower() not in {"http", "https"} or len(labels) < 4 or labels[-2:] != ["ts", "net"] or not NAME_PATTERN.fullmatch(labels[-3]):
-        raise Refused("tailscale-tailnet-remote-url-invalid")
-    authority = parsed.netloc
-    userinfo, hostport = (authority.rsplit("@", 1)[0] + "@", authority.rsplit("@", 1)[1]) if "@" in authority else ("", authority)
-    if hostport.startswith("["):
-        raise Refused("tailscale-tailnet-remote-url-invalid")
-    port_text = ""
-    host_text = hostport
-    if ":" in hostport:
-        candidate_host, candidate_port = hostport.rsplit(":", 1)
-        if candidate_port.isdigit():
-            host_text, port_text = candidate_host, ":" + candidate_port
-    suffix = re.compile(r"\.[a-z0-9-]+\.ts\.net\.?$", re.IGNORECASE)
-    match = suffix.search(host_text)
-    if match is None:
-        raise Refused("tailscale-tailnet-remote-url-invalid")
-    new_host = host_text[:match.start()] + f".{name}.ts.net"
-    return urlunsplit((parsed.scheme, userinfo + new_host + port_text, parsed.path, parsed.query, parsed.fragment))
-
-
-def _config_parts(config: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[dict[str, Any]]]:
-    cors, origins = _cors(config)
-    tabs = config.get("tabs")
-    portal_root = tabs.get("portals") if isinstance(tabs, Mapping) else None
-    portal_data = portal_root.get("data") if isinstance(portal_root, Mapping) else None
-    portals_value = portal_data.get("portals") if isinstance(portal_data, Mapping) else None
-    if portals_value is None:
-        portals_value = []
-    if not isinstance(portals_value, list) or any(not isinstance(item, dict) for item in portals_value):
-        raise Refused("tailscale-config-portals-invalid")
-    for portal in portals_value:
-        if "remoteURL" in portal and portal["remoteURL"] is not None and not isinstance(portal["remoteURL"], str):
-            raise Refused("tailscale-config-portals-invalid")
-    return cors, origins, portals_value
-
-
 def _rewrite_config(config: dict[str, Any], name: str) -> tuple[bytes, set[str]]:
-    cors, origins, portals = _config_parts(config)
+    cors, origins = _cors(config)
     old: set[str] = set()
     rewritten: list[str] = []
     saw_tsnet = False
@@ -421,43 +376,17 @@ def _rewrite_config(config: dict[str, Any], name: str) -> tuple[bytes, set[str]]
     if not saw_tsnet:
         rewritten.append(new_origin)
     cors["allowed_origins"] = list(dict.fromkeys(rewritten))
-    for portal in portals:
-        remote = portal.get("remoteURL")
-        if isinstance(remote, str) and ".ts.net" in remote.lower():
-            old.add(_tailnet_label_from_url(remote))
-            portal["remoteURL"] = _rewrite_remote(remote, name)
     return (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), old
 
 
 def _plan_runtime_config(path: Path, name: str) -> tuple[bytes, bytes, os.stat_result, str | None, set[str], bool]:
     config, raw, meta = _load_runtime_config(path)
-    cors, origins, _portals = _config_parts(config)
+    _cors_value, origins = _cors(config)
     prior = next((label for item in origins if (label := _origin_label(item)) is not None), None)
     if prior == name:
         return raw, raw, meta, prior, set(), False
     new_bytes, old = _rewrite_config(config, name)
     return raw, new_bytes, meta, prior, old, raw != new_bytes
-
-
-def _plan_optional_config(path: Path, name: str) -> tuple[bytes | None, bytes | None, os.stat_result | None, set[str]]:
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        return None, None, None, set()
-    except OSError as error:
-        raise Refused("tailscale-homeserver-config-unreadable") from error
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        raise Refused("tailscale-homeserver-config-seat-refused")
-    raw, meta = _read_regular(path, "tailscale-homeserver-config-unreadable")
-    try:
-        config = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
-        raise Refused("tailscale-homeserver-config-invalid") from error
-    if not isinstance(config, dict):
-        raise Refused("tailscale-homeserver-config-invalid")
-    original = copy.deepcopy(config)
-    updated, old = _rewrite_config(config, name)
-    return raw, raw if config == original else updated, meta, old
 
 
 def _image(path: Path) -> Image:
@@ -1032,13 +961,11 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
         raw_config, new_config_bytes, config_meta, prior_tailnet, config_old_names, config_changed = _plan_runtime_config(config_path, normalized)
         observed.update({"configReadable": True, "declaredTailnet": prior_tailnet})
 
-        optional_raw, optional_new, optional_meta, optional_old_names = _plan_optional_config(OG_CONFIG, normalized)
-        optional_changed = optional_raw is not None and optional_new is not None and optional_raw != optional_new
-        nginx_plan, aliases_for_changed, nginx_names = _nginx_plan(config_old_names | optional_old_names, normalized)
+        nginx_plan, aliases_for_changed, nginx_names = _nginx_plan(config_old_names, normalized)
         nginx_plan = {path: data for path, data in nginx_plan.items()
                       if not (path.parent == NGINX_CONF_D and path.name.startswith("agathodaimon-") and path.suffix == ".conf")}
         aliases_for_changed = {path: value for path, value in aliases_for_changed.items() if path in nginx_plan}
-        all_old_names = set(config_old_names) | set(optional_old_names) | set(nginx_names)
+        all_old_names = set(config_old_names) | set(nginx_names)
         observed["priorTailnets"] = sorted(all_old_names)
         native_module = _certificate_module()
         native_inventory = native_module.prospective_mutable_inventory(normalized)
@@ -1048,7 +975,6 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             nginx_files, _aliases, _names = _nginx_sources()
             observed["oldSide"] = {
                 "runtimeConfig": {"path": str(config_path), "verdict": "pending" if config_changed else "standing"},
-                "oldSiteConfig": {"path": str(OG_CONFIG), "verdict": "absent" if optional_raw is None else ("pending" if optional_changed else "standing")},
                 "nginxFiles": [{"path": str(path), "verdict": "pending" if path in nginx_plan else "standing"}
                                for path in sorted(nginx_files, key=str)
                                if not (path.parent == NGINX_CONF_D and path.name.startswith("agathodaimon-") and path.suffix == ".conf")],
@@ -1057,7 +983,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             return make_receipt(True, attempt={"stages": ["read-live-name", "plan-old-side", "inspect-hestia-leaves"]},
                                 final={"declaredTailnet": prior_tailnet,
                                        "certificateRefreshed": False, "nginxReloaded": False}, mutation=False)
-        old_current = (prior_tailnet == normalized and not config_changed and not optional_changed and not nginx_plan
+        old_current = (prior_tailnet == normalized and not config_changed and not nginx_plan
                        and f"home.{normalized}.ts.net" in _served_certificate_sans())
         if old_current and all(site["standing"] for site in sites):
             observed["unchangedAcrossConfigNginxCertificate"] = True
@@ -1087,13 +1013,6 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
                 if _image(csr).kind != "absent" or _image(cnf).kind != "absent":
                     raise Refused("tailscale-tailnet-hestia-temporary-seat-exists")
                 planned_paths.extend((csr, cnf))
-        optional_temp: Path | None = None
-        if optional_changed:
-            if optional_meta is None:
-                raise Refused("tailscale-homeserver-config-invalid")
-            optional_temp = OG_CONFIG.with_name(f".{OG_CONFIG.name}.tailscale-{transaction_id}.tmp")
-            planned_paths.extend((OG_CONFIG, optional_temp))
-            staging_paths.add(optional_temp)
         for target in nginx_plan:
             planned_paths.append(target)
             for alias in aliases_for_changed.get(target, []):
@@ -1142,14 +1061,6 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             attempted.append(str(config_path))
             _atomic_write(config_path, config_temp, new_config_bytes, images[config_path], owned_staging_paths)
             changed_files.append(str(config_path))
-        if optional_changed and optional_raw is not None and optional_new is not None and optional_meta is not None and optional_temp is not None:
-            stages.append("write-homeserver-config")
-            stage = "write-homeserver-config"
-            temp = optional_temp
-            write_started = True
-            attempted.append(str(OG_CONFIG))
-            _atomic_write(OG_CONFIG, temp, optional_new, Image(True, optional_meta.st_mode, optional_meta.st_uid, optional_meta.st_gid, optional_raw), owned_staging_paths)
-            changed_files.append(str(OG_CONFIG))
         for target, data in sorted(nginx_plan.items(), key=lambda pair: str(pair[0])):
             if "rewrite-nginx" not in stages:
                 stages.append("rewrite-nginx")
