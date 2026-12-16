@@ -28,6 +28,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl as nidus_systemctl
 from agathodaimon._nidus.write import atomic_replace_at
+from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 
 SCHEMA = "appliance.xenia.install.v1"
 FORBIDDEN = ("MemoryHigh", "MemoryMax", "MemorySwapMax", "MemoryMin", "MemoryLow", "ManagedOOM", "OOMScoreAdjust", "CPUQuota", "TasksMax", "Protect", "Private", "Restrict", "NoNewPrivileges", "ReadOnlyPaths", "ReadWritePaths", "InaccessiblePaths", "SystemCall", "LockPersonality", "MemoryDenyWriteExecute", "CapabilityBoundingSet", "AmbientCapabilities", "DynamicUser")
@@ -135,6 +136,29 @@ def github_fetch(url, maximum=MAX_ASSET):
     return data
 
 def credential() -> str | None:
+    vault_present = False
+    if not (PROOF and 'XENIA_FORGE_CREDENTIAL' in os.environ) and os.geteuid() == 0:
+        try:
+            Path('/vault/.keys/forgejo_token.key').lstat()
+            vault_present = True
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise Failure('forgejo-credential-unreadable') from None
+    if vault_present:
+        username = password = None
+        try:
+            username, password = export_credential('forgejo_token')
+            token = password.decode('utf-8')
+            if not token or any(c in token for c in '\0\r\n'):
+                raise Failure('forgejo-token-empty')
+            return token
+        except (KeymanExportError, UnicodeError):
+            raise Failure('forgejo-credential-unreadable') from None
+        finally:
+            for value in (username, password):
+                if value is not None:
+                    value[:] = b'\0' * len(value)
     path = Path(setting('XENIA_FORGE_CREDENTIAL', '/etc/default/forgejo'))
     try:
         lines = path.read_text().splitlines()

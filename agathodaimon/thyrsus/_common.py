@@ -1,7 +1,6 @@
 """The household commit staff; Forgejo owns all review state."""
 from __future__ import annotations
 
-import base64
 import contextlib
 from dataclasses import replace
 import http.client
@@ -31,10 +30,11 @@ from agathodaimon._envelope import (
 )
 from agathodaimon.lib.keyman_custody.common import REDACTED, _scrub
 from agathodaimon._nidus.receipt import emit, now_iso
-from agathodaimon._nidus import run as nidus_run, write as nidus_write
+from agathodaimon._nidus import run as nidus_run
+from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 
 FORGE = "git.home.arpa"
-SERVICE = "thyrsus_forgejo"
+SERVICE = "forgejo_token"
 ROOT_TOKEN = "/etc/default/forgejo"
 OWNER_TOKEN = "/home/owner/.ssh/forgejo-token"
 VERBS = ("propose", "admit", "forge-token", "forge", "new-tab")
@@ -131,52 +131,6 @@ def _env_field(path, key):
     return b""
 
 
-def _store_runtime_token(token, receipt):
-    staged = []
-    receipt["places_written"] = []
-    try:
-        for place in (ROOT_TOKEN, OWNER_TOKEN):
-            path = _rooted(place)
-            username = _env_field(place, "FORGEJO_USERNAME") or b"owner"
-            if not re.fullmatch(rb"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", username):
-                raise Refusal("thyrsus-username-invalid")
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            staged.append([directory, None, path.name, place])
-            name = ".forge-token-" + uuid.uuid4().hex
-            descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
-            staged[-1][1] = name
-            try:
-                os.fchmod(descriptor, 0o600)
-                if os.geteuid() == 0:
-                    owner = pwd.getpwnam("owner") if place == OWNER_TOKEN else None
-                    os.fchown(descriptor, owner.pw_uid if owner else 0, owner.pw_gid if owner else 0)
-                data = b"FORGEJO_USERNAME=" + username + b"\nFORGEJO_TOKEN=" + token + b"\n"
-                with os.fdopen(descriptor, "wb") as stream:
-                    descriptor = -1
-                    stream.write(data)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            finally:
-                if descriptor >= 0:
-                    os.close(descriptor)
-        for entry in staged:
-            directory, name, destination, place = entry
-            nidus_write.rename_at(directory, name, directory, destination)
-            entry[1] = None
-            receipt["places_written"].append(place)
-            receipt["mutationPerformed"] = True
-            receipt["attempt"].append({"step": "store-credential", "place": place, "ok": True})
-            os.fsync(directory)
-    finally:
-        for directory, name, _, _ in staged:
-            if name is not None:
-                try:
-                    os.unlink(name, dir_fd=directory)
-                except FileNotFoundError:
-                    pass
-            os.close(directory)
-
-
 def _plane_present(path):
     try:
         return bool(_env_field(path, "FORGEJO_TOKEN"))
@@ -185,29 +139,33 @@ def _plane_present(path):
 
 
 def _token_present(profile):
-    if profile != "homeserver":
-        return _plane_present(ROOT_TOKEN)
-    try:
-        path = appliance_runtime_path("skeleton")
-        metadata = path.lstat()
-        return stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0
-    except (OSError, ValueError, Refusal):
-        return False
+    for name in (SERVICE, "thyrsus_forgejo"):
+        try:
+            metadata = _rooted("/vault/.keys/" + name + ".key").lstat()
+            if stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0:
+                return True
+        except (OSError, ValueError, Refusal):
+            pass
+    return _plane_present(ROOT_TOKEN) or _plane_present(OWNER_TOKEN)
 
 
 def _credential_bytes(profile):
     username = bytearray()
     password = bytearray()
+    exported_username = exported_password = None
     try:
-        if profile == "homeserver":
+        try:
+            _rooted("/vault/.keys/" + SERVICE + ".key").lstat()
+            vault_present = True
+        except FileNotFoundError:
+            vault_present = False
+        if vault_present:
             try:
-                with appliance_runtime_path("skeleton").open("rb") as stream:
-                    password = bytearray(stream.read(4097))
-            except OSError:
+                exported_username, exported_password = export_credential(SERVICE)
+                username.extend(exported_username)
+                password.extend(exported_password)
+            except KeymanExportError:
                 raise Refusal("thyrsus-token-absent") from None
-            if password.endswith(b"\n"):
-                del password[-1:]
-            username.extend(b"owner")
         else:
             try:
                 username.extend(_env_field(ROOT_TOKEN, "FORGEJO_USERNAME") or b"owner")
@@ -224,6 +182,8 @@ def _credential_bytes(profile):
             raise Refusal("thyrsus-token-absent")
         yield owner, username, password
     finally:
+        _zero(exported_username)
+        _zero(exported_password)
         _zero(username)
         _zero(password)
 
@@ -238,20 +198,11 @@ def _connection():
 def _api(profile, method, path, payload=None):
     # Read the selected credential for each API call; never forward its bytes.
     with _credential(profile) as (owner, username, password):
-        authentication = bytearray()
-        encoded = bytearray()
         connection = _connection()
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         response = None
         try:
-            if profile == "homeserver":
-                authentication.extend(username)
-                authentication.extend(b":")
-                authentication.extend(password)
-                encoded.extend(base64.b64encode(authentication))
-                headers["Authorization"] = "Basic " + encoded.decode("ascii")
-            else:
-                headers["Authorization"] = "token " + password.decode("ascii")
+            headers["Authorization"] = "token " + password.decode("ascii")
             body = json.dumps(payload, separators=(",", ":")) if payload is not None else None
             connection.request(method, "/api/v1" + path(owner), body=body, headers=headers)
             response = connection.getresponse()
@@ -276,8 +227,6 @@ def _api(profile, method, path, payload=None):
             raise Refusal("thyrsus-forge-unreachable") from None
         finally:
             headers.clear()
-            _zero(authentication)
-            _zero(encoded)
             if response is not None:
                 response.close()
             connection.close()
@@ -616,11 +565,9 @@ def _admit(payload, profile, receipt):
 
 
 def _set_token(token: bytearray | None, profile, receipt):
-    # The setter never changes the HomeServer's skeleton authentication source.
-    if profile == "homeserver":
-        _vault()
-        if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
-            raise Refusal("thyrsus-token-absent")
+    _vault()
+    if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
+        raise Refusal("thyrsus-token-absent")
     if not token or len(token) > 511:
         raise Refusal("thyrsus-token-absent")
     if any(byte in token for byte in b'\0\r\n"'):
@@ -628,8 +575,6 @@ def _set_token(token: bytearray | None, profile, receipt):
     if profile != "homeserver":
         if not re.fullmatch(rb"[0-9a-fA-F]{40}", token):
             raise Refusal("thyrsus-token-invalid")
-        _store_runtime_token(token, receipt)
-        return
     # Keep Keyman's private, stdin-only handoff separate from Thyrsus intake.
     with io.BytesIO(token) as source, io.StringIO() as output, io.StringIO() as errors:
         previous = getattr(sys, "stdin")

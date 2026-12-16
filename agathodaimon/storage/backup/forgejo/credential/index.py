@@ -8,7 +8,10 @@ from io import SEEK_END, StringIO
 from pathlib import Path
 from typing import Sequence
 
+from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
+
 DEFAULT_TOKEN_FILE = "/home/owner/.ssh/forgejo-token"
+VAULT_TOKEN_FILE = Path("/vault/.keys/forgejo_token.key")
 MISSING_CREDENTIAL = "forgejo-token-missing-or-incomplete"
 
 
@@ -30,6 +33,37 @@ def _credentials() -> dict[str, str] | None:
 
 
 def get() -> int:
+    vault_present = False
+    if "CADUCEUS_FORGEJO_TOKEN_FILE" not in os.environ and os.geteuid() == 0:
+        try:
+            VAULT_TOKEN_FILE.lstat()
+            vault_present = True
+        except FileNotFoundError:
+            pass
+        except OSError:
+            print(MISSING_CREDENTIAL, file=sys.stderr)
+            return 1
+    if vault_present:
+        username = password = None
+        try:
+            username, password = export_credential("forgejo_token")
+            if (not username or not password or any(c in username or c in password for c in (0, 10, 13))):
+                raise ValueError("credential-invalid")
+            output = sys.__stdout__.buffer
+            output.write(b"username=")
+            output.write(username)
+            output.write(b"\npassword=")
+            output.write(password)
+            output.write(b"\n")
+            output.flush()
+            return 0
+        except (KeymanExportError, OSError, ValueError):
+            print(MISSING_CREDENTIAL, file=sys.stderr)
+            return 1
+        finally:
+            for value in (username, password):
+                if value is not None:
+                    value[:] = b"\0" * len(value)
     values = _credentials()
     if values is None:
         print(MISSING_CREDENTIAL, file=sys.stderr)
@@ -46,7 +80,8 @@ def _refuse(signal: str) -> int:
 def _legacy_hand_without_input() -> bool:
     # cli.py loads a legacy hand stop before it installs the generated
     # envelope. Preserve only the original no-input bit, not request bytes.
-    if sys.argv[-2:] != ["forgejo", "credential"]:
+    if sys.argv[1:] not in (["storage", "backup", "forgejo", "credential"],
+                            ["storage", "backup", "forgejo", "credential", "get"]):
         return False
     stream = sys.stdin
     if stream.isatty():
@@ -65,8 +100,16 @@ _HAND_WITHOUT_INPUT = _legacy_hand_without_input()
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        local = (sys.argv[1:] in (["storage", "backup", "forgejo", "credential"],
+                                  ["storage", "backup", "forgejo", "credential", "get"])
+                 and sys.stdout.fileno() == sys.__stdout__.fileno())
+    except (AttributeError, OSError, ValueError):
+        local = False
+    if not local:
+        return _refuse("local-cli-required")
     # The front door can also pass payload.args to main; that is not Git argv.
-    if args == ["get"] and sys.argv[-1:] == ["get"]:
+    if args == ["get"] and sys.argv[-1:] == ["get"] and _HAND_WITHOUT_INPUT:
         return get()
     if sys.stdin.isatty():
         return _refuse("forgejo-credential-arguments-invalid") if args else get()
@@ -92,11 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _refuse("forgejo-credential-payload-not-empty")
     if args:
         return _refuse("forgejo-credential-arguments-invalid")
-    values = _credentials()
-    if values is None:
-        return _refuse(MISSING_CREDENTIAL)
-    print(json.dumps({"ok": True, **values}))
-    return 0
+    return _refuse("local-cli-required")
 
 
 if __name__ == "__main__":
