@@ -24,6 +24,7 @@ _LIST = "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-
 _PUT = "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note"
 _DELETE = "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register"
 ADMIN_PASSWORD_DOOR = "/api/v1/storage/keyman-vault/set-the-keyman-admin-password-from-an-old-password-to-a-new-password"
+VAULT_AUTO_UNLOCK_DOOR = "/api/v1/storage/vault-unlock/set-vault-auto-unlock-posture-on-or-off"
 _ADMIN_PASSWORD_TIMEOUT = 310  # The door has a 300-second deadline.
 _ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the admin password update."
 _NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
@@ -56,6 +57,49 @@ def _post(path: str, payload: dict[str, Any], timeout: int) -> tuple[bool, dict[
     except (OSError, HTTPException, ValueError, RecursionError):
         return False, {}
     return ok, receipt if isinstance(receipt, dict) else {}
+
+
+def read_vault_auto_unlock() -> tuple[bool, bool] | None:
+    """Read only an explicit gate posture; an unavailable field is unknown."""
+    try:
+        gate = _common._read_gate_status()
+    except (RuntimeError, OSError, ValueError):
+        return None
+    vault = gate.get("vault") if isinstance(gate, dict) and gate.get("ok") is True else None
+    if not isinstance(vault, dict):
+        return None
+    mounted, enabled = vault.get("mounted"), vault.get("auto_decrypt_enabled")
+    if not isinstance(mounted, bool) or not isinstance(enabled, bool):
+        return None
+    return mounted, enabled
+
+
+def set_vault_auto_unlock(enabled: bool, passphrase: str | None = None) -> tuple[bool, str]:
+    """Return fixed, public-safe text, never the authority's raw reply."""
+    payload: dict[str, Any] = {"enabled": enabled}
+    if not enabled:
+        payload["passphrase"] = passphrase if passphrase is not None else ""
+    try:
+        ok, receipt = _post(VAULT_AUTO_UNLOCK_DOOR, payload, 35)
+        signal = _common._refusal_signal(receipt)
+        messages = {
+            "vault-auto-decrypt-passphrase-required": "Enter your current vault password.",
+            "vault-auto-decrypt-passphrase-invalid": "The current vault password was not accepted.",
+            "vault-must-be-mounted": "Unlock the vault before changing auto-unlock.",
+        }
+        if signal in PIN_REFUSALS:
+            return False, _ATTENDANCE_NEEDED
+        if signal in messages:
+            return False, messages[signal]
+        if (ok and _common._receipt_ok(receipt) and not signal
+                and receipt.get("success") is not False
+                and receipt.get("auto_decrypt_enabled") is enabled
+                and receipt.get("auto_unlock") is enabled):
+            return True, "Auto-unlock enabled." if enabled else "Manual unlock required on boot."
+        return False, "Could not confirm the auto-unlock change."
+    finally:
+        payload.clear()
+        passphrase = None
 
 
 def _about_valid(about: str) -> bool:
@@ -276,6 +320,123 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
     page.connect("unmap", page_unmapped)
 
 
+def _add_vault_auto_unlock_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Callable[[], None]:
+    group = _common._group(Adw, page, "Vault Auto-Unlock")
+    row = Adw.SwitchRow(title="Auto-unlock vault on boot", use_markup=False,
+                        subtitle="Reading vault status…", sensitive=False)
+    group.add(row)
+    syncing = busy = False
+    generation = 0
+    known: bool | None = None
+    active_dialog = None
+
+    def sync(value: bool) -> None:
+        nonlocal syncing
+        syncing = True
+        try:
+            row.set_active(value)
+        finally:
+            syncing = False
+
+    def refresh() -> None:
+        nonlocal generation
+        if busy or active_dialog is not None:
+            return
+        generation += 1
+        current = generation
+        row.set_sensitive(False)
+        row.set_subtitle("Reading vault status…")
+
+        def loaded(posture: tuple[bool, bool] | None, _error: str | None) -> bool:
+            nonlocal known
+            if current != generation or busy or active_dialog is not None:
+                return False
+            if posture is None:
+                known = None
+                row.set_subtitle("Vault status unavailable; auto-unlock state is unknown.")
+                row.set_sensitive(False)
+            else:
+                mounted, known = posture
+                sync(known)
+                row.set_sensitive(mounted)
+                row.set_subtitle("" if mounted else "Unlock the vault before changing auto-unlock.")
+            return False
+
+        _common._background(GLib, read_vault_auto_unlock, loaded)
+
+    def change(enabled: bool, password: str | None = None) -> None:
+        nonlocal busy, generation
+        generation += 1
+        busy = True
+        row.set_sensitive(False)
+        row.set_subtitle("Updating auto-unlock…")
+
+        def finished(result: tuple[bool, str] | None, _error: str | None) -> bool:
+            nonlocal busy, known
+            busy = False
+            ok, message = result if result is not None else (False, "Could not confirm the auto-unlock change.")
+            if ok:
+                known = enabled
+            if known is not None:
+                sync(known)
+            row.set_subtitle(message)
+            row.set_sensitive(known is not None)
+            return False
+
+        _common._background(GLib, partial(set_vault_auto_unlock, enabled, password), finished)
+
+    def toggled(_row: Any, _param: Any) -> None:
+        nonlocal active_dialog
+        if syncing:
+            return
+        if busy or known is None or active_dialog is not None or not row.is_sensitive():
+            if known is not None:
+                sync(known)
+            return
+        enabled = row.get_active()
+        if enabled == known:
+            return
+        if enabled:
+            change(True)
+            return
+        sync(True)
+        dialog = Adw.AlertDialog(heading="Require manual vault unlock?",
+                                 body="Enter your current vault password to require manual unlock on boot")
+        entry = Gtk.PasswordEntry(hexpand=True, show_peek_icon=False,
+                                  placeholder_text="Current vault password")
+        entry.set_extra_menu(None)
+        entry.set_enable_undo(False)
+        entry.action_set_enabled("misc.toggle-visibility", False)
+        dialog.set_extra_child(entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("confirm", "Require manual unlock")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        active_dialog = dialog
+
+        def responded(_dialog: Any, response: str) -> None:
+            nonlocal active_dialog
+            password = entry.get_text() if response == "confirm" else ""
+            entry.set_text("")
+            active_dialog = None
+            if response == "confirm" and page.get_mapped():
+                change(False, password)
+            password = ""
+
+        dialog.connect("response", responded)
+        dialog.connect("unmap", lambda _dialog: entry.set_text(""))
+        dialog.present(page)
+        entry.grab_focus()
+
+    def unmapped(_page: Any) -> None:
+        if active_dialog is not None:
+            active_dialog.close()
+
+    row.connect("notify::active", toggled)
+    page.connect("unmap", unmapped)
+    return refresh
+
+
 def build_widget() -> Any:
     import gi
 
@@ -308,6 +469,7 @@ def build_widget() -> Any:
     for row in (name_row, about_row, value_row, status):
         editor.add(row)
     _add_admin_password_group(Adw, GLib, Gtk, page)
+    refresh_vault = _add_vault_auto_unlock_group(Adw, GLib, Gtk, page)
 
     def show_status(message: str) -> None:
         status.set_title(message)
@@ -415,6 +577,7 @@ def build_widget() -> Any:
         dialog.present(page)
 
     def reload_keys(_widget: Any) -> None:
+        refresh_vault()
         if not busy:
             refresh()
 
