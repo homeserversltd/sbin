@@ -199,9 +199,10 @@ def store(data, original_backblaze, original_present=True):
 def _write_config(data):
     path = config_path()
     try:
-        mode = stat.S_IMODE(path.stat().st_mode)
+        meta = path.stat()
+        mode = stat.S_IMODE(meta.st_mode)
         content = (json.dumps(data, indent=2, ensure_ascii=True) + '\n').encode('utf-8')
-        atomic_replace(path, content, mode, prefix='.config.')
+        atomic_replace(path, content, mode, owner=(meta.st_uid, meta.st_gid), prefix='.config.')
         # A failed directory sync reports unconfirmed durability, not a failed write.
         try:
             directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
