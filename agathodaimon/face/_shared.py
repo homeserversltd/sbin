@@ -2923,7 +2923,15 @@ def badge(payload: dict[str, Any]) -> Mapping[str, Any]:
         raise FaceError("harmonia-feed-observation-failed")
     if not isinstance(feed, dict):
         raise FaceError("harmonia-feed-object-required")
-    rows = feed.get("interactables", [])
+    if feed.get("schema") == "harmonia.receipt.v1":
+        if feed.get("ok") is False:
+            raise FaceError("harmonia-feed-observation-failed")
+        payload = feed.get("payload")
+        if not isinstance(payload, dict):
+            raise FaceError("harmonia-feed-object-required")
+        rows = payload.get("interactables", [])
+    else:
+        rows = feed.get("interactables", [])
     pending = [
         row["target_path"].strip()
         for row in rows
