@@ -160,6 +160,8 @@ def _credential_bytes(profile):
         except FileNotFoundError:
             vault_present = False
         if vault_present:
+            if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
+                raise Refusal("thyrsus-token-absent")
             try:
                 exported_username, exported_password = export_credential(SERVICE)
                 username.extend(exported_username)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from io import SEEK_END, StringIO
 from pathlib import Path
@@ -98,6 +99,19 @@ def _legacy_hand_without_input() -> bool:
 _HAND_WITHOUT_INPUT = _legacy_hand_without_input()
 
 
+def _local_get_input() -> bool:
+    # Git helper input is key=value lines, never an envelope or JSON object.
+    if sys.stdin.isatty():
+        return True
+    if not isinstance(sys.stdin, StringIO):
+        return False
+    raw = sys.stdin.getvalue()
+    if len(raw) > 65536:
+        return False
+    return all(re.fullmatch(r"[A-Za-z0-9_.\[\]-]+=[^\r\n]*", line)
+               for line in raw.splitlines() if line)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -109,7 +123,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not local:
         return _refuse("local-cli-required")
     # The front door can also pass payload.args to main; that is not Git argv.
-    if args == ["get"] and sys.argv[-1:] == ["get"] and _HAND_WITHOUT_INPUT:
+    if args == ["get"] and sys.argv[-1:] == ["get"] and _local_get_input():
         return get()
     if sys.stdin.isatty():
         return _refuse("forgejo-credential-arguments-invalid") if args else get()
