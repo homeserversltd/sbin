@@ -32,7 +32,7 @@ def posture(items):
 def read():
     try:
         return {"ok": True, "action": "bluetooth-radio-get", "completed": True,
-                "firstMissingSignal": "", **posture(radios())}
+                "firstMissingSignal": "none", **posture(radios())}
     except (OSError, UnicodeError, ValueError):
         return {"ok": False, "action": "bluetooth-radio-get", "completed": False,
                 "firstMissingSignal": "bluetooth-radio-read-failed"}
@@ -56,7 +56,7 @@ def set_radio(payload, enabled):
             if soft.read_text(encoding="ascii").strip() != desired:
                 raise RadioError("bluetooth-radio-did-not-converge")
         return {"ok": True, "action": "bluetooth-radio", "completed": True,
-                "firstMissingSignal": "", **posture(radios())}
+                "firstMissingSignal": "none", **posture(radios())}
     except RadioError as error:
         signal = str(error)
     except (OSError, UnicodeError, ValueError):
