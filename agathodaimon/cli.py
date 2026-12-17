@@ -1054,6 +1054,8 @@ def _crossing_request(args: list[str]) -> tuple[str, str | tuple[str, str] | Non
         return "verb", (args[0], args[1]), f"{args[0]} {args[1]}", args[0] == "lib"
     if len(args) == 1 and _CROSSING_PART.fullmatch(args[0]):
         return "invalid", None, args[0], args[0] == "lib"
+    if args == ["storage", "backup", "forgejo", "credential"]:
+        return "band", "storage/backup/forgejo/credential", "storage/backup/forgejo/credential", False
     return "invalid", None, "invalid-request", bool(args and args[0] == "lib")
 
 
