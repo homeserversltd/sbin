@@ -21,21 +21,16 @@ Ad-hoc admin scripts drift fast: one partial write leaves a broken Nginx file, t
 
 ## What's inside
 
-### Configuration & networking
-- **`factoryFallback.sh`** — Reads `/etc/appliance/config.json` first, falling back to `/etc/appliance/config.factory` read-only if needed.
-- **`tailnetName`** — Updates Nginx and certificate surfaces only for the tailnet declared in appliance config; mismatched values are refused.
-- **`tailUp` / `tailget`** — Tailscale bring-up and status helpers.
+### The staff
 
-### Certificates & keys
-- **`sslKey.sh`** — Generates self-signed SSL certificates for Nginx with Tailscale integration.
-- **`siteSecretKey.sh`** — AES-256 encryption key management for local client-server communication.
-- **`createCertBundle.sh`** — Builds platform-specific certificate bundles for Windows, Android, ChromeOS, Linux, and macOS clients.
+`agathodaimon/cli.py` is the primary staff surface. Invoke it as
+`python3 agathodaimon/cli.py <noun…> <verb> [--field value …] [< envelope]`;
+use `--help` at each level to discover its declared stops. See
+[`agathodaimon/README.md`](agathodaimon/README.md) for the hand and envelope forms.
+Its declared stops cover appliance operations including networking, credentials,
+storage, and recovery.
 
-### Storage, hardware & recovery
-- **`agathodaimon/storage/nas/setup`** — Root-only, transactional NAS provisioning.
-- **`mountvault.sh` / `safe-nas-sync.sh` / `setupNAS.sh`** — Vault mounting and NAS sync helpers.
-- **`harddrive_test.sh` / `thermalTest.sh`** — Storage and thermal validation utilities.
-- **`fdwebsite --preserve-config`** — Restores website themes while leaving appliance configuration untouched.
+The repository also retains root-level shell utilities for existing appliances.
 
 ## Part of the Sovereign 3
 

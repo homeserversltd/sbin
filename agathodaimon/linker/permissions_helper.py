@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Helper functions for resolving config path, loading homeserver.json, and determining
-user/group/permissions for a given destination path based on the applications section.
+Resolve the appliance config and determine user, group, and permissions for a
+destination from the global permissions applications model.
 """
 import json
 import os
@@ -25,7 +25,7 @@ def get_homeserver_config_path():
 
 
 def load_homeserver_config():
-    """Load and cache the homeserver.json config as a dict."""
+    """Load and cache the appliance config as a dict."""
     global _config_cache
     if _config_cache is not None:
         return _config_cache
