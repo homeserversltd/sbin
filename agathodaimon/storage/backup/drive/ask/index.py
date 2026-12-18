@@ -99,7 +99,7 @@ def new_pair(mac, credential, context):
         with session:
             result = custody_call("newkey", nidus_run, [keyman, "newkey", "--stdin", "backup_pair", "--replace"],
                                     input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    env=env, timeout=15, check=False, text=False)
+                                    env=env, timeout=15, check=False, text=False, deed_target="backup_pair")
         if result.returncode != 0:
             raise ValueError("backup-drive-keyman-failed")
     finally:

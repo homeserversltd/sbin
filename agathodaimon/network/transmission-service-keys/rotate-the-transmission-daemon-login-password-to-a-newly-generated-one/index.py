@@ -306,7 +306,7 @@ def _create_and_readback(receipt: dict[str, Any], service: str,
             from agathodaimon.lib.keyman_custody.custody import call as custody_call
             process_result = custody_call("crypto-create", rt.run,
                 [rt.KEYMAN, "crypto", "create", "/dev/stdin"],
-                input_data=payload, step="key-create",
+                input_data=payload, step="key-create", deed_target=service,
             )
             return_code = process_result.returncode
             command_succeeded = return_code == 0

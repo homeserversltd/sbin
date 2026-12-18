@@ -39,7 +39,8 @@ def seed(bucket, key_id, application_key):
         with exchange_session(native=True):
             SEED_ATTEMPTED = True
             proc = custody_call('newkey', nidus_run, [KEYMAN, 'newkey', '--stdin', '--replace', service], input=bytes(material),
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, check=False, text=False)
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, check=False, text=False,
+                                  deed_target=service)
         result = json.loads(proc.stdout)
         if proc.returncode or not isinstance(result, dict) or result.get('ok') is not True or result.get('operation') != 'newkey' or result.get('service') != service or result.get('secret_free') is not True:
             fail('keyman', 'keyman-seed-refused')

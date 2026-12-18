@@ -813,7 +813,7 @@ def main(argv=None):
                     child_argv.append("--replace")
                 dispatch_begun = True
                 from agathodaimon.lib.keyman_custody.custody import call as custody_call
-                child_result = custody_call("newkey", _run_child, child_argv, body)
+                child_result = custody_call("newkey", _run_child, child_argv, body, deed_target=service)
                 receipt = _backend_outcome(
                     child_result,
                     dispatched=child_result is not None,

@@ -1048,7 +1048,8 @@ def _export(service_name: str, scratch_root: str | os.PathLike[str] | None,
                 result = custody_call("export", nidus_run, [layout.keyman, "export", service_name],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL, env=child_environment,
-                                        timeout=EXPORT_TIMEOUT_SECONDS, check=False, text=False)
+                                        timeout=EXPORT_TIMEOUT_SECONDS, check=False, text=False,
+                                        deed_target=service_name)
             except subprocess.TimeoutExpired:
                 _cleanup_observed_exchange(
                     exchange_fd, service_name, _observe_exchange(exchange_fd, service_name))

@@ -74,7 +74,7 @@ def delete(root, name):
     with session:
         result = custody_call("delete", nidus_run, [KEYMAN, "delete", name],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=30, check=False, text=False)
+                              timeout=30, check=False, text=False, deed_target=name)
         answer = json.loads(result.stdout)
         return (result.returncode == 0 and isinstance(answer, dict) and answer.get("ok") is True
                 and answer.get("operation") == "delete" and answer.get("service") == name

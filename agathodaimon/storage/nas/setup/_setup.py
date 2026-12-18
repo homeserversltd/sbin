@@ -781,7 +781,7 @@ def _create_key(receipt: dict[str, Any], service_role: str, info: dict[str, Any]
                     input_data.extend(b'"\n')
                     # Without --replace, native newkey uses exclusive creation.
                     result = custody_call("newkey", _run, [KEYMAN, "newkey", "--stdin", service_role],
-                                          input_data=input_data, step="key-create")
+                                          input_data=input_data, step="key-create", deed_target=service_role)
                 finally:
                     _zero(password)
                     _zero(input_data)
@@ -1698,7 +1698,7 @@ def _cleanup_key(receipt: dict[str, Any], service_role: str, identity: dict[str,
                                               "rc": None,
                                               "reason": "rollback-incomplete" if not cleanup_certain else "key-identity-mismatch"}})
                 return
-            result = custody_call("delete", _run, [KEYMAN, "delete", service_role], step="delete-created-key")
+            result = custody_call("delete", _run, [KEYMAN, "delete", service_role], step="delete-created-key", deed_target=service_role)
             result_rc = result.returncode
             if result_rc == 0 and not _keyman_receipt(result, "delete", service_role):
                 failure_reason = "agathodaimon-nas-keyman-receipt-invalid"
