@@ -2,8 +2,7 @@
   "children": [
     "shell",
     "plugs",
-    "settings",
-    "launcher-cache"
+    "settings"
   ],
   "sclerite": {
     "name": "all",

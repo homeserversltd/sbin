@@ -29,7 +29,6 @@
     "wireguard",
     "tailscale",
     "pid2-unit",
-    "console-select-branch",
     "console-restart",
     "sunshine",
     "sddm",

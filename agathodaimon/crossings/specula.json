@@ -33,7 +33,6 @@
     "appliance/service/stop",
     "appliance/sudo-passwordless",
     "console/restart",
-    "console/select-branch",
     "exousia/bind",
     "exousia/change",
     "exousia/reset-default",
@@ -322,10 +321,6 @@
     [
       "console",
       "restart"
-    ],
-    [
-      "console",
-      "select-branch"
     ],
     [
       "drive",

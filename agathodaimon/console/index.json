@@ -1,7 +1,6 @@
 {
   "children": [
     "restart",
-    "select-branch",
     "session"
   ],
   "sclerite": {
