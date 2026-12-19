@@ -1,6 +1,5 @@
 {
   "children": [
-    "factory-fallback",
     "harmonia-pending-interactables",
     "harmonia-press",
     "harmonia-update-engine",

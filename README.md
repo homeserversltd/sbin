@@ -30,8 +30,6 @@ use `--help` at each level to discover its declared stops. See
 Its declared stops cover appliance operations including networking, credentials,
 storage, and recovery.
 
-The repository also retains root-level shell utilities for existing appliances.
-
 ## Part of the Sovereign 3
 
 `sbin` is part of the **Sovereign 3** appliance suite from **HOMESERVER LLC**:
