@@ -17,7 +17,7 @@ from agathodaimon._nidus.lock import held, identity_lock_path
 from agathodaimon.lib.keyman_custody.custody import call as custody_call
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.keyman_export.index import (
-    KEYMAN, MISSING_KEY, KeymanExportError, exchange_session, export_credential,
+    KEYMAN, MISSING_KEY, KeymanExportError, export_credential,
 )
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,53}_pin_inlet\Z")
@@ -70,16 +70,14 @@ def newkey(name, username, password):
 
 
 def delete(root, name):
-    session = exchange_session(scratch_root=root, exporter=KEYMAN, native=True) if root else exchange_session(native=True)
-    with session:
-        result = custody_call("delete", nidus_run, [KEYMAN, "delete", name],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=30, check=False, text=False, deed_target=name)
-        answer = json.loads(result.stdout)
-        return (result.returncode == 0 and isinstance(answer, dict) and answer.get("ok") is True
-                and answer.get("operation") == "delete" and answer.get("service") == name
-                and answer.get("secret_free") is True and answer.get("deleted") is True
-                and not exists(root, name))
+    result = custody_call("delete", nidus_run, [KEYMAN, "delete", name],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=30, check=False, text=False, deed_target=name)
+    answer = json.loads(result.stdout)
+    return (result.returncode == 0 and isinstance(answer, dict) and answer.get("ok") is True
+            and answer.get("operation") == "delete" and answer.get("service") == name
+            and answer.get("secret_free") is True and answer.get("deleted") is True
+            and not exists(root, name))
 
 
 def deed(verb, ok, name):

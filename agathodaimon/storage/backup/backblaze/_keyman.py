@@ -1,5 +1,5 @@
 from __future__ import annotations
-from ._store import base64, hashlib, subprocess, json, urllib, KEYMAN, KeymanExportError, exchange_session, export_credential, Refusal, fail, skeleton_path, keyman_service
+from ._store import base64, hashlib, subprocess, json, urllib, KEYMAN, KeymanExportError, export_credential, Refusal, fail, skeleton_path, keyman_service
 from agathodaimon.lib.keyman_custody.custody import call as custody_call
 from agathodaimon._nidus.run import run as nidus_run
 
@@ -36,16 +36,13 @@ def seed(bucket, key_id, application_key):
     material = bytearray(b'username="' + values[0] + b'"\npassword="' + values[1] + b'"\n')
     service = keyman_service(bucket)
     try:
-        with exchange_session(native=True):
-            SEED_ATTEMPTED = True
-            proc = custody_call('newkey', nidus_run, [KEYMAN, 'newkey', '--stdin', '--replace', service], input=bytes(material),
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, check=False, text=False,
-                                  deed_target=service)
+        SEED_ATTEMPTED = True
+        proc = custody_call('newkey', nidus_run, [KEYMAN, 'newkey', '--stdin', '--replace', service], input=bytes(material),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, check=False, text=False,
+                              deed_target=service)
         result = json.loads(proc.stdout)
         if proc.returncode or not isinstance(result, dict) or result.get('ok') is not True or result.get('operation') != 'newkey' or result.get('service') != service or result.get('secret_free') is not True:
             fail('keyman', 'keyman-seed-refused')
-    except KeymanExportError as error:
-        fail('keyman', 'keyman-' + error.signal)
     except subprocess.TimeoutExpired:
         fail('keyman', 'keyman-seed-deadline-may-have-committed-retry-replace')
     except (OSError, ValueError, subprocess.SubprocessError):

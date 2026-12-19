@@ -27,7 +27,7 @@ except ModuleNotFoundError as error:
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.run import popen, run
-from agathodaimon.lib.keyman_export.index import KEYMAN, KeymanExportError, exchange_session, export_credential
+from agathodaimon.lib.keyman_export.index import KEYMAN, KeymanExportError, export_credential
 from agathodaimon.lib.keyman_custody.custody import call as custody_call
 from agathodaimon.storage.nas.runtime import (
     Refusal,
@@ -748,59 +748,56 @@ def _create_key(receipt: dict[str, Any], service_role: str, info: dict[str, Any]
     if not os.access(runtime_path(KEYMAN), os.X_OK):
         raise Refusal("agathodaimon-nas-keyman-unavailable", "key-create")
     try:
-        # Share the exporter flock, and birth/obliterate the required tmpfs per call.
-        with exchange_session(native=True):
-            existing = _read_key_file(path)
-            _record(receipt, "key-preflight", True, present=existing is not None, regular=existing is not None)
-            if existing is not None and info.get("createdKeyIdentity") is not None:
-                # A fresh transaction may reuse a pre-existing NAS key, but this
-                # transaction must not silently repeat its own exclusive create.
-                _record(receipt, "key-create", False, rc=2, created=False, regular=True)
-                raise Refusal("agathodaimon-nas-key-already-exists", "key-create", 2)
-            if existing is None:
-                if service_role != "nas":
-                    raise Refusal("agathodaimon-nas-key-record-changed", "key-preflight")
-                password = bytearray()
-                input_data = bytearray()
+        existing = _read_key_file(path)
+        _record(receipt, "key-preflight", True, present=existing is not None, regular=existing is not None)
+        if existing is not None and info.get("createdKeyIdentity") is not None:
+            # A fresh transaction may reuse a pre-existing NAS key, but this
+            # transaction must not silently repeat its own exclusive create.
+            _record(receipt, "key-create", False, rc=2, created=False, regular=True)
+            raise Refusal("agathodaimon-nas-key-already-exists", "key-create", 2)
+        if existing is None:
+            if service_role != "nas":
+                raise Refusal("agathodaimon-nas-key-record-changed", "key-preflight")
+            password = bytearray()
+            input_data = bytearray()
+            try:
                 try:
-                    try:
-                        with open(runtime_path("/root/key/skeleton.key"), "rb") as source:
-                            password.extend(source.read(513))
-                    except OSError:
-                        raise Refusal("agathodaimon-nas-key-create-failed", "key-create") from None
-                    if password.endswith(b"\n"):
-                        del password[-1:]
-                    if not password or len(password) > 511 or any(c in password for c in b'\0\r\n"'):
-                        raise Refusal("agathodaimon-nas-key-create-failed", "key-create")
-                    try:
-                        password.decode("utf-8")
-                    except UnicodeDecodeError:
-                        raise Refusal("agathodaimon-nas-key-create-failed", "key-create") from None
-                    input_data.extend(b'username="nas"\npassword="')
-                    input_data.extend(password)
-                    input_data.extend(b'"\n')
-                    # Without --replace, native newkey uses exclusive creation.
-                    result = custody_call("newkey", _run, [KEYMAN, "newkey", "--stdin", service_role],
-                                          input_data=input_data, step="key-create", deed_target=service_role)
-                finally:
-                    _zero(password)
-                    _zero(input_data)
-                created = _read_key_file(path)
-                accepted = result.returncode == 0 and _keyman_receipt(result, "newkey", service_role)
-                if accepted and created is not None:
-                    created_identity = {"dev": created.st_dev, "ino": created.st_ino, "uid": created.st_uid,
-                                        "mode": stat.S_IMODE(created.st_mode)}
-                    info["createdKeyIdentity"] = created_identity
-                _record(receipt, "key-create", accepted and created is not None,
-                        rc=result.returncode, created=created is not None, regular=created is not None)
-                if result.returncode == 2 and result.stderr.rstrip(b"\n") == b"ERROR: key file already exists":
-                    raise Refusal("agathodaimon-nas-key-already-exists", "key-create", result.returncode)
-                if not accepted or created is None:
-                    raise Refusal("agathodaimon-nas-key-create-failed", "key-create", result.returncode)
+                    with open(runtime_path("/root/key/skeleton.key"), "rb") as source:
+                        password.extend(source.read(513))
+                except OSError:
+                    raise Refusal("agathodaimon-nas-key-create-failed", "key-create") from None
+                if password.endswith(b"\n"):
+                    del password[-1:]
+                if not password or len(password) > 511 or any(c in password for c in b'\0\r\n"'):
+                    raise Refusal("agathodaimon-nas-key-create-failed", "key-create")
+                try:
+                    password.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise Refusal("agathodaimon-nas-key-create-failed", "key-create") from None
+                input_data.extend(b'username="nas"\npassword="')
+                input_data.extend(password)
+                input_data.extend(b'"\n')
+                # Without --replace, native newkey uses exclusive creation.
+                result = custody_call("newkey", _run, [KEYMAN, "newkey", "--stdin", service_role],
+                                      input_data=input_data, step="key-create", deed_target=service_role)
+            finally:
+                _zero(password)
+                _zero(input_data)
+            created = _read_key_file(path)
+            accepted = result.returncode == 0 and _keyman_receipt(result, "newkey", service_role)
+            if accepted and created is not None:
+                created_identity = {"dev": created.st_dev, "ino": created.st_ino, "uid": created.st_uid,
+                                    "mode": stat.S_IMODE(created.st_mode)}
+                info["createdKeyIdentity"] = created_identity
+            _record(receipt, "key-create", accepted and created is not None,
+                    rc=result.returncode, created=created is not None, regular=created is not None)
+            if result.returncode == 2 and result.stderr.rstrip(b"\n") == b"ERROR: key file already exists":
+                raise Refusal("agathodaimon-nas-key-already-exists", "key-create", result.returncode)
+            if not accepted or created is None:
+                raise Refusal("agathodaimon-nas-key-create-failed", "key-create", result.returncode)
     except KeymanExportError as failure:
         signal_name = _KEYMAN_SIGNAL_MAP.get(failure.signal, "agathodaimon-nas-key-create-failed")
         raise Refusal(signal_name, "key-create", failure.return_code) from None
-    # export_credential acquires the same lock itself; never nest its exchange session.
     return _export_named_key(receipt, service_role, "key-export"), created_identity
 
 
@@ -1684,24 +1681,23 @@ def _cleanup_key(receipt: dict[str, Any], service_role: str, identity: dict[str,
     try:
         if not os.access(runtime_path(KEYMAN), os.X_OK):
             raise Refusal("agathodaimon-nas-keyman-unavailable", "delete-created-key")
-        with exchange_session(native=True):
-            try:
-                st = os.lstat(path)
-                same = (stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode) and st.st_dev == identity["dev"]
-                        and st.st_ino == identity["ino"] and st.st_uid == identity["uid"]
-                        and stat.S_IMODE(st.st_mode) == identity["mode"])
-            except OSError:
-                same = False
-            if not cleanup_certain or not same:
-                rollback.append({"step": "retain-created-key", "ok": False,
-                                 "readback": {"present": same, "cleanupCertain": cleanup_certain,
-                                              "rc": None,
-                                              "reason": "rollback-incomplete" if not cleanup_certain else "key-identity-mismatch"}})
-                return
-            result = custody_call("delete", _run, [KEYMAN, "delete", service_role], step="delete-created-key", deed_target=service_role)
-            result_rc = result.returncode
-            if result_rc == 0 and not _keyman_receipt(result, "delete", service_role):
-                failure_reason = "agathodaimon-nas-keyman-receipt-invalid"
+        try:
+            st = os.lstat(path)
+            same = (stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode) and st.st_dev == identity["dev"]
+                    and st.st_ino == identity["ino"] and st.st_uid == identity["uid"]
+                    and stat.S_IMODE(st.st_mode) == identity["mode"])
+        except OSError:
+            same = False
+        if not cleanup_certain or not same:
+            rollback.append({"step": "retain-created-key", "ok": False,
+                             "readback": {"present": same, "cleanupCertain": cleanup_certain,
+                                          "rc": None,
+                                          "reason": "rollback-incomplete" if not cleanup_certain else "key-identity-mismatch"}})
+            return
+        result = custody_call("delete", _run, [KEYMAN, "delete", service_role], step="delete-created-key", deed_target=service_role)
+        result_rc = result.returncode
+        if result_rc == 0 and not _keyman_receipt(result, "delete", service_role):
+            failure_reason = "agathodaimon-nas-keyman-receipt-invalid"
     except Refusal as failure:
         result_rc = failure.return_code
         failure_reason = failure.signal_name

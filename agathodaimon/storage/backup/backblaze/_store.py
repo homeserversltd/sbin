@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-from agathodaimon.lib.keyman_export.index import KeymanExportError, exchange_session, export_credential
+from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 from agathodaimon._nidus.lock import household_config_held, HouseholdConfigLockUnavailable
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace

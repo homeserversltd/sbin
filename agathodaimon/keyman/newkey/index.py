@@ -20,7 +20,6 @@ from agathodaimon.lib.keyman_custody.common import (
     _emit,
     _scrub,
 )
-from agathodaimon.lib.keyman_export.index import KeymanExportError, exchange_session
 from agathodaimon._nidus.run import popen as nidus_popen
 
 _MAX_SERVICE_NAME = 238
@@ -802,44 +801,20 @@ def main(argv=None):
             body.extend(b'"\npassword="')
             body.extend(password_bytes)
             body.extend(b'"\n')
-            scratch_root = os.environ.get("KEYMAN_ROOT")
-            with exchange_session(
-                scratch_root=scratch_root,
-                exporter=PREFIX[-1] if scratch_root is not None else None,
-                native=True,
-            ):
-                child_argv = [PREFIX[-1], "newkey", "--stdin", service]
-                if replace:
-                    child_argv.append("--replace")
-                dispatch_begun = True
-                from agathodaimon.lib.keyman_custody.custody import call as custody_call
-                child_result = custody_call("newkey", _run_child, child_argv, body, deed_target=service)
-                receipt = _backend_outcome(
-                    child_result,
-                    dispatched=child_result is not None,
-                    service=service,
-                    username=username,
-                    replace=replace,
-                    secrets=secrets,
-                )
-    except KeymanExportError as error:
-        dispatched = child_result is not None
-        backend_receipt = receipt.get("backendReceipt") if receipt is not None else None
-        mutation = (
-            True
-            if receipt is not None and receipt.get("mutationPerformed") is True
-            else None if dispatched else False
-        )
-        receipt = _receipt(
-            "keyman-newkey-" + error.signal,
-            mutation=mutation,
-            secrets=secrets,
-            dispatched=dispatched,
-            service=service,
-            username=username,
-            replace=replace,
-            backend_receipt=backend_receipt,
-        )
+            child_argv = [PREFIX[-1], "newkey", "--stdin", service]
+            if replace:
+                child_argv.append("--replace")
+            dispatch_begun = True
+            from agathodaimon.lib.keyman_custody.custody import call as custody_call
+            child_result = custody_call("newkey", _run_child, child_argv, body, deed_target=service)
+            receipt = _backend_outcome(
+                child_result,
+                dispatched=child_result is not None,
+                service=service,
+                username=username,
+                replace=replace,
+                secrets=secrets,
+            )
     except RequestError as error:
         receipt = _receipt(
             error.signal,

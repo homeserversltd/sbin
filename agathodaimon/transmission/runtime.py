@@ -44,8 +44,7 @@ NATIVE_UNIT = "transmissionVPN.service"
 STATE_DIR = "/run/agathodaimon/transmission"
 TRIP_MARKER = f"{STATE_DIR}/tripped"
 KEYMAN = "/vault/keyman/keyman"
-# The staff export helper births /mnt/keyexchange per export and obliterates it;
-# it is never standing. A busy skeleton.key lock has a bounded wait and named timeout refusal.
+# Keyman owns the ephemeral exchange and its cleanup timer.
 _KEY_EXPORT_TIMEOUT = 15.0
 _KEY_EXPORT_POLL_INTERVAL = 0.05
 IP = "/usr/sbin/ip"
