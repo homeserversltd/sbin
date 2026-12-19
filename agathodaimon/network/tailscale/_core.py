@@ -457,8 +457,6 @@ def _legacy_tls_site_present() -> bool:
     except OSError as error:
         raise Refused("tailscale-tailnet-nginx-directory-unreadable") from error
     for entry in entries:
-        if entry.name.startswith("agathodaimon-") and entry.suffix == ".conf":
-            continue
         try:
             target = entry.resolve(strict=True)
             if not stat.S_ISREG(target.stat().st_mode):
