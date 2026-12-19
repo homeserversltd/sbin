@@ -695,13 +695,32 @@ def _hestia_sites(ca: Any, live: str) -> list[dict[str, Any]]:
 
 
 def _hestia_readback(host: str, port: int, root: Path) -> bool:
+    deadline = time.monotonic() + 8.0
     try:
         context = ssl.create_default_context(cafile=str(root))
-        with socket.create_connection(("127.0.0.1", port), timeout=8) as raw:
-            with context.wrap_socket(raw, server_hostname=host) as sock:
-                return host in [value for kind, value in sock.getpeercert().get("subjectAltName", ()) if kind == "DNS"]
     except (OSError, ssl.SSLError, ValueError):
         return False
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=remaining) as raw:
+                raw.settimeout(max(0.1, deadline - time.monotonic()))
+                with context.wrap_socket(raw, server_hostname=host) as sock:
+                    peer = sock.getpeercert()
+        except (OSError, ssl.SSLError):
+            peer = None
+        except ValueError:
+            return False
+        if isinstance(peer, dict):
+            sans = [value for kind, value in peer.get("subjectAltName", ()) if kind == "DNS"]
+            if host in sans:
+                return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.15, remaining))
 
 
 def _certificate_module() -> Any:
