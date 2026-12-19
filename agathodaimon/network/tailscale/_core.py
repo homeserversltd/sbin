@@ -39,6 +39,7 @@ NAME_PATTERN = re.compile(r"^[a-z0-9-]{1,63}$")
 LOGIN_URL = re.compile(r"https://login\.tailscale\.com/[^\s\"'<>]+")
 SECRET_MARKER = re.compile(r"tskey-", re.IGNORECASE)
 SITES_AVAILABLE = Path("/etc/nginx/sites-available")
+SITES_ENABLED = Path("/etc/nginx/sites-enabled")
 NGINX_CONF_D = Path("/etc/nginx/conf.d")
 TAILNET_BACKUP_REMAINDER = Path("var/lib/agathodaimon/tailscale/backups")
 
@@ -445,6 +446,28 @@ def _within(path: Path, roots: Sequence[Path]) -> bool:
             return True
         except ValueError:
             continue
+    return False
+
+
+def _legacy_tls_site_present() -> bool:
+    try:
+        entries = list(SITES_ENABLED.iterdir())
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise Refused("tailscale-tailnet-nginx-directory-unreadable") from error
+    for entry in entries:
+        if entry.name.startswith("agathodaimon-") and entry.suffix == ".conf":
+            continue
+        try:
+            target = entry.resolve(strict=True)
+            if not stat.S_ISREG(target.stat().st_mode):
+                continue
+            data, _ = _read_regular(target, "tailscale-tailnet-nginx-config-unreadable")
+        except OSError as error:
+            raise Refused("tailscale-tailnet-nginx-config-unreadable") from error
+        if b"/etc/ssl/home.arpa/cert.pem" in data:
+            return True
     return False
 
 
@@ -952,6 +975,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
                 ca_lock = None
                 raise Refused("tailscale-tailnet-house-ca-lock-unavailable") from None
         sites = _hestia_sites(ca, live_name)
+        pure_hestia = bool(sites) and not _legacy_tls_site_present()
         site_results = [{"name": site["name"], "port": site["port"],
                          "leaf": ("standing" if dry_run else "kept") if site["standing"] else "pending"} for site in sites]
         if sites and (not (ca.cert_dir() / "ca.pem").is_file() or
@@ -971,20 +995,20 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
         native_inventory = native_module.prospective_mutable_inventory(normalized)
         sans = list(native_inventory.get("subjectAltNames", []))
         if dry_run:
-            served = sorted(_served_certificate_sans())
+            served = [] if pure_hestia else sorted(_served_certificate_sans())
             nginx_files, _aliases, _names = _nginx_sources()
             observed["oldSide"] = {
                 "runtimeConfig": {"path": str(config_path), "verdict": "pending" if config_changed else "standing"},
                 "nginxFiles": [{"path": str(path), "verdict": "pending" if path in nginx_plan else "standing"}
                                for path in sorted(nginx_files, key=str)
                                if not (path.parent == NGINX_CONF_D and path.name.startswith("agathodaimon-") and path.suffix == ".conf")],
-                "servedCertificate": {"names": served, "verdict": "standing" if f"home.{normalized}.ts.net" in served else "pending"},
+                "servedCertificate": {"names": served, "verdict": "not-applicable" if pure_hestia else "standing" if f"home.{normalized}.ts.net" in served else "pending"},
             }
             return make_receipt(True, attempt={"stages": ["read-live-name", "plan-old-side", "inspect-hestia-leaves"]},
                                 final={"declaredTailnet": prior_tailnet,
                                        "certificateRefreshed": False, "nginxReloaded": False}, mutation=False)
         old_current = (prior_tailnet == normalized and not config_changed and not nginx_plan
-                       and f"home.{normalized}.ts.net" in _served_certificate_sans())
+                       and (pure_hestia or f"home.{normalized}.ts.net" in _served_certificate_sans()))
         if old_current and all(site["standing"] for site in sites):
             observed["unchangedAcrossConfigNginxCertificate"] = True
             return make_receipt(True, attempt="unchanged-declared-tailnet-no-op",
@@ -1122,12 +1146,13 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
         reloaded = _reload_nginx()
         if reloaded is None or reloaded.returncode != 0:
             raise Refused("tailscale-tailnet-nginx-reload-failed")
-        stage = "tls-readback"
-        stages.append("tls-readback")
-        identity = f"home.{normalized}.ts.net"
-        tls = _tls_readback(identity, Path("/etc/ssl/home.arpa/cert.pem"))
-        if tls is None or tls.get("hostnameVerified") is not True or identity not in tls.get("subjectAltNames", []):
-            raise Refused("tailscale-tailnet-nginx-tls-readback-failed")
+        if not pure_hestia:
+            stage = "tls-readback"
+            stages.append("tls-readback")
+            identity = f"home.{normalized}.ts.net"
+            tls = _tls_readback(identity, Path("/etc/ssl/home.arpa/cert.pem"))
+            if tls is None or tls.get("hostnameVerified") is not True or identity not in tls.get("subjectAltNames", []):
+                raise Refused("tailscale-tailnet-nginx-tls-readback-failed")
         stage = "hestia-readback"
         if sites:
             stages.append("hestia-readback")
