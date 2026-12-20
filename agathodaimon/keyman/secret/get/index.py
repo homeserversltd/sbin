@@ -1,4 +1,4 @@
-"""Local root only: keyman secret get NAME [--raw]; --raw omits the final newline."""
+"""Local root only: write keyman secret get NAME bytes without a newline."""
 import os
 import sys
 
@@ -22,7 +22,7 @@ def main(argv=None):
         # actual local, spaced CLI invocation may deliver these bytes.
         if sys.argv[1:] != ["keyman", "secret", "get", *args]:
             raise Refusal("local-cli-required")
-        if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "--raw"):
+        if len(args) != 1:
             raise Refusal("request-invalid")
         if not _NAME.fullmatch(args[0]):
             raise Refusal("name-invalid")
@@ -42,8 +42,6 @@ def main(argv=None):
             # password-only projection without narrowing or changing the case.
             secret = _export(canonical, root, exporter, None)
         output.write(secret)
-        if len(args) == 1:
-            output.write(b"\n")
         output.flush()
         return 0
     except Refusal as error:
