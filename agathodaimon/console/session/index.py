@@ -1,4 +1,4 @@
-"""Single-owner Arcadia OS Sway session supervisor."""
+"""Single-owner HomeConsole Sway session supervisor."""
 from __future__ import annotations
 
 import json

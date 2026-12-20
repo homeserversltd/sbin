@@ -1,4 +1,4 @@
-"""Arcadia OS owner-runtime directory custody."""
+"""HomeConsole owner-runtime directory custody."""
 from __future__ import annotations
 
 import os
