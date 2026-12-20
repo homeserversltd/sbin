@@ -11,6 +11,7 @@ import time
 import json
 import os
 import re
+import shlex
 import signal as signal_module
 import stat
 import sys
@@ -175,7 +176,7 @@ def _help_result(path: Path) -> dict:
                             if isinstance(stages.get(name), list)
                             for stage in stages[name] if isinstance(stage, dict)]
         if declaration.get("children"):
-            result["children"] = declaration["children"]
+            result["children"] = _lit_children(path)
     if seat is not None:
         result.update({"payload_fields": _intent_payload_fields(seat),
                        "exousia": _boolean_word(seat, "exousia"),
@@ -1081,6 +1082,25 @@ def _crossing_resolved_target(args: list[str]) -> str | None:
     return path.relative_to(ROOT).as_posix()
 
 
+def _lit_children(path: Path) -> list[str]:
+    """Project declared forks only when they lead to a published callable."""
+    profile, profile_ok = _profile_for_crossing()
+    publication = _crossing_publication(profile) if profile_ok else None
+    if publication is None:
+        return []
+    bands, verbs, _, _, _ = publication
+    targets = {band for band in bands if _slash_target(band) is not None}
+    for pair in verbs:
+        target = _crossing_resolved_target(list(pair))
+        if target and _slash_target(target) is not None:
+            targets.add(target)
+    prefix = path.relative_to(ROOT).parts
+    return [child for child in _children(path)
+            if child != "lib" and any(
+                tuple(target.split("/"))[:len(prefix) + 1] == (*prefix, child)
+                for target in targets)]
+
+
 def _refuse_crossing(profile: str, requested: str) -> int:
     resolved = False
     try:
@@ -1587,7 +1607,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
                     break
                 cursor /= part
                 walked.append(part)
-        children = _children(cursor)
+        children = _lit_children(cursor)
         resolved = (cursor / "index.py").is_file() or "serve" in _index(cursor)
         help_result = _help_result(cursor) if resolved else {}
         fields = help_result.get("payload_fields")
@@ -1635,6 +1655,12 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
               "stop": {"noun": noun, "verb": verb}, "observed": observed,
               "could_change_to": choices, "attempt": {"attempted": False, "step": step},
               "final_receipt": {"ok": False, "firstMissingSignal": signal}}
+    command = "python3 " + shlex.quote(str(ROOT / "cli.py"))
+    result["next_commands"] = [
+        " ".join([command, *(shlex.quote(part) for part in walked), shlex.quote(child), "--help"])
+        for child in children
+    ] or [" ".join([command, *(shlex.quote(part) for part in walked), "--help"])
+          if resolved else command + " --help"]
     result.update(extra)
     if _stamp_seat is not None:
         result["seat"] = _stamp_seat
@@ -1906,6 +1932,8 @@ def _intent_declaration_drift(intents: dict) -> dict:
 def _main(argv, folder, seats, intents):
     global _stamp_target
     args=list(sys.argv[1:] if argv is None else argv)
+    if args and args[-1] == "-h":
+        args[-1] = "--help"
     wrapped_argv_pin = False
     if len(args) == 2 and "/" in args[0]:
         try:
@@ -1990,25 +2018,28 @@ def _main(argv, folder, seats, intents):
             for entry in census["loaded"]:
                 if entry["id"] == "caduceus.chord.v1":
                     entry["drift"] = drift
-        result = {"schema":"agathodaimon.cli.spine.v1","nouns":_children(ROOT),"seats":census}
-        loaded, invalid = intents if intents is not None else ({}, [])
-        drift = _intent_declaration_drift(loaded)
-        if intents is not None or drift:
-            result["intents"] = {"loaded_count": len(loaded), "loaded": ["intents/" + name for name in sorted(loaded)],
-                                 "invalid": invalid}
-            if drift:
-                result["intents"]["drift"] = drift
-        print(json.dumps(result, indent=2)); return 0
+        result = {"schema":"agathodaimon.cli.spine.v1","nouns":_lit_children(ROOT),"seats":census}
+        loaded = intents[0] if intents is not None else {}
+        result["intents"] = {"loaded_count": len(loaded)}
+        print(json.dumps(result, separators=(",", ":"))); return 0
     if args == ["--version"]:
         print(_shelf_version()); return 0
-    # Slash help is the seated form; unseated paths retain their original grammar.
-    if (len(args) == 2 and args[1] == "--help" and "/" in args[0]
-            and intents is not None and args[0] in intents[0]):
-        target = _slash_target(args[0])
-        if target is not None:
-            _help(target.parent if target.is_file() else target)
-            return 0
-    original=args[:]
+    if len(args) == 2 and args[1] == "--help" and "/" in args[0]:
+        parts = args[0].split("/")
+        path = ROOT
+        for part in parts:
+            if not part or part not in _children(path):
+                _front_answer("unknown-path", "walk-path")
+                return 2
+            path /= part
+        children = _lit_children(path)
+        if not (path / "index.py").is_file() and "serve" not in _index(path):
+            print(json.dumps({"noun": " ".join(parts), "verbs": children})); return 0
+        result = _help_result(path)
+        if children:
+            result["verbs"] = children
+        encode = dump_intent_projection if "exousia" in result else json.dumps
+        print(encode(result)); return 0
     pin_required = _pin_required()
     publication = None
     if pin_required:
@@ -2110,22 +2141,24 @@ def _main(argv, folder, seats, intents):
             path/=part
         while remainder and remainder[0] in _children(path): path/=remainder.pop(0)
     except (ValueError,OSError,json.JSONDecodeError):
-        display = args[0] if args[0] == "__caduceus_crossing_probe_nonexistent__" else "<not-a-noun>"
-        print(f"unknown noun: {display}",file=sys.stderr)
+        if args[0] == "__caduceus_crossing_probe_nonexistent__":
+            print(f"unknown noun: {args[0]}", file=sys.stderr)
         _front_answer("unknown-noun", "walk-noun")
         return 2
-    children=_children(path); has_index=(path/"index.py").is_file()
+    declared_children = _children(path)
+    children=_lit_children(path); has_index=(path/"index.py").is_file()
     chord = not has_index and "serve" in _index(path)
     if not has_index and not chord:
-        if children and remainder == ["--help"]:
-            print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
+        if remainder == ["--help"]:
+            print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
         if remainder or (not sys.stdin.isatty() and sys.stdin.read()):
             _front_answer("agathodaimon-noun-has-no-act", "walk-noun", path, remainder[0] if remainder else None); return 2
-        print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
-    if not chord and remainder == ["--help"] and children:
-        print(json.dumps({"noun":original[0],"verbs":children},indent=2))
-        if has_index:
-            _help(path)
+        print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
+    if not chord and remainder == ["--help"] and declared_children:
+        result = _help_result(path)
+        result["verbs"] = children
+        encode = dump_intent_projection if "exousia" in result else json.dumps
+        print(encode(result))
         return 0
     if remainder == ["--help"]: _help(path); return 0
     try:
@@ -2138,8 +2171,8 @@ def _main(argv, folder, seats, intents):
         else:
             _front_answer("receipt-carries-no-request", "unwrap-receipt", path)
         return 2
-    if children and has_index and not remainder and (not isinstance(sys.stdin, _EnvelopeStdin) or not sys.stdin.getvalue()):
-        print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
+    if declared_children and has_index and not remainder and (not isinstance(sys.stdin, _EnvelopeStdin) or not sys.stdin.getvalue()):
+        print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
     cli_target = path.relative_to(ROOT).as_posix()
     # Bare legacy objects belong to the module; schema-bearing envelopes,
     # long options, empty stdin, and chords retain the hand form.
