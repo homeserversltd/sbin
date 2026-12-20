@@ -2,6 +2,7 @@
 from __future__ import annotations
 import importlib.util
 import json
+import shlex
 import sys
 from pathlib import Path
 from io import BytesIO, StringIO
@@ -14,13 +15,6 @@ class _EnvelopeStdin(StringIO):
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
-ALIASES = {"cert": ("network", "cert"), "vault": ("storage", "vault"), "backup": ("storage", "backup"), "forgejo": ("storage", "backup", "forgejo"), "time": ("settings", "datetime")}
-SERVICE_ALIASES = {
-    "staff-daemon": ("python", "staff-daemon"),
-    "ssh-exposure": ("settings", "ssh"),
-    "desktop-cache": ("settings", "default-apps", "desktop-cache"),
-}
-
 def _index(path: Path) -> dict:
     index = path / "index.json"
     if not index.is_file(): return {}
@@ -35,7 +29,26 @@ def _load(path: Path):
     module = importlib.util.module_from_spec(spec); module.__package__ = "agathodaimon"; sys.modules[safe] = module; spec.loader.exec_module(module); return module
 
 def _help(path: Path) -> None:
-    print(json.dumps({"schema":"agathodaimon.cli.help.v1","path":str(path.relative_to(ROOT)),"ok":True,"mutationPerformed":False}))
+    prefix = " ".join(shlex.quote(part) for part in path.relative_to(ROOT).parts)
+    command = f"{shlex.quote(sys.executable)} {shlex.quote(str(ROOT / 'cli.py'))}"
+    if prefix:
+        command += f" {prefix}"
+    children = _children(path)
+    print(json.dumps({"schema":"agathodaimon.cli.help.v1", "path":str(path.relative_to(ROOT)),
+                      "description":"Navigate the guest staff commands; help makes no changes.",
+                      "ok":True, "verbs":children,
+                      "next_commands":[f"{command} {shlex.quote(child)} --help" for child in children] or [f"{command} --help"],
+                      "mutationPerformed":False}))
+
+def _refuse(signal: str, path: Path = ROOT, token: str | None = None) -> int:
+    prefix = " ".join(shlex.quote(part) for part in path.relative_to(ROOT).parts)
+    command = f"{shlex.quote(sys.executable)} {shlex.quote(str(ROOT / 'cli.py'))}"
+    if prefix:
+        command += f" {prefix}"
+    print(json.dumps({"ok": False, "firstMissingSignal": signal, "token": token,
+                      "valid_verbs": _children(path), "next_commands": [f"{command} --help"],
+                      "mutationPerformed": False}))
+    return 2
 
 def _slash_target(raw_path: str) -> Path | None:
     parts = tuple(part for part in raw_path.split("/") if part)
@@ -95,61 +108,59 @@ def main(argv=None):
     args=list(sys.argv[1:] if argv is None else argv)
     if not args:
         print(json.dumps({"schema":"agathodaimon.cli.spine.v1","nouns":_children(ROOT)},indent=2)); return 0
+    if args in (["--help"], ["-h"]):
+        _help(ROOT); return 0
+    if args[-1:] == ["-h"]:
+        args[-1] = "--help"
     original=args[:]
+    if len(args) == 2 and "/" in args[0] and args[1] == "--help":
+        target = _slash_target(args[0])
+        if target is None:
+            return _refuse("unknown-path", token=args[0])
+        _help(target.parent); return 0
     if len(args) == 1 and "/" in args[0]:
         raw_envelope = sys.stdin.read()
         try:
             envelope = json.loads(raw_envelope)
         except (TypeError, json.JSONDecodeError):
-            print("invalid envelope JSON", file=sys.stderr)
-            return 2
+            return _refuse("invalid-envelope-json", token=args[0])
         if not isinstance(envelope, dict):
-            print("envelope must be a JSON object", file=sys.stderr)
-            return 2
+            return _refuse("envelope-must-be-a-json-object", token=args[0])
         target = _slash_target(args[0])
         if target is None:
-            print(f"unknown path: {args[0]}", file=sys.stderr)
-            return 2
+            return _refuse("unknown-path", token=args[0])
         return _invoke_envelope(target, envelope, raw_envelope)
     if len(args) == 2 and "/" in args[0]:
         try:
             envelope = json.loads(args[1])
         except (TypeError, json.JSONDecodeError):
-            print("invalid envelope JSON", file=sys.stderr)
-            return 2
+            return _refuse("invalid-envelope-json", token=args[0])
         if not isinstance(envelope, dict):
-            print("envelope must be a JSON object", file=sys.stderr)
-            return 2
+            return _refuse("envelope-must-be-a-json-object", token=args[0])
         raw_envelope = args[1]
         target = _slash_target(args[0])
         if target is None:
-            print(f"unknown path: {args[0]}", file=sys.stderr)
-            return 2
+            return _refuse("unknown-path", token=args[0])
         return _invoke_envelope(target, envelope, raw_envelope)
-    service_alias=args[0]=="service" and len(args)>1 and args[1] in SERVICE_ALIASES
-    alias=SERVICE_ALIASES[args[1]] if service_alias else ALIASES.get(args[0],(args[0],))
-    remainder=args[2:] if service_alias else args[1:]
+    remainder=args[1:]
     path=ROOT
     try:
-        for part in alias:
-            if part not in _children(path): raise ValueError(part)
-            path/=part
+        if args[0] not in _children(path): raise ValueError(args[0])
+        path/=args[0]
         while remainder and remainder[0] in _children(path): path/=remainder.pop(0)
     except (ValueError,OSError,json.JSONDecodeError):
-        print(f"unknown noun: {args[0]}",file=sys.stderr); return 2
+        return _refuse("unknown-noun", token=args[0])
     children=_children(path); has_index=(path/"index.py").is_file()
     if not has_index:
+        if remainder == ["--help"]:
+            _help(path); return 0
         if remainder or (not sys.stdin.isatty() and sys.stdin.read()):
-            print("agathodaimon-noun-has-no-act", file=sys.stderr); return 2
+            return _refuse("agathodaimon-noun-has-no-act", path, remainder[0] if remainder else None)
         print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
     if children and remainder and remainder[0] != "--help":
-        print(f"unknown verb: {' '.join(original)}",file=sys.stderr); return 2
-    if (remainder==["--help"] and (children or not has_index)) or (not remainder and children):
+        return _refuse("unknown-verb", path, remainder[0])
+    if (remainder==["--help"] and children) or (not remainder and children):
         print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
-    if not has_index:
-        if not remainder:
-            print(json.dumps({"noun":original[0],"verbs":children},indent=2)); return 0
-        print(f"unknown verb: {' '.join(original)}",file=sys.stderr); return 2
     if "--help" in remainder: _help(path); return 0
     mod=_load(path/"index.py"); fn=getattr(mod,"main",None)
     if fn is None:
