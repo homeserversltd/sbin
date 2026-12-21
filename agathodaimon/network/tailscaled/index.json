@@ -1,6 +1,8 @@
 {
   "children": [
     "connect-the-tailscaled-link-to-the-tailnet-with-an-auth-key-read-from-stdin",
+    "disable-the-tailscaled-unit",
+    "enable-the-tailscaled-unit",
     "off-the-tailscaled-link",
     "on-the-tailscaled-link-and-offer-the-home-network-route",
     "status-the-tailscale-backend-state-live-tailnet-and-declared-tailnet",

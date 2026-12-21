@@ -26,10 +26,10 @@ PLUG = ({"id": "rebis", "title": "Rebis", "icon": "security-high-symbolic", "ord
 
 _STATUS = "/api/v1/network/rebis/status"
 _TOGGLE = "/api/v1/network/rebis/toggle"
-_TAILSCALE_STATUS = "/api/v1/network/tailscale/status"
-_UP = "/api/v1/network/tailscale/up"
-_DOWN = "/api/v1/network/tailscale/down"
-_AUTHKEY = "/api/v1/network/tailscale/authkey"
+_TAILSCALE_STATUS = "/api/v1/network/tailscaled/status-the-tailscale-backend-state-live-tailnet-and-declared-tailnet"
+_UP = "/api/v1/network/tailscaled/on-the-tailscaled-link-and-offer-the-home-network-route"
+_DOWN = "/api/v1/network/tailscaled/off-the-tailscaled-link"
+_AUTHKEY = "/api/v1/network/tailscaled/connect-the-tailscaled-link-to-the-tailnet-with-an-auth-key-read-from-stdin"
 _POSTURES = {
     "open-home": ("Open Home", "Normal home network access"),
     "armored-wild": ("Armored (Tailscale Only)", "Outbound traffic allowed over Tailscale only"),
