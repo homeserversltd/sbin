@@ -13,6 +13,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
 
 from ._attendance import GATE, PIN_REFUSALS
+from ._backup_pair import choose_drive
 from . import _common
 from ._common import CADUCEUS_URL, _receipt_ok, _refusal_signal, build_settings_widget
 
@@ -138,7 +139,7 @@ def _refusal(value: dict[str, Any]) -> str:
         "notification-not-pending": "This notification was already handled.",
         "backup-pair-drive-absent": "Plug the backup drive into this device, then press Yes.",
         "backup-pair-drive-needs-format": "This drive has to be formatted to use it.",
-        "backup-pair-drive-choice-required": "More than one drive is plugged in. Unplug the ones you do not want to use, then press Yes.",
+        "backup-pair-drive-choice-required": "Choose one of the available USB drives and try again.",
         "backup-pair-ask-not-standing": "Your HomeServer is not asking this device any more.",
         "backup-pair-already-accepted": "This device is already paired with your HomeServer.",
         "nas-backup-too-small": "This drive is too small for your NAS.",
@@ -467,38 +468,10 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
 
 
 def _run_pair_yes(item: dict[str, Any], confirm_erase: Callable[[str], bool],
-                  prompt: Callable[[], str | None]) -> dict[str, Any]:
-    body = dict(item["act"]["fields"])
-
-    def post() -> tuple[int, dict[str, Any]]:
-        request = urllib.request.Request(
-            CADUCEUS_URL + _PAIR_YES_DOOR, data=json.dumps(body).encode("utf-8"), method="POST",
-            headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()})
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            response = opener.open(request, timeout=120)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            status = response.code
-            raw = response.read(256 * 1024)
-        try:
-            value = json.loads(raw)
-        except (UnicodeDecodeError, ValueError) as error:
-            raise RuntimeError("Caduceus returned an unreadable receipt") from error
-        if not isinstance(value, dict):
-            raise RuntimeError("Caduceus returned an invalid receipt")
-        return status, value
-
-    _, receipt = _attended(post, prompt)
-    message = {
-        "nas-drive-not-blank": "This drive holds files. Erase it and use it as your backup drive?",
-        "backup-pair-drive-needs-format": "This drive will be formatted for your backup. Format it?",
-    }.get(_refusal_signal(receipt))
-    if message and confirm_erase(message):
-        body["flash"] = True
-        _, receipt = _attended(post, prompt)
-    return receipt
+                  prompt: Callable[[], str | None], choose: Callable[[list[dict[str, Any]]], str | None]) -> dict[str, Any]:
+    # Delayed import avoids the existing backups -> notifications import cycle.
+    from .backups import run_pair
+    return run_pair({"fields": item["act"]["fields"]}, choose, confirm_erase, prompt)
 
 
 def _watch(widget: Any, render: Callable[[dict[str, Any]], None]) -> Callable[..., None]:
@@ -678,8 +651,10 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
             def run() -> None:
                 try:
                     if verb == "pair-yes" and item.get("act"):
+                        from .backups import _size
                         GLib.idle_add(finish, _run_pair_yes(item, lambda message: GATE.pin_check(
-                            stack, message), prompt_pin), "")
+                            stack, message), prompt_pin,
+                            lambda candidates: choose_drive(stack, candidates, _size)), "")
                         return
                     GLib.idle_add(finish, _run_action(item["id"], verb, prompt_pin), "")
                 except Exception as error:  # every failure re-enables the card

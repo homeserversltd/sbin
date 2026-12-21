@@ -13,8 +13,10 @@ from agathodaimon._envelope import wipe_bytes
 
 from . import _common, notifications
 from ._attendance import GATE, PIN_REFUSALS
+from ._backup_pair import choose_drive
 
-PLUG = {"id": "backups", "title": "Backups", "icon": "drive-harddisk-symbolic", "order": 47, "parent": None}
+PLUG = (None if notifications._profile() == "homeserver" else
+        {"id": "backups", "title": "Backups", "icon": "drive-harddisk-symbolic", "order": 47, "parent": None})
 DRIVE_DOOR = "/api/v1/storage/backup/drive/card"
 UNLOCK_DOOR = "/api/v1/storage/backup/drive/unlock"
 PENDING_DOOR = notifications._PENDING_NOTIFICATIONS_DOOR
@@ -1000,23 +1002,7 @@ def build_widget() -> Any:
         return dialog_wait(present)
 
     def choose(candidates: list[dict[str, Any]]) -> str | None:
-        def present(finish: Callable[[Any], None]) -> None:
-            dialog = Adw.AlertDialog(heading="Choose a backup drive", body="Choose the USB drive to use for backups.")
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            choices = Gtk.StringList.new([f"{row.get('model') or 'USB drive'} · {_size(row.get('sizeBytes'))} · {row['device']}"
-                                          for row in candidates])
-            dropdown = Gtk.DropDown(model=choices)
-            box.append(dropdown)
-            dialog.set_extra_child(box)
-            dialog.add_response("cancel", "Cancel")
-            dialog.add_response("choose", "Choose")
-            dialog.set_close_response("cancel")
-            dialog.connect("response", lambda _dialog, response: finish(
-                candidates[dropdown.get_selected()]["device"] if response == "choose"
-                and dropdown.get_selected() < len(candidates) else None))
-            state["dialog"] = dialog
-            dialog.present(page)
-        return dialog_wait(present)
+        return choose_drive(page, candidates, _size)
 
     def clear_listing() -> None:
         child = listing.get_first_child()

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ._attendance import GATE, PIN_REFUSALS
+from ._attendance import ATTENDANCE_REFUSALS, GATE
 from ._common import _background, _read_gate_status, _receipt_ok, _refusal_signal, _settings_request
 
 PLUG = None
@@ -49,8 +49,7 @@ def build_indicator() -> Any:
         if not button.get_mapped():
             return
         body = ("The PIN was not confirmed. Nothing was changed." if unconfirmed else
-                "Close Settings and open it again to enter your PIN."
-                if signal in PIN_REFUSALS else "The PIN setting could not be changed.")
+                "The PIN setting could not be changed.")
         dialog = Adw.AlertDialog(heading="Couldn't change the PIN setting", body=body)
         dialog.add_response("close", "Close")
         dialog.set_default_response("close")
@@ -75,8 +74,13 @@ def build_indicator() -> Any:
                             GATE.open(pin)
                         finally:
                             pin = ""
-                    return "write", _settings_request(SET_DOOR, {"pin_required": desired})
-            return "write", _settings_request(SET_DOOR, {"pin_required": desired})
+            stale_attendance = GATE.attendance
+            receipt = _settings_request(SET_DOOR, {"pin_required": desired})
+            if not _receipt_ok(receipt) and _refusal_signal(receipt) in ATTENDANCE_REFUSALS:
+                if not GATE.reopen_inline(button, stale_attendance=stale_attendance):
+                    return "cancel", None
+                receipt = _settings_request(SET_DOOR, {"pin_required": desired})
+            return "write", receipt
 
         def finished(result: tuple[str, dict[str, Any] | None] | None, error: str | None) -> bool:
             if result is not None and result[0] == "cancel":

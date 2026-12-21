@@ -11,7 +11,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from . import _common
-from ._attendance import GATE, PIN_REFUSALS
+from ._attendance import ATTENDANCE_REFUSALS, GATE
 
 PLUG_ID = "keys"
 TITLE = "Keys"
@@ -31,7 +31,7 @@ _NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
 _ABOUT_MAX = 200
 _SAVE_UNCONFIRMED = "Could not confirm the save."
 _DELETE_UNCONFIRMED = "Could not confirm the deletion."
-_ATTENDANCE_NEEDED = "Close and reopen Settings to enter your PIN."
+_ATTENDANCE_NEEDED = "The appliance PIN was not accepted. Nothing was changed."
 
 
 def _post(path: str, payload: dict[str, Any], timeout: int) -> tuple[bool, dict[str, Any]]:
@@ -74,20 +74,20 @@ def read_vault_auto_unlock() -> tuple[bool, bool] | None:
     return mounted, enabled
 
 
-def set_vault_auto_unlock(enabled: bool, passphrase: str | None = None) -> tuple[bool, str]:
+def set_vault_auto_unlock(enabled: bool, passphrase: str | None = None, parent: Any = None) -> tuple[bool, str]:
     """Return fixed, public-safe text, never the authority's raw reply."""
     payload: dict[str, Any] = {"enabled": enabled}
     if not enabled:
         payload["passphrase"] = passphrase if passphrase is not None else ""
     try:
-        ok, receipt = _post(VAULT_AUTO_UNLOCK_DOOR, payload, 35)
+        ok, receipt = _post_attended(VAULT_AUTO_UNLOCK_DOOR, payload, 35, parent)
         signal = _common._refusal_signal(receipt)
         messages = {
             "vault-auto-decrypt-passphrase-required": "Enter your current vault password.",
             "vault-auto-decrypt-passphrase-invalid": "The current vault password was not accepted.",
             "vault-must-be-mounted": "Unlock the vault before changing auto-unlock.",
         }
-        if signal in PIN_REFUSALS:
+        if signal in ATTENDANCE_REFUSALS:
             return False, _ATTENDANCE_NEEDED
         if signal in messages:
             return False, messages[signal]
@@ -136,46 +136,45 @@ def _put_error(name: str, about: str, value: str) -> str:
     return ""
 
 
-def _change(path: str, payload: dict[str, Any], timeout: int, success: str, failure: str) -> str:
+def _post_attended(path: str, payload: dict[str, Any], timeout: int, parent: Any) -> tuple[bool, dict[str, Any]]:
+    stale_attendance = GATE.attendance
     ok, receipt = _post(path, payload, timeout)
+    if not _common._receipt_ok(receipt) and _common._refusal_signal(receipt) in ATTENDANCE_REFUSALS:
+        if parent is not None and GATE.reopen_inline(parent, stale_attendance=stale_attendance):
+            return _post(path, payload, timeout)
+    return ok, receipt
+
+
+def _change(path: str, payload: dict[str, Any], timeout: int, success: str, failure: str, parent: Any = None) -> str:
+    ok, receipt = _post_attended(path, payload, timeout, parent)
     signal = _common._refusal_signal(receipt)
-    if signal in PIN_REFUSALS:
+    if signal in ATTENDANCE_REFUSALS:
         return _ATTENDANCE_NEEDED
     return success if ok and _common._receipt_ok(receipt) and not signal else failure
 
 
-def put_key(name: str, about: str, value: str) -> str:
+def put_key(name: str, about: str, value: str, parent: Any = None) -> str:
     error = _put_error(name, about, value)
     if error:
         return error
     return _change(_PUT, {"name": name, "about": about or None, "value": value},
-                   75, "Key saved.", _SAVE_UNCONFIRMED)
+                   75, "Key saved.", _SAVE_UNCONFIRMED, parent)
 
 
-def delete_key(name: str) -> str:
+def delete_key(name: str, parent: Any = None) -> str:
     if not _NAME.fullmatch(name):
         return _DELETE_UNCONFIRMED
-    return _change(_DELETE, {"name": name}, 65, "Key deleted.", _DELETE_UNCONFIRMED)
+    return _change(_DELETE, {"name": name}, 65, "Key deleted.", _DELETE_UNCONFIRMED, parent)
 
 
-def submit_admin_password(old_pw: str, new_pw: str,
-                          confirm_pin: Callable[[], str | None] | None = None) -> dict[str, Any]:
+def submit_admin_password(old_pw: str, new_pw: str, parent: Any = None) -> dict[str, Any]:
     """Ask the door from a worker; project only fixed UI text from its reply."""
     payload: dict[str, Any] = {"old_password": old_pw, "new_password": new_pw}
-    pin = None
     try:
-        ok, receipt = _post(ADMIN_PASSWORD_DOOR, payload, _ADMIN_PASSWORD_TIMEOUT)
-        if _common._refusal_signal(receipt) in PIN_REFUSALS:
-            # Retry only a PIN refusal, never an unconfirmed write.
-            del receipt
-            pin = confirm_pin() if confirm_pin is not None else None
-            if not pin:
-                return {"ok": False, "message": "Appliance PIN was not confirmed. Password not updated."}
-            payload["flags"] = {"exousia": {"pin": pin}}
-            ok, receipt = _post(ADMIN_PASSWORD_DOOR, payload, _ADMIN_PASSWORD_TIMEOUT)
+        ok, receipt = _post_attended(ADMIN_PASSWORD_DOOR, payload, _ADMIN_PASSWORD_TIMEOUT, parent)
 
         signal = _common._refusal_signal(receipt)
-        if signal in PIN_REFUSALS:
+        if signal in ATTENDANCE_REFUSALS:
             message = "The device did not accept the appliance PIN."
         elif ok and _common._receipt_ok(receipt) and not signal and receipt.get("converged") is not False:
             changed = receipt.get("changed") is True
@@ -190,7 +189,6 @@ def submit_admin_password(old_pw: str, new_pw: str,
     finally:
         payload.clear()
         old_pw = new_pw = ""
-        pin = None
 
 
 def _password_row(Adw: Any, Gtk: Any, title: str) -> Any:
@@ -223,9 +221,6 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
     row.set_activatable_widget(change)
     group.add(row)
     active_dialog = None
-
-    def confirm_admin_pin() -> str | None:
-        return GATE.pin_confirm(page, "Enter your PIN to change the admin password.")
 
     def open_dialog(_button: Any) -> None:
         nonlocal active_dialog
@@ -294,7 +289,7 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
                 row.set_subtitle("Updating admin password…")
                 dialog.close()
                 _common._background(
-                    GLib, partial(submit_admin_password, old_pw, new_pw, confirm_admin_pin), finished,
+                    GLib, partial(submit_admin_password, old_pw, new_pw, page), finished,
                 )
             finally:
                 old_pw = new_pw = confirmation = ""
@@ -383,7 +378,7 @@ def _add_vault_auto_unlock_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Ca
             row.set_sensitive(known is not None)
             return False
 
-        _common._background(GLib, partial(set_vault_auto_unlock, enabled, password), finished)
+        _common._background(GLib, partial(set_vault_auto_unlock, enabled, password, page), finished)
 
     def toggled(_row: Any, _param: Any) -> None:
         nonlocal active_dialog
@@ -548,7 +543,7 @@ def build_widget() -> Any:
                 about_row.set_text("")
             show_status(error)
             return
-        change(lambda: put_key(name, about, value), "Saving…", _SAVE_UNCONFIRMED)
+        change(lambda: put_key(name, about, value, page), "Saving…", _SAVE_UNCONFIRMED)
 
     def replace_key(_button: Any, name: str, about: str) -> None:
         if not busy:
@@ -571,7 +566,7 @@ def build_widget() -> Any:
 
         def responded(_dialog: Any, response: str) -> None:
             if response == "delete" and not busy and page.get_mapped():
-                change(lambda: delete_key(name), "Deleting…", _DELETE_UNCONFIRMED)
+                change(lambda: delete_key(name, page), "Deleting…", _DELETE_UNCONFIRMED)
 
         dialog.connect("response", responded)
         dialog.present(page)

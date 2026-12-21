@@ -10,7 +10,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
 
 from . import _common
-from ._attendance import PIN_REFUSALS
+from ._attendance import ATTENDANCE_REFUSALS, GATE
 
 
 def _is_hometv():
@@ -31,8 +31,8 @@ _UP = "/api/v1/network/tailscaled/on-the-tailscaled-link-and-offer-the-home-netw
 _DOWN = "/api/v1/network/tailscaled/off-the-tailscaled-link"
 _AUTHKEY = "/api/v1/network/tailscaled/connect-the-tailscaled-link-to-the-tailnet-with-an-auth-key-read-from-stdin"
 _POSTURES = {
-    "open-home": ("Open Home", "Normal home network access"),
-    "armored-wild": ("Armored (Tailscale Only)", "Outbound traffic allowed over Tailscale only"),
+    "open-home": ("Direct (Open Home)", "Direct routing is a selection, not an assurance of trust."),
+    "armored-wild": ("Sealed · Fail-Closed (Armored)", "Hardened fail-closed posture through the declared membrane."),
 }
 _CONNECTIONS = {"connected": "Connected", "needs-login": "Needs Login", "disconnected": "Disconnected"}
 _REFUSALS = {
@@ -68,13 +68,17 @@ def build_widget():
     posture_group = _common._group(Adw, page, "Posture")
     posture = Adw.ActionRow(title="Network posture", subtitle="Reading…")
     boot = Adw.ActionRow(title="Boot / last cast", subtitle="Reading…")
-    posture_actions = Adw.ActionRow(title="Posture actions")
-    toggle = Gtk.Button(label="Switch posture", valign=Gtk.Align.CENTER)
-    toggle.add_css_class("suggested-action")
+    selected_row = Adw.ActionRow(title="Selected posture", subtitle="Not selected in this window")
+    direct_row = Adw.ActionRow(title=_POSTURES["open-home"][0], subtitle=_POSTURES["open-home"][1])
+    sealed_row = Adw.ActionRow(title=_POSTURES["armored-wild"][0], subtitle=_POSTURES["armored-wild"][1])
+    direct = Gtk.Button(label="Select", valign=Gtk.Align.CENTER)
+    sealed = Gtk.Button(label="Select", valign=Gtk.Align.CENTER)
+    direct_row.add_suffix(direct)
+    sealed_row.add_suffix(sealed)
+    posture_actions = Adw.ActionRow(title="Posture status")
     refresh = Gtk.Button(label="Refresh", valign=Gtk.Align.CENTER)
     posture_actions.add_suffix(refresh)
-    posture_actions.add_suffix(toggle)
-    for row in (posture, boot, posture_actions):
+    for row in (posture, selected_row, direct_row, sealed_row, boot, posture_actions):
         posture_group.add(row)
 
     tailscale_group = _common._group(Adw, page, "Tailscale")
@@ -107,9 +111,9 @@ def build_widget():
     copy_timer = None
 
     def controls():
-        target = "open-home" if current == "armored-wild" else "armored-wild"
-        toggle.set_label(f"Switch to {_POSTURES[target][0]}" if current else "Switch posture")
-        toggle.set_sensitive(not pending and current is not None)
+        for target, button in (("open-home", direct), ("armored-wild", sealed)):
+            button.set_label("Active" if current == target else "Select")
+            button.set_sensitive(not pending and current is not None and current != target)
         refresh.set_sensitive(not pending)
         connect.set_sensitive(not pending and tail_state != "connected")
         disconnect.set_sensitive(not pending and tail_state in ("connected", "needs-login"))
@@ -125,8 +129,7 @@ def build_widget():
     def alert(heading, signal, fallback):
         if not page.get_mapped():
             return
-        message = ("Reopen Settings and enter the appliance PIN, then try again."
-                   if signal in PIN_REFUSALS else _REFUSALS.get(signal, fallback))
+        message = _REFUSALS.get(signal, fallback)
         dialog = Adw.AlertDialog(heading=heading, body=message)
         dialog.add_response("close", "Close")
         dialog.set_default_response("close")
@@ -145,7 +148,16 @@ def build_widget():
             controls()
             return False
 
-        _common._background(GLib, lambda: _request(path, payload or {}), finished)
+        def work():
+            stale_attendance = GATE.attendance
+            reply = _request(path, payload or {})
+            if (path not in (_STATUS, _TAILSCALE_STATUS) and not _common._receipt_ok(reply)
+                    and _common._refusal_signal(reply) in ATTENDANCE_REFUSALS
+                    and GATE.reopen_inline(page, stale_attendance=stale_attendance)):
+                reply = _request(path, payload or {})
+            return reply
+
+        _common._background(GLib, work, finished)
 
     def show_posture(final):
         nonlocal current
@@ -154,8 +166,8 @@ def build_widget():
             return False
         current = name
         title, description = _POSTURES[name]
-        posture.set_title(title)
-        posture.set_subtitle(description)
+        posture.set_title("Last receipted posture")
+        posture.set_subtitle(f"{title} · {description}")
         return True
 
     def clear_posture(message):
@@ -185,7 +197,7 @@ def build_widget():
         signal = _common._refusal_signal(reply)
         if reply.get("mutationPerformed") is False:
             show_posture(reply.get("final"))
-        elif signal not in PIN_REFUSALS:
+        elif signal not in ATTENDANCE_REFUSALS:
             clear_posture("Unknown — refresh to read")
         alert("Couldn't change Rebis posture", signal,
               "Rebis did not confirm the change. Refresh to see the current posture.")
@@ -290,13 +302,14 @@ def build_widget():
             ask(_STATUS, posture_read)
             ask(_TAILSCALE_STATUS, tailscale_read)
 
-    def change(_button):
-        if not pending and current is not None:
-            target = "open-home" if current == "armored-wild" else "armored-wild"
+    def change(_button, target):
+        if not pending and current is not None and target != current:
+            selected_row.set_subtitle(f"Requested: {_POSTURES[target][0]}")
             ask(_TOGGLE, posture_changed, {"posture": target})
 
     refresh.connect("clicked", reload)
-    toggle.connect("clicked", change)
+    direct.connect("clicked", change, "open-home")
+    sealed.connect("clicked", change, "armored-wild")
     connect.connect("clicked", lambda _button: tailscale_action(_UP, "Couldn't connect Tailscale"))
     disconnect.connect("clicked", lambda _button: tailscale_action(_DOWN, "Couldn't disconnect Tailscale"))
     authkey.connect("clicked", set_key)

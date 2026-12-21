@@ -25,7 +25,7 @@ def _command(*args):
         return ""
 
 
-PRODUCTS = {"hometv": "HomeTV", "homeconsole": "HomeConsole", "homeserver": "HomeServer"}
+PRODUCTS = {"hometv": "HomeTV", "homesi": "HomeSI", "homeconsole": "HomeConsole", "homeserver": "HomeServer"}
 
 _PCI_ADDRESS = re.compile(r"(?:[0-9a-f]{4,8}:)?[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", re.IGNORECASE)
 _DISPLAY_CLASSES = {"vga compatible controller", "xga compatible controller", "3d controller", "display controller"}

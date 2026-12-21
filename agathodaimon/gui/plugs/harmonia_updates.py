@@ -9,6 +9,7 @@ from time import monotonic
 from typing import Any, Callable
 
 from agathodaimon.cli import _shelf_version
+from .notifications import _profile
 
 from ._attendance import GATE, PIN_REFUSALS
 from ._common import (
@@ -467,7 +468,8 @@ def build_widget() -> Any:
     update_clock_label.add_css_class("monospace")
     update_clock_label.update_state([Gtk.AccessibleState.HIDDEN], [True])
     update_message_row.append(update_clock_label)
-    update_keep_on_label = Gtk.Label(label="Leave this TV powered on.", xalign=0, wrap=True)
+    device = {"hometv": "TV", "homesi": "HomeSI", "homeconsole": "HomeConsole"}.get(_profile(), "device")
+    update_keep_on_label = Gtk.Label(label=f"Leave this {device} powered on.", xalign=0, wrap=True)
     update_keep_on_label.add_css_class("dim-label")
     update_keep_on_label.set_visible(False)
     status_text.append(update_keep_on_label)
@@ -1775,7 +1777,7 @@ def build_widget() -> Any:
         update_button.update_state([Gtk.AccessibleState.BUSY], [True])
         update_spinner.start()
         status_error_label.set_visible(False)
-        show_update_message("Asking this TV to update…")
+        show_update_message(f"Asking this {device} to update…")
         shelf_at_press = _shelf_version()
         before_ids: set[str] | None = None
 
@@ -1839,7 +1841,7 @@ def build_widget() -> Any:
             if (shelf_at_press != shelf_at_finish
                     and all(re.fullmatch(r"sha-[0-9a-fA-F]{40}", version)
                             for version in (shelf_at_press, shelf_at_finish))):
-                message += "\nClose and reopen Settings to use the new version."
+                message += "\nRestart Settings to use the new version."
             settle(message, style)
             refresh_all()
 
@@ -1848,7 +1850,7 @@ def build_widget() -> Any:
                 return False
             state = receipt.get("state") if isinstance(receipt, dict) else None
             if no_answer:
-                settle("This TV did not answer. The update may not have started.")
+                settle(f"This {device} did not answer. The update may not have started.")
             elif state == "busy" or (state != "failed" and _receipt_ok(receipt or {})):
                 message = "An update is already running." if state == "busy" else "An update is running."
                 draw_clock(int(monotonic() - pressed_at))

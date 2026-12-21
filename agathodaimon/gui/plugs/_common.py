@@ -1594,12 +1594,22 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
 
     def start_mutation(field: str, value: Any, previous: Any, add_request: dict[str, Any] | None = None) -> None:
         def write() -> tuple[dict[str, Any] | None, str]:
-            try:
+            from ._attendance import ATTENDANCE_REFUSALS, GATE
+
+            def send() -> dict[str, Any]:
                 door = next((spec.get("door") for spec in specs if spec["field"] == field), None)
                 if add_request is not None:
-                    return _settings_request(f'/api/v1/settings/{family}/add', add_request), ""
+                    return _settings_request(f'/api/v1/settings/{family}/add', add_request)
                 return _write_settings(family, field, value, door, mutation_method,
-                                       action=field in action_buttons), ""
+                                       action=field in action_buttons)
+
+            try:
+                stale_attendance = GATE.attendance
+                receipt = send()
+                if (not _receipt_ok(receipt) and _refusal_signal(receipt) in ATTENDANCE_REFUSALS
+                        and GATE.reopen_inline(page, stale_attendance=stale_attendance)):
+                    receipt = send()
+                return receipt, ""
             except _HTTPRefusal as refusal:
                 return None, str(refusal)
 

@@ -113,7 +113,7 @@ START_PLUG = "about-system"
 NOTIFICATIONS_PLUG = "notifications"
 MANUAL_MODULE = "manual"
 NOESIS_MODULE = "noesis"
-PRODUCT_TITLES = {"hometv": "HomeTV", "homeconsole": "HomeConsole", "homeserver": "HomeServer"}
+PRODUCT_TITLES = {"hometv": "HomeTV", "homesi": "HomeSI", "homeconsole": "HomeConsole", "homeserver": "HomeServer"}
 
 
 def _profile() -> str:
