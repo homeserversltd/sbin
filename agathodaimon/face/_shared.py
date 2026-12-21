@@ -293,7 +293,7 @@ def _carry_presentation_environment(environment: dict[str, str]) -> list[str]:
         "QT_QPA_PLATFORM", "QT_QPA_PLATFORMTHEME", "QT_AUTO_SCREEN_SCALE_FACTOR",
         "QT_WAYLAND_DISABLE_WINDOWDECORATION", "XCURSOR_SIZE", "XDG_SESSION_TYPE",
         "XDG_SESSION_DESKTOP", "XDG_CURRENT_DESKTOP", "GDK_BACKEND", "GTK_USE_PORTAL",
-        "SDL_VIDEODRIVER", "CLUTTER_BACKEND",
+        "SDL_VIDEODRIVER", "CLUTTER_BACKEND", "DISPLAY",
     )
     account = _owner()
     presentation, observed = _systemctl_environment_observed(
