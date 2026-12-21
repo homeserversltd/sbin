@@ -411,6 +411,81 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
             )
 
+        def install_live_theme_css(self) -> None:
+            self._theme_css_path = Path.home() / ".config" / "gtk-4.0" / "gtk.css"
+            self._theme_css_provider = Gtk.CssProvider()
+            self._theme_css_monitors: dict[str, Any] = {}
+            self._theme_css_reload_source = 0
+            Gtk.StyleContext.add_provider_for_display(
+                self.window.get_display(),
+                self._theme_css_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+            self.watch_theme_css_directories()
+            self.reload_theme_css()
+
+        def watch_theme_css_directories(self) -> None:
+            for directory in (
+                self._theme_css_path.parent.parent.parent,
+                self._theme_css_path.parent.parent,
+                self._theme_css_path.parent,
+            ):
+                key = str(directory)
+                if not directory.is_dir() or key in self._theme_css_monitors:
+                    continue
+                try:
+                    monitor = Gio.File.new_for_path(key).monitor_directory(
+                        Gio.FileMonitorFlags.WATCH_MOVES, None
+                    )
+                    monitor.connect("changed", self.theme_css_changed, directory)
+                    self._theme_css_monitors[key] = monitor
+                except GLib.Error as error:
+                    print(f"GTK theme CSS monitor unavailable: {error}", file=sys.stderr)
+
+        def _cancel_theme_css_monitor(self, directory: Path) -> None:
+            monitor = self._theme_css_monitors.pop(str(directory), None)
+            if monitor is not None:
+                monitor.cancel()
+
+        def theme_css_changed(self, _monitor: Any, file: Any, other_file: Any,
+                              _event: Any, directory: Path) -> None:
+            paths = {item.get_path() for item in (file, other_file) if item is not None}
+            home = self._theme_css_path.parent.parent.parent
+            config = self._theme_css_path.parent.parent
+            css_directory = self._theme_css_path.parent
+            if directory == home:
+                if str(config) not in paths:
+                    return
+                if not config.is_dir():
+                    self._cancel_theme_css_monitor(config)
+                    self._cancel_theme_css_monitor(css_directory)
+            elif directory == config:
+                if str(css_directory) not in paths:
+                    return
+                if not css_directory.is_dir():
+                    self._cancel_theme_css_monitor(css_directory)
+            elif directory == css_directory:
+                if str(self._theme_css_path) not in paths:
+                    return
+            else:
+                return
+
+            self.watch_theme_css_directories()
+            if self._theme_css_reload_source:
+                GLib.source_remove(self._theme_css_reload_source)
+            self._theme_css_reload_source = GLib.timeout_add(100, self.reload_theme_css)
+
+        def reload_theme_css(self) -> bool:
+            self._theme_css_reload_source = 0
+            try:
+                if self._theme_css_path.is_file():
+                    self._theme_css_provider.load_from_path(str(self._theme_css_path))
+                else:
+                    self._theme_css_provider.load_from_data(b"")
+            except Exception as error:
+                print(f"GTK theme CSS reload failed: {error}", file=sys.stderr)
+            return False
+
         def install_shell_css(self) -> None:
             provider = Gtk.CssProvider()
             css = (
@@ -435,6 +510,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
             self.window.set_title(_app_title())
             self.window.set_default_size(1040, 720)
             self.install_shell_css()
+            self.install_live_theme_css()
             self.install_optional_css()
             self.window.present()
             self.read_gate()

@@ -4,6 +4,7 @@ from __future__ import annotations
 import configparser
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from agathodaimon import _seat
@@ -86,6 +87,76 @@ def _sound(devices):
     return _choices(result)
 
 
+def _card_profiles():
+    card_name, _active = _shared._default_card()
+    if not card_name:
+        return []
+    ok, text, _ = _shared.command(["pactl", "-f", "json", "list", "cards"])
+    if not ok:
+        return []
+    cards = json.loads(text)
+    if not isinstance(cards, list):
+        return []
+    card = next((item for item in cards if isinstance(item, dict) and item.get("name") == card_name), None)
+    if not isinstance(card, dict):
+        return []
+    profiles = card.get("profiles")
+    if isinstance(profiles, dict):
+        profiles = [dict(profile, name=name) for name, profile in profiles.items() if isinstance(profile, dict)]
+    if not isinstance(profiles, list):
+        return []
+    rows = ((item.get("name"), item.get("description") or item.get("name"))
+            for item in profiles if isinstance(item, dict) and item.get("available") is not False
+            and item.get("available") != "no")
+    return _choices(rows)
+
+
+def _fonts(current_values):
+    ok, text, _ = _shared.command(["fc-list", "-f", "%{family[0]}\n"])
+    if not ok:
+        return []
+    current = (current_values or {}).get("font")
+    match = re.search(r"\s+(\d+(?:\.\d+)?)$", current) if isinstance(current, str) else None
+    size = match.group(1) if match else "11"
+    unique = {}
+    for line in text.splitlines():
+        family = line.strip()
+        if family:
+            unique.setdefault(family.casefold(), family)
+    return _choices((f"{family} {size}", family)
+                    for family in sorted(unique.values(), key=str.casefold))
+
+
+def _appearance_themes():
+    from agathodaimon.settings.appearance import _theme_compile
+
+    packs = _theme_compile.themes()
+    if not isinstance(packs, Mapping):
+        return []
+    rows = []
+    for ident, pack in packs.items():
+        if not isinstance(ident, str) or not ident:
+            continue
+        name = pack.get("name") if isinstance(pack, Mapping) else None
+        rows.append((ident, name.strip() if isinstance(name, str) and name.strip() else ident))
+    return _choices(sorted(rows, key=lambda row: (row[1].casefold(), row[0])))
+
+
+def _wallpapers():
+    from agathodaimon.settings.appearance import _theme_compile
+
+    paths = _theme_compile.wallpapers()
+    if not isinstance(paths, (list, tuple)):
+        return []
+    rows = []
+    for item in paths:
+        if isinstance(item, (str, Path)):
+            path = Path(item)
+            value = str(path)
+            rows.append((value, path.name or value))
+    return _choices(sorted(set(rows), key=lambda row: (row[1].casefold(), row[0])))
+
+
 def _keyboard():
     text = Path('/usr/share/X11/xkb/rules/evdev.lst').read_text(encoding='utf-8')
     active = False
@@ -162,7 +233,8 @@ def _timezones():
 def options(kind, *, current_values=None):
     """Failures and empty enumerations leave the relevant field absent."""
     readers = {
-        'sound': {'output_device': lambda: _sound('sinks'), 'input_device': lambda: _sound('sources')},
+        'sound': {'output_device': lambda: _sound('sinks'), 'input_device': lambda: _sound('sources'),
+                  'card_profile': _card_profiles},
         'keyboard': {'keyboard_layout': _keyboard},
         'region': {'locale': _locales},
         'datetime': {'timezone': _timezones,
@@ -173,7 +245,16 @@ def options(kind, *, current_values=None):
         try:
             result = _themes()
         except Exception:
-            return {}
+            result = {}
+        for field, reader in {'theme': _appearance_themes, 'wallpaper': _wallpapers}.items():
+            try:
+                result[field] = reader()
+            except Exception:
+                continue
+        try:
+            result['font'] = _fonts(current_values)
+        except Exception:
+            pass
     else:
         for field, reader in readers.get(kind, {}).items():
             try:

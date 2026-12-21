@@ -19,11 +19,12 @@ from agathodaimon.settings import _shared
 from agathodaimon.settings.display import backends, policy
 from agathodaimon._envelope import EnvelopeError, Request, attach, read
 
-DISPLAY_FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation", "brightness", "night_light", "hdr", "adaptive_sync", "overscan")
+DISPLAY_FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync")
 MODE_FIELDS = {"resolution", "refresh_rate"}
 OVERRIDE_BEGIN = "# settings-display-output-begin"
 OVERRIDE_END = "# settings-display-output-end"
 ORIENTATIONS = {"normal", "90", "180", "270"}
+BACKLIGHT_ROOT = Path("/sys/class/backlight")
 
 
 def startup_apply_allowed() -> bool:
@@ -39,11 +40,71 @@ def _values(settings: Mapping[str, Any]) -> dict[str, Any]:
         "scale": None,
         "orientation": None,
         "brightness": None,
-        "night_light": None,
         "hdr": None,
         "adaptive_sync": None,
-        "overscan": None,
     }
+
+
+def _backlight_state(device: Path) -> tuple[int, int]:
+    try:
+        brightness = int((device / "brightness").read_text(encoding="ascii").strip())
+        maximum = int((device / "max_brightness").read_text(encoding="ascii").strip())
+    except (OSError, UnicodeError, ValueError):
+        raise ValueError("backlight-observation-unavailable") from None
+    if maximum <= 0 or brightness < 0 or brightness > maximum:
+        raise ValueError("backlight-observation-unavailable")
+    return brightness, maximum
+
+
+def _backlight_device() -> Path | None:
+    try:
+        devices = sorted(BACKLIGHT_ROOT.iterdir(), key=lambda item: item.name)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise ValueError("backlight-observation-unavailable") from None
+    if not devices:
+        return None
+    for device in devices:
+        try:
+            _backlight_state(device)
+            return device
+        except ValueError:
+            continue
+    raise ValueError("backlight-observation-unavailable")
+
+
+def _backlight_percentage(device: Path) -> int:
+    brightness, maximum = _backlight_state(device)
+    return round(brightness * 100 / maximum)
+
+
+def _brightness_number(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError("invalid:brightness")
+    text = str(value).strip()
+    if text.endswith("%"):
+        text = text[:-1].strip()
+    try:
+        number = float(text)
+    except ValueError:
+        raise ValueError("invalid:brightness") from None
+    if not math.isfinite(number) or not 0 <= number <= 100:
+        raise ValueError("invalid:brightness")
+    return number
+
+
+def _write_backlight_raw(device: Path, brightness: int) -> None:
+    _current, maximum = _backlight_state(device)
+    if not 0 <= brightness <= maximum:
+        raise ValueError("invalid:brightness")
+    try:
+        (device / "brightness").write_text(str(brightness), encoding="ascii")
+        observed, observed_maximum = _backlight_state(device)
+    except (OSError, ValueError):
+        raise ValueError("command-failed:brightness") from None
+    if observed_maximum != maximum or observed != brightness:
+        raise ValueError("command-failed:brightness")
 
 
 def _kms_observation() -> dict[str, Any]:
@@ -199,7 +260,7 @@ def _table_parse(original: str) -> tuple[list[str], int, int, list[str], dict[tu
         words = shlex.split(line, comments=True)
         if not words:
             continue
-        if len(words) != 4 or words[0] != "output" or words[2] not in {"mode", "scale", "transform"}:
+        if len(words) != 4 or words[0] != "output" or words[2] not in {"mode", "scale", "transform", "hdr", "adaptive_sync"}:
             raise ValueError("display-override-invalid")
         rows[(words[1], words[2])] = words[3]
     return lines, start, end, body, rows, selection
@@ -387,6 +448,8 @@ def _get_reply(settings: Mapping[str, Any], selected: Mapping[str, Any]) -> dict
         connector = next((x for x in connectors if output and x.get("name") == output.get("name")), None)
         resolved = policy.resolve_mode([connector] if connector else [], {"resolution": "auto", "refresh_rate": policy.DEFAULT_REFRESH_RATE})
         values = _values(settings)
+        backlight = _backlight_device()
+        values["brightness"] = _backlight_percentage(backlight) if backlight is not None else None
         values["output"] = keys[str(output["name"])] if output else None
         values["resolution"] = "auto"
         values["scale"] = "auto"
@@ -437,17 +500,32 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
     changes: list[tuple[str, str, str]] = []
     positions: dict[str, tuple[int, int]] | None = None
     receipt = None
+    backlight_restore: tuple[Path, int] | None = None
     try:
         try:
             receipt = _shared.Receipt("display", ["apply" if operation == "apply" else next(iter(supplied), "apply")])
         except OSError:
             if operation != "apply":
                 raise
+        if operation != "apply" and len(supplied) == 1 and "brightness" in supplied:
+            device = _backlight_device()
+            if device is None:
+                raise ValueError("unsupported:brightness")
+            prior, maximum = _backlight_state(device)
+            desired = round(_brightness_number(supplied["brightness"]) * maximum / 100)
+            backlight_restore = (device, prior)
+            changed = desired != prior
+            if changed:
+                live_attempted = True
+                _write_backlight_raw(device, desired)
+            answer = receipt.finish(True, changed)
+            answer["mutationPerformed"] = changed
+            return answer
         original = _read_table()
         _lines, _start, _end, _body, rows, selection = _table_parse(original)
-        outputs = _outputs(selected)
-        keys = _keys(outputs)
         if operation == "apply":
+            outputs = _outputs(selected)
+            keys = _keys(outputs)
             positions = _positions(outputs)
             for output in _listed(outputs):
                 if str(output["name"]).startswith("HEADLESS-") or _row(rows, output, keys, "mode"):
@@ -468,6 +546,8 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
         if len(supplied) != 1:
             raise ValueError("mixed-display-fields")
         requested_field, value = next(iter(supplied.items()))
+        outputs = _outputs(selected)
+        keys = _keys(outputs)
         if requested_field == "output":
             if not isinstance(value, str) or value not in [keys[str(x['name'])] for x in _listed(outputs)]:
                 raise ValueError("invalid:output")
@@ -522,7 +602,7 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
             raise ValueError("unsupported:" + requested_field)
         positions = _positions(outputs)
         updated = original
-        if field in {"scale", "transform", "mode"}:
+        if field in {"scale", "transform", "mode", "hdr", "adaptive_sync"}:
             updated = _table_update(original, key=key, field=field, value=None if value == "auto" else desired, aliases=aliases)
             if updated != original:
                 _write_table(path, updated)
@@ -535,6 +615,14 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
         return answer
     except (OSError, ValueError, TypeError, KeyError) as error:
         signal = str(error)
+        if backlight_restore is not None:
+            device, prior = backlight_restore
+            try:
+                current, _maximum = _backlight_state(device)
+                if current != prior:
+                    _write_backlight_raw(device, prior)
+            except (OSError, ValueError, TypeError) as rollback:
+                signal = "backlight-rollback-failed:" + str(rollback) + ":" + signal
         if original is not None:
             try:
                 if path.exists() and path.read_text(encoding="utf-8") != original:

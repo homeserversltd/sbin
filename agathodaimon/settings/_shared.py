@@ -19,15 +19,15 @@ from typing import Any, Iterable, Sequence
 
 
 FIELDS: dict[str, tuple[str, ...]] = {
-    "display": ("resolution", "refresh_rate", "scale", "orientation", "brightness", "night_light", "hdr", "adaptive_sync", "overscan"),
-    "appearance": ("color_scheme", "accent_color", "wallpaper", "icon_theme", "cursor_theme", "font", "cursor_size", "font_size", "text_scale"),
+    "display": ("resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync"),
+    "appearance": ("color_scheme", "theme", "theme_color", "wallpaper", "icon_theme", "cursor_theme", "font", "cursor_size", "font_size", "text_scale"),
     "sound": ("output_device", "input_device", "volume", "input_volume", "muted", "card_profile", "test_tone"),
     "input": ("keyboard_layout", "keyboard_variant", "key_repeat", "repeat_delay_ms", "repeat_interval_ms", "natural_scroll", "tap_to_click", "pointer_speed", "accel_profile", "left_handed", "disable_while_typing", "scroll_factor"),
     "keyboard": ("keyboard_layout", "repeat_rate", "repeat_delay"),
     "region": ("locale", "measurement_units"),
     "energy": ("screen_off_seconds", "sleep_seconds", "power_button_action", "power_profile",
                "charge_limit", "battery_level", "battery_state", "lid_action"),
-    "notifications": ("enabled", "do_not_disturb", "show_banners", "show_on_lock_screen", "sound_enabled"),
+    "notifications": ("do_not_disturb",),
     "default-apps": ("browser", "mail", "calendar", "music", "video", "photos", "text_editor", "terminal", "file_manager", "archive_manager", "pdf_viewer"),
     "datetime": ("timezone", "ntp_enabled", "automatic_timezone", "time_format", "local_time"),
 }
@@ -210,6 +210,13 @@ def get_values(kind: str) -> dict[str, Any]:
         if isinstance(values["font"], str):
             match = re.search(r"\s+(\d+(?:\.\d+)?)$", values["font"])
             if match: values["font_size"] = float(match.group(1))
+        from agathodaimon.settings.appearance import _theme_compile
+        state = _theme_compile.load_state()
+        if not isinstance(state, dict):
+            raise ValueError("invalid:appearance-state")
+        for field in ("theme", "theme_color", "wallpaper"):
+            if field in state:
+                values[field] = state[field]
     elif kind == "sound":
         ok, text, _ = command(["pactl", "info"])
         if ok:
@@ -225,9 +232,7 @@ def get_values(kind: str) -> dict[str, Any]:
         from agathodaimon.settings.input._acts import read_values
         return read_values()["values"]
     elif kind == "notifications":
-        lines = ini_read(p[kind]); values["enabled"] = p[kind].is_file()
         good, out, _ = command(["dunstctl", "is-paused"]); values["do_not_disturb"] = ("true" in out.lower()) if good else None
-        for field in FIELDS[kind][2:]: values[field] = ini_get(lines, field)
     elif kind == "default-apps":
         from agathodaimon.settings import _programs
         rows = _programs.read_programs()["rows"]
@@ -264,18 +269,47 @@ def monitor_edit(receipt: Receipt, field: str, value: Any) -> None:
     if not good: raise ValueError("command-failed:"+field)
     lines[i]=m.group(1)+spec+(m.group(3) or ""); receipt.replace(path,"".join(lines).encode())
 
+def _mark_external_change(receipt: Receipt) -> None:
+    receipt.changed = True
+    receipt.external_changed = True
+
+
+def apply_appearance_theme(changes: dict[str, Any], receipt: Receipt, *, icon_theme: str | None = None) -> dict[str, Any]:
+    from agathodaimon.settings.appearance import _theme_compile
+
+    previous = _theme_compile.load_state()
+    if not isinstance(previous, dict):
+        raise ValueError("invalid:appearance-state")
+    write_result: dict[str, Any] = {}
+    try:
+        state = _theme_compile.apply(changes, icon_theme=icon_theme, write_result=write_result)
+    except Exception as error:
+        if getattr(error, "restore_errors", None):
+            _mark_external_change(receipt)
+        raise
+    if not isinstance(state, dict) or any(field not in state for field in changes):
+        raise ValueError("invalid:appearance-state")
+    if write_result.get("changed") or any(previous.get(field) != state[field] for field in changes):
+        _mark_external_change(receipt)
+    return state
+
+
 def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
     if field not in FIELDS[kind]: raise ValueError("unsupported:"+field)
     if kind == "display":
-        if field in {"hdr", "adaptive_sync", "overscan"}: raise ValueError("unsupported:" + field)
-        if field == "night_light": raise ValueError("unsupported:night_light")
+        if field in {"hdr", "adaptive_sync"}: raise ValueError("unsupported:" + field)
         if field == "brightness":
+            from agathodaimon.settings.display import _acts
+            if _acts._backlight_device() is None: raise ValueError("unsupported:brightness")
             if shutil.which("brightnessctl") is None: raise ValueError("unsupported:brightness")
             cmd=["brightnessctl","set",percentage(value,field)]; good,_,result=command(cmd); receipt.commands.append({"argv":cmd,"returncode":result.returncode})
             if not good: raise ValueError("command-failed:brightness")
         else: monitor_edit(receipt,field,scalar(value,field))
         return
     if kind == "appearance":
+        if field in {"theme", "theme_color", "wallpaper"}:
+            apply_appearance_theme({field: value}, receipt)
+            return
         if field in {"cursor_size", "font_size", "text_scale"}:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError("invalid:" + field)
@@ -314,7 +348,7 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
                         receipt.commands.append({"argv": rollback, "returncode": result.returncode})
                         if not restored: raise ValueError("cursor-gsettings-rollback-failed") from error
                     raise
-                receipt.changed = True
+                _mark_external_change(receipt)
                 return
             elif field == "text_scale":
                 if not 0.5 <= value <= 3: raise ValueError("invalid:text_scale")
@@ -328,9 +362,8 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
             cmd = ["gsettings", "set", "org.gnome.desktop.interface", gkey, gval]
             good, _, result = command(cmd); receipt.commands.append({"argv": cmd, "returncode": result.returncode})
             if not good: raise ValueError("command-failed:" + field)
-            receipt.changed = True
+            _mark_external_change(receipt)
             return
-        if field in ("accent_color","wallpaper"): raise ValueError("unsupported:"+field)
         if field == "color_scheme":
             if isinstance(value,bool): val="1" if value else "0"
             elif isinstance(value,str) and value.lower() in ("dark","light"): val="1" if value.lower()=="dark" else "0"
@@ -352,6 +385,10 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
                 raise ValueError("cursor-theme-observation-failed")
         cmd=["gsettings","set","org.gnome.desktop.interface",gkey,gval]; good,_,result=command(cmd); receipt.commands.append({"argv":cmd,"returncode":result.returncode})
         if not good: raise ValueError("command-failed:"+field)
+        if field == "icon_theme":
+            _mark_external_change(receipt)
+            from agathodaimon.settings.appearance import _theme_compile
+            _theme_compile.sync_icon_theme(val)
         if set_cursor:
             try:
                 _parity.set_sway_cursor(gval, size, receipt)
@@ -362,7 +399,7 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
                 receipt.commands.append({"argv": rollback, "returncode": result.returncode})
                 if not restored: raise ValueError("cursor-gsettings-rollback-failed") from error
                 raise
-        receipt.changed = True
+        _mark_external_change(receipt)
         return
     if kind == "sound":
         if field == "test_tone":

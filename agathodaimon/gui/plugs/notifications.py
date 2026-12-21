@@ -32,11 +32,7 @@ GATEWAY_INSTRUCTION = "Act on this from your HomeServer in Admin Mode"
 # A link-up door answers this when its attendance is absent or stale; it asks the PIN like the rest.
 ADMIN_REFUSALS = PIN_REFUSALS | {"link-up-admin-required"}
 SPECS = [
-    {"field": "enabled", "title": "Notifications enabled", "kind": "switch"},
     {"field": "do_not_disturb", "title": "Do not disturb", "kind": "switch"},
-    {"field": "show_banners", "title": "Show banners", "kind": "switch"},
-    {"field": "show_on_lock_screen", "title": "Show on lock screen", "kind": "switch"},
-    {"field": "sound_enabled", "title": "Notification sounds", "kind": "switch"},
 ]
 
 

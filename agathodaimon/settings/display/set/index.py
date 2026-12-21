@@ -13,7 +13,7 @@ from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings import _family
 from agathodaimon.settings.display import backends, policy, _acts as display
 
-FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation")
+FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync")
 
 
 def _apply_change(selected, changes):
@@ -94,12 +94,9 @@ def run(request, fields):
         source = request.value.get("payload", {}) if request.envelope else request.value
         if not isinstance(source, dict):
             source = {}
-        rejected = next((field for field in source if field not in fields), None)
         changes = {field: request.payload[field] for field in fields if field in request.payload}
         started = time.monotonic()
-        if rejected is not None:
-            result = {"ok": False, "firstMissingSignal": "unknown-field:" + rejected, "mutationPerformed": False}
-        elif not changes:
+        if not changes:
             result = {"ok": False, "firstMissingSignal": "no-fields-supplied", "mutationPerformed": False}
         elif len(changes) != 1:
             result = {"ok": False, "firstMissingSignal": "mixed-display-fields", "mutationPerformed": False}
@@ -119,7 +116,7 @@ def run(request, fields):
 
 def main(argv=None):
     try:
-        request = read(known_fields=("output", "resolution", "refresh_rate", "scale", "orientation"))
+        request = read(known_fields=FIELDS)
     except (EnvelopeError, ValueError) as error:
         print(json.dumps({"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}, sort_keys=True))
         return 1
