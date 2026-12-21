@@ -14,6 +14,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, replace
@@ -27,7 +28,9 @@ from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import runtime_root
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.run import popen as nidus_popen
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon.carapace import normalize_profile
 
 NOUN = "tailscale"
 TAILSCALE = "/usr/bin/tailscale"
@@ -177,7 +180,12 @@ def _status(timeout: float = 8) -> tuple[dict[str, Any] | None, str]:
     ips = node.get("TailscaleIPs")
     ip = next((item for item in ips if isinstance(item, str)), None) if isinstance(ips, list) else None
     current = data.get("CurrentTailnet")
-    tailnet = current.get("Name") if isinstance(current, dict) else None
+    suffix = data.get("MagicDNSSuffix") or (current.get("MagicDNSSuffix") if isinstance(current, dict) else None)
+    tailnet = suffix.strip().rstrip(".") if isinstance(suffix, str) else ""
+    if tailnet.lower().endswith(".ts.net"):
+        tailnet = tailnet[:-7].rstrip(".")
+    if not tailnet or "@" in tailnet:
+        tailnet = None
     login = data.get("AuthURL")
     match = LOGIN_URL.search(login) if isinstance(login, str) else None
     return {
@@ -307,7 +315,7 @@ def _home_routes() -> tuple[list[str], str]:
         return [], "tailscale-home-route-unknown"
 
 
-def _preferences() -> tuple[dict[str, Any] | None, str]:
+def _preferences(*, client: bool = False) -> tuple[dict[str, Any] | None, str]:
     result = _run([TAILSCALE, "debug", "prefs"], 8)
     if result is None or result.returncode != 0 or len(result.stdout) > 1024 * 1024:
         return None, "tailscale-prefs-unreadable"
@@ -317,33 +325,53 @@ def _preferences() -> tuple[dict[str, Any] | None, str]:
         hostname = prefs.get("Hostname")
         if not isinstance(prefs, dict) or (routes is not None and (not isinstance(routes, list) or any(not isinstance(x, str) for x in routes))) or not isinstance(hostname, str):
             raise ValueError("invalid preferences")
-        return {"advertiseRoutes": sorted(set(routes or [])), "hostname": hostname}, "none"
+        result = {"advertiseRoutes": sorted(set(routes or [])), "hostname": hostname}
+        if client:
+            if not isinstance(prefs.get("RouteAll"), bool):
+                raise ValueError("invalid route acceptance")
+            result["routeAll"] = prefs["RouteAll"]
+        return result, "none"
     except (json.JSONDecodeError, ValueError, AttributeError):
         return None, "tailscale-prefs-invalid"
 
 
 def _prepare_home(action: str, before: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    routes, route_signal = _home_routes()
-    prefs, signal_name = _preferences()
+    try:
+        profile_data = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
+        profile = normalize_profile(profile_data.get("profile")) if isinstance(profile_data, dict) else None
+        if not isinstance(profile, str):
+            raise ValueError("invalid profile")
+    except FileNotFoundError:
+        profile = "homeserver"
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return None, _receipt(action, False, "tailscale-prefs-invalid", observed=before, attempt="read-profile")
+    client = bool(profile) and profile != "homeserver"
+    routes, route_signal = ([], "none") if client else _home_routes()
+    prefs, signal_name = _preferences(client=client)
     if prefs is None:
         return None, _receipt(action, False, signal_name, observed=before, attempt="read-preferences")
-    desired = {"advertiseRoutes": routes, "hostname": "home"}
+    desired = {"advertiseRoutes": routes, "hostname": "" if client else "home"}
+    if client:
+        desired["routeAll"] = True
+    up_flags = (["--accept-routes", "--advertise-routes=", "--hostname="] if client else
+                ["--advertise-routes=" + ",".join(routes), "--hostname=home"])
     needs_change = prefs != desired
     observed = dict(before, preferences=prefs, homeRouteSignal=route_signal)
     if needs_change:
-        result = _run([TAILSCALE, "set", "--advertise-routes=" + ",".join(routes), "--hostname=home"], 15)
+        result = _run([TAILSCALE, "set", *up_flags], 15)
         if result is None or result.returncode != 0:
             return None, _receipt(action, False, "tailscale-home-preferences-set-failed", observed=observed,
                                   could_change=["tailscaled home preferences"],
                                   attempt={"command": "tailscale set", "returnCode": result.returncode if result else None},
                                   final={"requestedPreferences": desired, "homeRouteSignal": route_signal},
                                   mutation=result is not None, changed=None)
-        final_prefs, signal_name = _preferences()
+        final_prefs, signal_name = _preferences(client=client)
         if final_prefs is None or final_prefs != desired:
             return None, _receipt(action, False, signal_name if final_prefs is None else "tailscale-home-preferences-mismatch",
                                   observed=observed, attempt="set-home-preferences", final={"preferences": final_prefs},
                                   mutation=True, changed=None if final_prefs is None else final_prefs != prefs)
-    return {"observed": observed, "desired": desired, "routeSignal": route_signal, "changed": needs_change}, None
+    return {"observed": observed, "desired": desired, "routeSignal": route_signal, "changed": needs_change,
+            "client": client, "upFlags": up_flags}, None
 
 
 def _tailnet_label_from_url(value: str, *, origin: bool = False) -> str:
@@ -1246,6 +1274,57 @@ def _status_receipt() -> dict[str, Any]:
                     attempt="read-live-and-declared-tailnet", final=value)
 
 
+def _start_up(up_flags: list[str], prior_login_url: str | None) -> subprocess.CompletedProcess[str] | None:
+    """Observe the daemon while owning and reaping the waiting CLI group."""
+    argv = [TAILSCALE, "up", "--timeout=12s", *up_flags]
+    try:
+        with tempfile.TemporaryFile() as output:
+            proc = nidus_popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 15
+                while True:
+                    try:
+                        proc.wait(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    live, _ = _status(2)
+                    captured = os.pread(output.fileno(), 1024 * 1024, 0).decode("utf-8", "replace")
+                    live_url = live.get("loginUrl") if live is not None else None
+                    fresh_url = bool(live_url) and (not prior_login_url or live_url != prior_login_url)
+                    ready = live is not None and (live["connected"] or
+                            (live["status"] == "needs-login" and (fresh_url or LOGIN_URL.search(captured))))
+                    if ready:
+                        if live["connected"]:
+                            try:
+                                proc.wait(timeout=1.0)
+                            except subprocess.TimeoutExpired:
+                                pass
+                        break
+                    if time.monotonic() >= deadline:
+                        break
+            finally:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        proc.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                proc.wait()
+            output.seek(0)
+            text = output.read(1024 * 1024).decode("utf-8", "replace")
+            return subprocess.CompletedProcess(argv, proc.returncode, text, "")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def _up_receipt() -> dict[str, Any]:
     before, signal_name = _status()
     if before is None:
@@ -1259,8 +1338,8 @@ def _up_receipt() -> dict[str, Any]:
         final["loginUrl"] = None
         return _receipt("up", True, observed=home["observed"], attempt="connected-home-preferences", final=final,
                         mutation=home["changed"], changed=home["changed"])
-    up_flags = ["--advertise-routes=" + ",".join(home["desired"]["advertiseRoutes"]), "--hostname=home"]
-    result = _run([TAILSCALE, "up", "--timeout=12s", *up_flags], 15)
+    up_flags = (["--reset"] if home["client"] else []) + home["upFlags"]
+    result = _start_up(up_flags, before.get("loginUrl"))
     output = "" if result is None else result.stdout + "\n" + result.stderr
     match = LOGIN_URL.search(output)
     output_url = match.group(0) if match else None
@@ -1270,18 +1349,21 @@ def _up_receipt() -> dict[str, Any]:
                         attempt={"command": "tailscale up --timeout=12s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
                         final={"lastVerifiedPreferencesBeforeUp": home["desired"], "homeRouteSignal": home["routeSignal"]},
                         mutation=home["changed"] or result is not None, changed=True if home["changed"] else None)
-    prefs, prefs_signal = _preferences()
+    prefs, prefs_signal = _preferences(client=home["client"])
     if prefs is None or prefs != home["desired"]:
         return _receipt("up", False, prefs_signal if prefs is None else "tailscale-home-preferences-mismatch",
                         observed=home["observed"], attempt={"command": "tailscale up --timeout=12s", "preferenceFlags": up_flags,
                         "returnCode": result.returncode if result else None},
                         final=dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"]),
                         mutation=home["changed"] or result is not None, changed=None)
-    login_url = after.get("loginUrl") or output_url
+    login_url = after.get("loginUrl")
+    if output_url and login_url == before.get("loginUrl"):
+        login_url = output_url
+    login_url = login_url or output_url
     final = dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"])
     final["loginUrl"] = None if after["connected"] else login_url
     pending = result is not None and after["status"] == "needs-login" and bool(login_url)
-    ok = (result is not None and result.returncode == 0 and after["connected"]) or pending
+    ok = (result is not None and after["connected"]) or pending
     changed = home["changed"] or before["status"] != after["status"] or before["loginUrl"] != final["loginUrl"] or (result is not None and result.returncode == 0)
     return _receipt("up", ok, "none" if ok else "tailscale-up-not-connected", observed=home["observed"],
                     could_change=["tailscaled login state"],
@@ -1317,8 +1399,8 @@ def _authkey_receipt(key: str | None) -> dict[str, Any]:
     if failure is not None:
         return failure
     assert home is not None
-    up_flags = ["--advertise-routes=" + ",".join(home["desired"]["advertiseRoutes"]), "--hostname=home"]
-    result = _run([TAILSCALE, "up", "--auth-key=file:/dev/stdin", "--timeout=18s", *up_flags], 20, stdin=key + "\n")
+    up_flags = home["upFlags"]
+    result = _run([TAILSCALE, "up", "--auth-key=file:/dev/stdin", "--timeout=18s", "--force-reauth", "--reset", *up_flags], 20, stdin=key + "\n")
     key = None
     after, signal_name = _status(4)
     if after is None:
@@ -1326,7 +1408,7 @@ def _authkey_receipt(key: str | None) -> dict[str, Any]:
                         attempt={"command": "tailscale up --auth-key=file:/dev/stdin --timeout=18s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
                         final={"lastVerifiedPreferencesBeforeUp": home["desired"], "homeRouteSignal": home["routeSignal"]},
                         mutation=home["changed"] or result is not None, changed=True if home["changed"] else None)
-    prefs, prefs_signal = _preferences()
+    prefs, prefs_signal = _preferences(client=home["client"])
     if prefs is None or prefs != home["desired"]:
         return _receipt("authkey", False, prefs_signal if prefs is None else "tailscale-home-preferences-mismatch",
                         observed=home["observed"], attempt={"command": "tailscale up --auth-key=file:/dev/stdin --timeout=18s",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 from urllib.parse import urlsplit
 
 from agathodaimon._nidus.path import appliance_runtime_path
@@ -61,7 +62,7 @@ def build_widget():
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, GLib, Gtk
+    from gi.repository import Adw, Gio, GLib, Gtk
 
     page = _common._page(Adw, PLUG)
     posture_group = _common._group(Adw, page, "Posture")
@@ -81,18 +82,29 @@ def build_widget():
     tailnet = Adw.ActionRow(title="Tailnet", use_markup=False, visible=False)
     ip = Adw.ActionRow(title="Tailscale IP", use_markup=False, visible=False)
     login = Adw.ActionRow(title="Login URL", use_markup=False, subtitle_selectable=True, visible=False)
+    open_url = Gtk.Button(label="Open in Browser", valign=Gtk.Align.CENTER, sensitive=False)
+    copy_url = Gtk.Button(label="Copy URL", valign=Gtk.Align.CENTER, sensitive=False)
+    login.add_suffix(open_url)
+    login.add_suffix(copy_url)
     tailscale_actions = Adw.ActionRow(title="Tailscale actions")
     connect = Gtk.Button(label="Connect", valign=Gtk.Align.CENTER)
     disconnect = Gtk.Button(label="Disconnect", valign=Gtk.Align.CENTER)
     authkey = Gtk.Button(label="Set Auth Key…", valign=Gtk.Align.CENTER)
+    reauth = Adw.ExpanderRow(title="Re-authenticate", visible=False, expanded=False)
+    reauth_row = Adw.ActionRow(title="Auth Key")
+    reauth_key = Gtk.Button(label="Set Auth Key…", valign=Gtk.Align.CENTER)
+    reauth_row.add_suffix(reauth_key)
+    reauth.add_row(reauth_row)
     for button in (connect, disconnect, authkey):
         tailscale_actions.add_suffix(button)
-    for row in (connection, tailnet, ip, login, tailscale_actions):
+    for row in (connection, tailnet, ip, login, tailscale_actions, reauth):
         tailscale_group.add(row)
 
     pending = 0
     current = None
     tail_state = None
+    current_url = None
+    copy_timer = None
 
     def controls():
         target = "open-home" if current == "armored-wild" else "armored-wild"
@@ -102,6 +114,13 @@ def build_widget():
         connect.set_sensitive(not pending and tail_state != "connected")
         disconnect.set_sensitive(not pending and tail_state in ("connected", "needs-login"))
         authkey.set_sensitive(not pending)
+        reauth_key.set_sensitive(not pending)
+        authkey.set_visible(tail_state != "connected")
+        reauth.set_visible(tail_state == "connected")
+        if tail_state != "connected":
+            reauth.set_expanded(False)
+        open_url.set_sensitive(not pending and bool(current_url))
+        copy_url.set_sensitive(not pending and bool(current_url))
 
     def alert(heading, signal, fallback):
         if not page.get_mapped():
@@ -172,17 +191,44 @@ def build_widget():
               "Rebis did not confirm the change. Refresh to see the current posture.")
 
     def show_connection(state, message, details=None, login_url=None):
-        nonlocal tail_state
+        nonlocal tail_state, current_url
         tail_state = state
+        current_url = (login_url if isinstance(login_url, str) and
+                       re.fullmatch(r"https://login\.tailscale\.com/[^\s\"'<>]+", login_url) else None)
         connection.set_subtitle(message)
         details = details or {}
         for row, value, visible, missing in (
             (tailnet, details.get("tailnet"), state == "connected", "Not reported"),
             (ip, details.get("ip"), state == "connected", "Not reported"),
-            (login, login_url, state == "needs-login", "No URL reported. Choose Connect to try again."),
+            (login, current_url, state == "needs-login" or (state != "connected" and bool(current_url)), "No URL reported. Choose Connect to try again."),
         ):
             row.set_subtitle((value if isinstance(value, str) and value else missing) if visible else "")
             row.set_visible(visible)
+        controls()
+
+    def launched(_source, result):
+        try:
+            Gio.AppInfo.launch_default_for_uri_finish(result)
+        except GLib.Error:
+            alert("Couldn't open browser", None, "Open the login URL on another device.")
+
+    def open_login(_button):
+        if current_url:
+            Gio.AppInfo.launch_default_for_uri_async(current_url, open_url.get_display().get_app_launch_context(), None, launched)
+
+    def copy_login(button):
+        nonlocal copy_timer
+        if current_url:
+            button.get_display().get_clipboard().set(current_url)
+            button.set_label("Copied")
+            if copy_timer is not None:
+                GLib.source_remove(copy_timer)
+            def restore():
+                nonlocal copy_timer
+                copy_timer = None
+                button.set_label("Copy URL")
+                return False
+            copy_timer = GLib.timeout_add(2000, restore)
 
     def show_tailscale(reply):
         final = reply.get("final")
@@ -232,6 +278,7 @@ def build_widget():
             entry.disconnect(changed)
             entry.set_text("")
             if key:
+                reauth.set_expanded(False)
                 tailscale_action(_AUTHKEY, "Couldn't set the Tailscale auth key", {"key": key})
 
         dialog.connect("response", response)
@@ -253,5 +300,8 @@ def build_widget():
     connect.connect("clicked", lambda _button: tailscale_action(_UP, "Couldn't connect Tailscale"))
     disconnect.connect("clicked", lambda _button: tailscale_action(_DOWN, "Couldn't disconnect Tailscale"))
     authkey.connect("clicked", set_key)
+    reauth_key.connect("clicked", set_key)
+    open_url.connect("clicked", open_login)
+    copy_url.connect("clicked", copy_login)
     reload()
     return page
