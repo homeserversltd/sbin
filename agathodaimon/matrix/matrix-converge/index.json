@@ -1,7 +1,22 @@
 {
   "children": [],
   "sclerite": {
-    "name": "all",
-    "features": {}
+    "name": "gateway",
+    "features": {
+      "gateway": {
+        "band": true,
+        "verbs": [],
+        "routes": [
+          "/api/v1/matrix/converge-the-homeserver-matrix-and-cinny-substrate"
+        ],
+        "administrative": {
+          "band": true,
+          "verbs": [],
+          "routes": [
+            "/api/v1/matrix/converge-the-homeserver-matrix-and-cinny-substrate"
+          ]
+        }
+      }
+    }
   }
 }

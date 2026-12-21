@@ -372,7 +372,7 @@ def _derive(profile: str, selected: set[str], owners: Mapping[str, Mapping[str, 
     }
 
 
-def generate() -> dict[str, Any]:
+def generate(*, check: bool = False) -> dict[str, Any]:
     tree = _load_feature_tree()
     expected_defs = {f"{profile}.json" for profile in PROFILES}
     actual_defs = {path.name for path in DEFCONFIG_DIR.glob("*.json")}
@@ -405,27 +405,33 @@ def generate() -> dict[str, Any]:
         if prior == rendered:
             unchanged.append(rel)
             continue
+        if check:
+            generated.append(rel)
+            continue
         try:
             target.write_bytes(rendered)
         except OSError as error:
             raise CarapaceError(f"{rel}: output write failed: {error}") from error
         generated.append(rel)
+    if check:
+        return {"schema": "agathodaimon.carapace.check.v1", "ok": not generated,
+                "drifted": generated, "unchanged": unchanged}
     return {"schema": "agathodaimon.carapace.generate.v1", "ok": True,
             "changed": generated, "unchanged": unchanged}
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if args not in ([], ["generate"]):
-        print("usage: python3 agathodaimon/carapace.py [generate]", file=sys.stderr)
+    if args not in ([], ["generate"], ["--check"], ["generate", "--check"]):
+        print("usage: python3 agathodaimon/carapace.py [generate] [--check]", file=sys.stderr)
         return 2
     try:
-        result = generate()
+        result = generate(check="--check" in args)
     except CarapaceError as error:
         print(f"carapace: {error}", file=sys.stderr)
         return 2
     print(json.dumps(result, separators=(",", ":"), sort_keys=True))
-    return 0
+    return 0 if result["ok"] else 1
 
 
 if __name__ == "__main__":

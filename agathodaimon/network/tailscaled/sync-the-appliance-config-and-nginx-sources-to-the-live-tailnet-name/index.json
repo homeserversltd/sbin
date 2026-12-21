@@ -3,9 +3,9 @@
   "hand": "envelope",
   "dry-run": "seat",
   "sclerite": {
-    "name": "tailscale",
+    "name": "gateway",
     "features": {
-      "tailscale": {
+      "gateway": {
         "band": true,
         "verbs": [],
         "routes": ["/api/v1/network/tailscale/tailnet"],

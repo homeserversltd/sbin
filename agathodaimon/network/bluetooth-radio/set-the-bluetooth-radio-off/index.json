@@ -2,9 +2,9 @@
   "children": [],
   "hand": "envelope",
   "sclerite": {
-    "name": "all",
+    "name": "bluetooth-radio",
     "features": {
-      "all": {
+      "bluetooth-radio": {
         "band": true,
         "verbs": [],
         "routes": [],

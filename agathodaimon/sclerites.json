@@ -39,6 +39,7 @@
     "pactl": {},
     "desktop": {},
     "nmcli": {},
+    "bluetooth-radio": {},
     "local-ai": {},
     "keyman": {},
     "backup-drive": {},

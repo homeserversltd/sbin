@@ -11,6 +11,7 @@
     "pactl",
     "gtk4",
     "nmcli",
+    "bluetooth-radio",
     "local-ai",
     "pid2-unit",
     "backup-drive",

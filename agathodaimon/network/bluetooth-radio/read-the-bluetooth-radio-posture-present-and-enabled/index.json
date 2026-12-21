@@ -3,9 +3,9 @@
   "hand": "envelope",
   "mutation_allowed": "seat",
   "sclerite": {
-    "name": "all",
+    "name": "bluetooth-radio",
     "features": {
-      "all": {
+      "bluetooth-radio": {
         "band": true,
         "verbs": [],
         "routes": [],

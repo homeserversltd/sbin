@@ -8,6 +8,7 @@ steps:
     commands:
       - |
         set -eu
+        python3 agathodaimon/carapace.py --check
         apk add --no-cache git
         mkdir -p dist
         git archive --format=tar.gz --prefix="sbin-${CI_COMMIT_SHA}/" "$CI_COMMIT_SHA" > dist/sbin-source.tar.gz

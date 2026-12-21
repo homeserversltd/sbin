@@ -8,7 +8,8 @@ read the generated crossings as inputs. All profiles and output targets are
 prepared before writes; absent output files are created, while symlink and
 non-regular outputs are rejected. Output arrays are sorted, writes are skipped
 when bytes already match, and malformed declarations stop with a source-located
-error.
+error. `python3 agathodaimon/carapace.py --check` verifies all five generated
+files against their derived bytes without writing them, exiting nonzero on drift.
 
 Every `index.py` owner declares one
 known `sclerite.name` beside its `features` contribution map in `index.json`;
@@ -47,7 +48,7 @@ profile-band lists:
   `nft`, `firewall`, and `identity`, while NAS derives its `luks` and `xfs`
   prerequisites.
 - `homesi`: `thyrsus`, `keyman`, `desktop`, `sway`, `pactl`, `gtk4`, `nmcli`,
-  `local-ai`, `pid2-unit`.
+  `bluetooth-radio`, `local-ai`, `pid2-unit`.
 - `hometv`: `sway`, `pactl`, `desktop`, `nmcli`, `gtk4`.
 
 `all` and `settings` are always on. `settings` owns the compositor-free
