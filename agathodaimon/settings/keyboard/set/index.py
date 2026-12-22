@@ -6,7 +6,7 @@ from agathodaimon.settings import _parity, _shared
 
 def main(argv=None):
     try:
-        request = read(known_fields=('keyboard_layout', 'repeat_rate', 'repeat_delay'))
+        request = read(known_fields=('keyboard_layout', 'keyboard_variant', 'caps_lock_behavior', 'repeat_rate', 'repeat_delay'))
         source = request.value.get("payload", {}) if request.envelope else request.value
         if not isinstance(source, dict):
             source = {}

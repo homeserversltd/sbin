@@ -7,7 +7,13 @@ from agathodaimon.settings.input import _acts as input_settings
 
 def main(argv=None):
     try:
-        request = read(known_fields=('scroll_factor', 'natural_scroll', 'tap_to_click', 'pointer_speed', 'accel_profile', 'left_handed', 'disable_while_typing'))
+        request = read(known_fields=('pointer_speed', 'scroll_factor', 'natural_scroll', 'left_handed',
+                                     'middle_button_emulation', 'accel_profile', 'tap_to_click',
+                                     'touchpad_natural_scroll', 'touchpad_pointer_speed', 'touchpad_scroll_factor',
+                                     'touchpad_middle_button_emulation', 'disable_while_typing', 'touchpad_left_handed',
+                                     'touchpad_accel_profile', 'tap_and_drag', 'tap_drag_lock', 'tap_button_map',
+                                     'click_method', 'clickfinger_button_map', 'scroll_method', 'disable_on_external_mouse',
+                                     'gesture_workspace_swipe', 'gesture_app_launcher', 'gesture_toggle_bar'))
         source = request.value.get('payload', {}) if request.envelope else request.value
         if not isinstance(source, dict):
             source = {}

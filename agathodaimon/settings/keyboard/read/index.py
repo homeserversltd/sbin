@@ -7,7 +7,8 @@ from agathodaimon.settings import _options, _parity
 def main(argv=None):
     try:
         request = read(known_fields=())
-        result = {"ok": True, "values": _parity.get_values("keyboard"), "options": _options.options("keyboard"), "mutationPerformed": False}
+        values = _parity.get_values("keyboard")
+        result = {"ok": True, "values": values, "options": _options.options("keyboard", current_values=values), "mutationPerformed": False}
         result = attach(result, request)
     except (EnvelopeError, ValueError) as error:
         result = {"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}

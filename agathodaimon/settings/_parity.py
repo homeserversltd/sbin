@@ -40,17 +40,28 @@ def _keyboard_path() -> Path:
     return _sway_overrides.path()
 
 
+_CAPS_LOCK_TO_XKB = {"default": "", "escape": "caps:escape", "swapescape": "caps:swapescape",
+                     "ctrl": "ctrl:nocaps", "swapctrl": "ctrl:swapcaps", "disabled": "caps:none"}
+_XKB_TO_CAPS_LOCK = {value: key for key, value in _CAPS_LOCK_TO_XKB.items()}
+
+
 def _keyboard_values() -> dict[str, Any]:
     values: dict[str, Any] = {key: None for key in _shared.FIELDS["keyboard"]}
+    options_observed = False
     paths = [_shared.home() / ".config/sway/conf.d/input.conf", _keyboard_path()]
     for path in paths:
         for line in _shared.ini_read(path):
-            match = re.match(r'^\s*(?:input\s+type:keyboard\s+)?(xkb_layout|repeat_rate|repeat_delay)\s+([\w,.-]+)\s*(?:#.*)?$', line)
+            match = re.match(r'^\s*(?:input\s+type:keyboard\s+)?(xkb_layout|xkb_variant|xkb_options|repeat_rate|repeat_delay)\s+("[\w,:.\-]*"|[\w,:.\-]+)\s*(?:#.*)?$', line)
             if not match:
                 continue
-            name = "keyboard_layout" if match.group(1) == "xkb_layout" else match.group(1)
-            value = match.group(2)
-            values[name] = int(value) if name != "keyboard_layout" and value.isdigit() else value
+            name = {"xkb_layout": "keyboard_layout", "xkb_variant": "keyboard_variant",
+                    "xkb_options": "caps_lock_behavior"}.get(match.group(1), match.group(1))
+            value = match.group(2).strip('"')
+            if name == "caps_lock_behavior":
+                options_observed = True
+                values[name] = _XKB_TO_CAPS_LOCK.get(value)
+            else:
+                values[name] = int(value) if name in ("repeat_rate", "repeat_delay") and value.isdigit() else value
     selected = backends.select_backend()
     if selected:
         socket = str(selected["socket"])
@@ -64,6 +75,9 @@ def _keyboard_values() -> dict[str, Any]:
                 if seen and all(item == seen[0] for item in seen): values[key] = seen[0]
         except (TypeError, ValueError):
             pass
+    if selected or values["keyboard_layout"] is not None:
+        if values["keyboard_variant"] is None: values["keyboard_variant"] = ""
+        if not options_observed: values["caps_lock_behavior"] = "default"
     return values
 
 
@@ -191,6 +205,14 @@ def _set_keyboard(field: str, value: Any, receipt: _shared.Receipt) -> None:
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_,.-]{1,128}", value):
             raise ValueError("invalid:keyboard_layout")
         text, key = value, "xkb_layout"
+    elif field == "keyboard_variant":
+        if not isinstance(value, str) or not re.fullmatch(r"^$|^[A-Za-z0-9_,.-]{1,128}$", value):
+            raise ValueError("invalid:keyboard_variant")
+        text, key = value or '""', "xkb_variant"
+    elif field == "caps_lock_behavior":
+        if not isinstance(value, str) or value not in _CAPS_LOCK_TO_XKB:
+            raise ValueError("invalid:caps_lock_behavior")
+        text, key = _CAPS_LOCK_TO_XKB[value] or '""', "xkb_options"
     else:
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 10000:
             raise ValueError(f"invalid:{field}")
@@ -199,7 +221,27 @@ def _set_keyboard(field: str, value: Any, receipt: _shared.Receipt) -> None:
         raise ValueError("sway-session-unavailable")
     begin = f"# settings-keyboard-{key}-begin\n"
     end = f"# settings-keyboard-{key}-end\n"
-    _sway_overrides.replace_block(begin, end, [f"input type:keyboard {key} {text}\n"], receipt, "keyboard-override-invalid")
+    blocks = [(begin, end, [f"input type:keyboard {key} {text}\n"])]
+    if field == "keyboard_layout":
+        variant = None
+        keyboard_block = False
+        for line in _shared.ini_read(_keyboard_path()):
+            try:
+                parts = shlex.split(line, comments=True)
+            except ValueError:
+                continue
+            if parts == ["input", "type:keyboard", "{"]:
+                keyboard_block = True
+            elif parts == ["}"]:
+                keyboard_block = False
+            elif len(parts) == 4 and parts[:3] == ["input", "type:keyboard", "xkb_variant"]:
+                variant = parts[3]
+            elif keyboard_block and len(parts) == 2 and parts[0] == "xkb_variant":
+                variant = parts[1]
+        if variant and variant not in {row["value"] for row in _options._keyboard_variants(value)}:
+            blocks.append(("# settings-keyboard-xkb_variant-begin\n", "# settings-keyboard-xkb_variant-end\n",
+                           ['input type:keyboard xkb_variant ""\n']))
+    _sway_overrides.replace_blocks(blocks, receipt, "keyboard-override-invalid")
 
 
 def _scroll_factor(raw: Any) -> float | None:
@@ -213,19 +255,30 @@ def _scroll_factor(raw: Any) -> float | None:
 
 
 def _input_scalar(field: str, raw: Any) -> Any:
-    if field == "scroll_factor":
+    if field in {"scroll_factor", "touchpad_scroll_factor"}:
         return _scroll_factor(raw)
-    if field in {"left_handed", "disable_while_typing", "natural_scroll", "tap_to_click"}:
+    if field in {"left_handed", "disable_while_typing", "natural_scroll", "tap_to_click",
+                 "middle_button_emulation", "touchpad_natural_scroll", "touchpad_middle_button_emulation",
+                 "touchpad_left_handed", "tap_and_drag", "tap_drag_lock"}:
         if isinstance(raw, bool): return raw
         if raw in ("enabled", "disabled"): return raw == "enabled"
-    elif field == "pointer_speed":
+    elif field == "disable_on_external_mouse":
+        if raw == "disabled_on_external_mouse": return True
+        if raw == "enabled": return False
+    elif field in {"pointer_speed", "touchpad_pointer_speed"}:
         try:
             if isinstance(raw, bool): return None
             value = float(raw)
             if -1 <= value <= 1: return value
         except (TypeError, ValueError):
             pass
-    elif field == "accel_profile" and raw in ("flat", "adaptive"):
+    elif field in {"accel_profile", "touchpad_accel_profile"} and raw in ("flat", "adaptive"):
+        return raw
+    elif field in {"tap_button_map", "clickfinger_button_map"} and raw in ("lrm", "lmr"):
+        return raw
+    elif field == "click_method" and raw in ("button_areas", "clickfinger", "none"):
+        return raw
+    elif field == "scroll_method" and raw in ("two_finger", "edge", "none"):
         return raw
     return None
 
@@ -260,11 +313,9 @@ def _declared_input(lines: Iterable[str]) -> dict[tuple[str, str], Any]:
     return result
 
 
-def sway_input_values(selected: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+def sway_input_values(selected: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str], dict[str, list[str]]]:
     values: dict[str, Any] = {key: None for key in _shared.FIELDS["input"]}
     sources = {key: "none" for key in values}
-    base = _declared_input(_shared.ini_read(_shared.home() / ".config/sway/conf.d/input.conf"))
-    override = _declared_input(_shared.ini_read(_keyboard_path()))
     devices: list[Any] = []
     socket = str(selected["socket"])
     argv, runtime, _ = backends._sway_argv(socket, ["-t", "get_inputs"])
@@ -274,39 +325,34 @@ def sway_input_values(selected: dict[str, Any]) -> tuple[dict[str, Any], dict[st
         if isinstance(raw_devices, list): devices = raw_devices
     except (TypeError, ValueError):
         pass
-    fields = (("accel_profile", "accel_profile"), ("left_handed", "left_handed"),
-              ("disable_while_typing", "dwt"), ("natural_scroll", "natural_scroll"),
-              ("tap_to_click", "tap"), ("pointer_speed", "accel_speed"))
-    for field, raw_key in fields:
-        kinds = ("touchpad",) if field in {"tap_to_click", "disable_while_typing"} else ("pointer", "touchpad")
-        live = [_input_scalar(field, d["libinput"].get(raw_key)) for kind in kinds for d in devices
-                if isinstance(d, dict) and d.get("type") == kind and isinstance(d.get("libinput"), dict)]
-        live = [value for value in live if value is not None]
-        if live:
-            values[field], sources[field] = live[0], "device"
-            continue
-        for mapping, source in ((override, "override"), (base, "declared")):
-            value = next((mapping[(kind, field)] for kind in kinds if (kind, field) in mapping), None)
-            if value is not None:
-                values[field], sources[field] = value, source
-                break
-
-    begin, end = _input_markers("scroll_factor")
-    scroll_override = _declared_input(_sway_overrides.read_block(begin, end) or [])
-    scroll_key = ("pointer", "scroll_factor")
-    for device in devices:
-        if isinstance(device, dict) and device.get("type") == "pointer":
-            raw = device.get("scroll_factor")
-            value = _scroll_factor(raw) if isinstance(raw, (int, float)) else None
-            if value is not None:
-                values["scroll_factor"], sources["scroll_factor"] = value, "device"
-                break
-    else:
-        for mapping, source in ((scroll_override, "override"), (base, "declared")):
-            if scroll_key in mapping:
-                values["scroll_factor"], sources["scroll_factor"] = mapping[scroll_key], source
-                break
-    return values, sources
+    pointers = [d for d in devices if isinstance(d, dict) and d.get("type") == "pointer" and isinstance(d.get("libinput"), dict)]
+    touchpads = [d for d in pointers if "tap" in d["libinput"]]
+    mice = [d for d in pointers if "tap" not in d["libinput"]]
+    names = {"mouse": list(dict.fromkeys(str(d["name"]) for d in mice if d.get("name"))),
+             "touchpad": list(dict.fromkeys(str(d["name"]) for d in touchpads if d.get("name")))}
+    mouse_fields = {"pointer_speed": "accel_speed", "accel_profile": "accel_profile", "left_handed": "left_handed",
+                    "natural_scroll": "natural_scroll", "middle_button_emulation": "middle_emulation", "scroll_factor": None}
+    touchpad_fields = {"tap_to_click": "tap", "touchpad_natural_scroll": "natural_scroll",
+                       "touchpad_pointer_speed": "accel_speed", "touchpad_scroll_factor": None,
+                       "touchpad_middle_button_emulation": "middle_emulation", "disable_while_typing": "dwt",
+                       "touchpad_left_handed": "left_handed", "touchpad_accel_profile": "accel_profile",
+                       "tap_and_drag": "tap_drag", "tap_drag_lock": "tap_drag_lock", "tap_button_map": "tap_button_map",
+                       "click_method": "click_method", "clickfinger_button_map": "click_button_map",
+                       "scroll_method": "scroll_method", "disable_on_external_mouse": "send_events"}
+    for group, fields in ((mice, mouse_fields), (touchpads, touchpad_fields)):
+        for field, key in fields.items():
+            for device in group:
+                raw = device.get("scroll_factor") if key is None else device["libinput"].get(key)
+                value = _input_scalar(field, raw)
+                if value is not None:
+                    values[field], sources[field] = value, "device"
+                    break
+    if touchpads:
+        for field in ("gesture_workspace_swipe", "gesture_app_launcher", "gesture_toggle_bar"):
+            block = _sway_overrides.read_block(*_input_markers(field))
+            values[field] = any(line.strip().startswith("bindgesture ") for line in (block or []))
+            sources[field] = "override" if block is not None else "default"
+    return values, sources, names
 
 
 def sway_cursor_override() -> tuple[str, int] | None:
@@ -360,28 +406,52 @@ def _input_markers(field: str) -> tuple[str, str]:
 
 
 def input_block(field: str, value: Any) -> tuple[str, str, list[str]]:
-    if field == "scroll_factor":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError("invalid:scroll_factor:number-required")
-        if not 0.1 <= value <= 10:
-            raise ValueError("invalid:scroll_factor:range")
-        settings = [("pointer", "scroll_factor", str(value))]
-    elif field == "accel_profile":
-        if not isinstance(value, str) or value not in {"flat", "adaptive"}: raise ValueError("invalid:accel_profile")
-        settings = [("pointer", "accel_profile", value), ("touchpad", "accel_profile", value)]
-    elif field == "pointer_speed":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not -1 <= value <= 1: raise ValueError("invalid:pointer_speed")
-        settings = [("pointer", "pointer_accel", str(value)), ("touchpad", "pointer_accel", str(value))]
-    elif field in {"left_handed", "disable_while_typing", "natural_scroll", "tap_to_click"}:
+    mouse = {"pointer_speed", "scroll_factor", "natural_scroll", "left_handed", "middle_button_emulation", "accel_profile"}
+    booleans = {"natural_scroll": "natural_scroll", "left_handed": "left_handed", "middle_button_emulation": "middle_emulation",
+                "tap_to_click": "tap", "touchpad_natural_scroll": "natural_scroll", "touchpad_left_handed": "left_handed",
+                "touchpad_middle_button_emulation": "middle_emulation", "disable_while_typing": "dwt",
+                "tap_and_drag": "drag", "tap_drag_lock": "drag_lock"}
+    enums = {"accel_profile": ("accel_profile", {"flat", "adaptive"}),
+             "touchpad_accel_profile": ("accel_profile", {"flat", "adaptive"}),
+             "tap_button_map": ("tap_button_map", {"lrm", "lmr"}),
+             "click_method": ("click_method", {"button_areas", "clickfinger", "none"}),
+             "clickfinger_button_map": ("clickfinger_button_map", {"lrm", "lmr"}),
+             "scroll_method": ("scroll_method", {"two_finger", "edge", "none"})}
+    gestures = {
+        "gesture_workspace_swipe": [
+            "bindgesture swipe:3:right exec curl -sS -m 5 -X POST http://127.0.0.1:8787/api/v1/face/workspace -H 'Content-Type: application/json' -d '{\"direction\":\"prev\",\"carry\":false,\"ring\":[1,2,3]}'\n",
+            "bindgesture swipe:3:left exec curl -sS -m 5 -X POST http://127.0.0.1:8787/api/v1/face/workspace -H 'Content-Type: application/json' -d '{\"direction\":\"next\",\"carry\":false,\"ring\":[1,2,3]}'\n"],
+        "gesture_app_launcher": ["bindgesture swipe:3:up exec curl -sS -m 5 -X POST http://127.0.0.1:8787/api/v1/face/launch -H 'Content-Type: application/json' -d '{\"menu\":true}'\n"],
+        "gesture_toggle_bar": ["bindgesture swipe:3:down exec curl -sS -m 5 -X POST http://127.0.0.1:8787/api/v1/face/bar -H 'Content-Type: application/json' -d '{\"action\":\"toggle\"}'\n"],
+    }
+    begin, end = _input_markers(field)
+    if field in gestures:
         if not isinstance(value, bool): raise ValueError("invalid:" + field)
+        return begin, end, gestures[field] if value else []
+    kind = "pointer" if field in mouse else "touchpad"
+    if field in {"scroll_factor", "touchpad_scroll_factor"}:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"invalid:{field}:number-required")
+        if not 0.1 <= value <= 10:
+            raise ValueError(f"invalid:{field}:range")
+        key, rendered = "scroll_factor", str(value)
+    elif field in {"pointer_speed", "touchpad_pointer_speed"}:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not -1 <= value <= 1: raise ValueError("invalid:" + field)
+        key, rendered = "pointer_accel", str(value)
+    elif field in booleans:
+        if not isinstance(value, bool): raise ValueError("invalid:" + field)
+        key = booleans[field]
         rendered = "enabled" if value else "disabled"
-        key = {"left_handed": "left_handed", "disable_while_typing": "dwt", "natural_scroll": "natural_scroll", "tap_to_click": "tap"}[field]
-        kinds = ("touchpad",) if field in {"disable_while_typing", "tap_to_click"} else ("pointer", "touchpad")
-        settings = [(kind, key, rendered) for kind in kinds]
+    elif field == "disable_on_external_mouse":
+        if not isinstance(value, bool): raise ValueError("invalid:" + field)
+        key, rendered = "events", "disabled_on_external_mouse" if value else "enabled"
+    elif field in enums:
+        key, allowed = enums[field]
+        if not isinstance(value, str) or value not in allowed: raise ValueError("invalid:" + field)
+        rendered = value
     else:
         raise ValueError("unsupported:" + field)
-    begin, end = _input_markers(field)
-    return begin, end, [f"input type:{kind} {key} {val}\n" for kind, key, val in settings]
+    return begin, end, [f"input type:{kind} {key} {rendered}\n"]
 
 
 def _set_region(field: str, value: Any, receipt: _shared.Receipt) -> None:

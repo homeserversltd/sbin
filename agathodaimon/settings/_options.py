@@ -173,6 +173,32 @@ def _keyboard():
     return _choices(result)
 
 
+def _keyboard_variants(layout):
+    active_layout = (layout or "us").split(",")[0].strip()
+    result = [{"value": "", "label": "Default"}]
+    try:
+        lines = Path('/usr/share/X11/xkb/rules/evdev.lst').read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeError):
+        return result
+    active = False
+    for line in lines:
+        if line.startswith('!'):
+            if active:
+                break
+            active = line.strip() == '! variant'
+        elif active:
+            match = re.match(r'^\s*(\S+)\s+([^:]+):\s*(.+?)\s*$', line)
+            if match and match.group(2).strip() == active_layout:
+                result.append({"value": match.group(1), "label": match.group(3)})
+    return result
+
+
+def _caps_lock_behaviors():
+    return _choices((("default", "Default (Caps Lock)"), ("escape", "Escape"),
+                     ("swapescape", "Swap with Escape"), ("ctrl", "Ctrl"),
+                     ("swapctrl", "Swap with Ctrl"), ("disabled", "Disabled")))
+
+
 def _locales():
     ok, text, _ = _shared.command(['locale', '-a'])
     if not ok:
@@ -250,7 +276,9 @@ def options(kind, *, current_values=None):
     readers = {
         'sound': {'output_device': lambda: _sound('sinks'), 'input_device': lambda: _sound('sources'),
                   'card_profile': _card_profiles},
-        'keyboard': {'keyboard_layout': _keyboard},
+        'keyboard': {'keyboard_layout': _keyboard,
+                     'keyboard_variant': lambda: _keyboard_variants((current_values or {}).get('keyboard_layout')),
+                     'caps_lock_behavior': _caps_lock_behaviors},
         'region': {'locale': _locales},
         'datetime': {'timezone': _timezones,
                      'time_format': lambda: _choices((('24h', '24-hour'), ('12h', '12-hour')))},
