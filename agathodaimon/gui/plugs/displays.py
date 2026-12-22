@@ -8,9 +8,9 @@ SPECS=[
  {"field":"refresh_rate","title":"Refresh rate (Hz)","kind":"choice","number":True},
  {"field":"scale","title":"Scale","kind":"choice","number":True,"info":"Makes everything on the screen bigger at once: windows, text, icons and the pointer. To make only the text bigger, use Appearance → Text size."},
  {"field":"orientation","title":"Orientation","kind":"choice"},
- {"field":"brightness","title":"Brightness (%)","kind":"spin","minimum":0,"maximum":100,"step":1,"absent":"External displays control brightness on the screen"},
- {"field":"hdr","title":"HDR","kind":"switch","door":"/api/v1/settings/display/hdr/set","absent":"This display doesn't report HDR"},
- {"field":"adaptive_sync","title":"Adaptive sync","kind":"switch","door":"/api/v1/settings/display/adaptive-sync/set","absent":"This display doesn't report adaptive sync"},
+ {"field":"brightness","title":"Brightness (%)","kind":"spin","minimum":0,"maximum":100,"step":1,"hide_absent":True,"absent":"External displays control brightness on the screen"},
+ {"field":"hdr","title":"HDR","kind":"switch","door":"/api/v1/settings/display/hdr/set","hide_absent":True,"absent":"This display doesn't report HDR"},
+ {"field":"adaptive_sync","title":"Adaptive sync","kind":"switch","door":"/api/v1/settings/display/adaptive-sync/set","hide_absent":True,"absent":"This display doesn't report adaptive sync"},
 ]
 
 def build_widget():
@@ -41,12 +41,4 @@ def build_widget():
             child = child.get_next_sibling()
 
     connect_scale(page)
-    group = Adw.PreferencesGroup()
-    row = Adw.ActionRow(
-        title="Fractional scale (1.25×, 1.5×, 1.75×)",
-        subtitle="Turned off: fractional scale crashes the display on this system (Debian #1132243)",
-    )
-    row.set_sensitive(False)
-    group.add(row)
-    page.add(group)
     return page

@@ -790,6 +790,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
     status_rows: dict[str, Any] = {}
     unavailable_rows: dict[str, Any] = {}
     absent_reasons: dict[str, str] = {}
+    hidden_absent_fields = {spec["field"] for spec in specs if spec.get("hide_absent") is True}
     status_generation: dict[str, int] = {}
     getters: dict[str, Any] = {}
     setters: dict[str, Any] = {}
@@ -1387,9 +1388,12 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                     slider.held_keys.clear()
                 available = (field in programs or field in action_buttons or value is not None
                              or (field in choices and row is choices[field]["combo"]))
-                show_unavailable = not available and (field not in static_signals or bool(readonly_signal))
-                row.set_visible(not show_unavailable)
+                hide_absent = field in hidden_absent_fields and not available and not readonly_signal and field not in static_signals
+                show_unavailable = not available and (field not in static_signals or bool(readonly_signal)) and not hide_absent
+                row.set_visible(not show_unavailable and not hide_absent)
                 unavailable_rows[field].set_visible(show_unavailable)
+                if hide_absent:
+                    show_status(field)
                 if show_unavailable:
                     unavailable_rows[field].set_subtitle("" if readonly_signal else absent_reasons[field])
                     if not readonly_signal:
@@ -1431,6 +1435,9 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                             show_saved(field)
         finally:
             state["hydrating"] = False
+        group.set_visible(read_error.get_visible() or any(row.get_visible() for row in rows.values())
+                          or any(row.get_visible() for row in unavailable_rows.values())
+                          or any(row.get_visible() for row in status_rows.values()))
         if field_with_focus is not None and (not focus.get_mapped() or not focus.is_sensitive()):
             focus_field(field_with_focus)
 
@@ -1445,6 +1452,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
         read_error.set_subtitle(GLib.markup_escape_text(signal))
         read_error.set_activatable(True)
         read_error.set_visible(True)
+        group.set_visible(True)
         selectable_subtitle(read_error)
         if _inside(focus, group) and not _inside(focus, read_error):
             read_focus_field = field_at(focus)
@@ -1492,6 +1500,9 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                 any(focus_field(field) for field in rows)
         read_focus_field = None
         read_error.set_visible(False)
+        group.set_visible(any(row.get_visible() for row in rows.values())
+                          or any(row.get_visible() for row in unavailable_rows.values())
+                          or any(row.get_visible() for row in status_rows.values()))
         if on_read is not None:
             on_read(receipt)
         next_reset()

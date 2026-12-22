@@ -232,6 +232,21 @@ def _timezones():
 
 def options(kind, *, current_values=None):
     """Failures and empty enumerations leave the relevant field absent."""
+    if kind == "sound":
+        from agathodaimon.settings import _cmd
+        if _cmd.pipewire_available():
+            data = _cmd.pipewire_dump()
+            result = {}
+            for field, media_class in (("output_device", "Audio/Sink"), ("input_device", "Audio/Source")):
+                props = [_cmd.pipewire_props(node) for node in _cmd.pipewire_nodes(data, media_class)]
+                result[field] = _choices((p.get("node.name"), p.get("node.description") or p.get("node.nick") or p.get("node.name"))
+                                         for p in props if isinstance(p.get("node.name"), str)
+                                         and not (field == "input_device" and p["node.name"].endswith(".monitor")))
+            card = _cmd.pipewire_card(data, _cmd.pipewire_default(data, "sink"))
+            result["card_profile"] = _choices((p.get("name"), p.get("description") or p.get("name"))
+                                               for p in _cmd.pipewire_profiles(card, "EnumProfile")
+                                               if p.get("available") is not False and p.get("available") != "no")
+            return {field: entries for field, entries in result.items() if entries}
     readers = {
         'sound': {'output_device': lambda: _sound('sinks'), 'input_device': lambda: _sound('sources'),
                   'card_profile': _card_profiles},

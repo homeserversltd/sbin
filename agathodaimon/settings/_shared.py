@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -34,7 +35,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
 
 OWNER_USER = "owner"
 OWNER_HOME = Path("/home/owner")
-OWNER_SESSION_TOOLS = {"pactl", "wpctl", "hyprctl", "dunstctl", "xdg-settings", "gsettings", "pw-play", "paplay"}
+OWNER_SESSION_TOOLS = {"pactl", "wpctl", "pw-dump", "hyprctl", "dunstctl", "xdg-settings", "gsettings", "pw-play", "paplay"}
 SWAY_SESSION_UNAVAILABLE = "sway-session-unavailable"
 CURSOR_FIELDS = {"cursor_size", "cursor_theme"}
 
@@ -218,6 +219,23 @@ def get_values(kind: str) -> dict[str, Any]:
             if field in state:
                 values[field] = state[field]
     elif kind == "sound":
+        from agathodaimon.settings import _cmd
+        if _cmd.pipewire_available():
+            data = _cmd.pipewire_dump()
+            values["output_device"] = _cmd.pipewire_default(data, "sink")
+            values["input_device"] = _cmd.pipewire_default(data, "source")
+            for field, target in (("volume", "@DEFAULT_AUDIO_SINK@"), ("input_volume", "@DEFAULT_AUDIO_SOURCE@")):
+                good, out, _ = command(["wpctl", "get-volume", target])
+                match = re.search(r"\bVolume:\s*(\d+(?:\.\d+)?)", out) if good else None
+                if match:
+                    values[field] = f"{round(float(match.group(1)) * 100)}%"
+                if field == "volume" and good:
+                    values["muted"] = "[MUTED]" in out
+            card = _cmd.pipewire_card(data, values["output_device"])
+            profiles = _cmd.pipewire_profiles(card, "Profile")
+            if profiles:
+                values["card_profile"] = profiles[0].get("name")
+            return {key: values.get(key) for key in FIELDS[kind]}
         ok, text, _ = command(["pactl", "info"])
         if ok:
             for line in text.splitlines():
@@ -413,6 +431,39 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
             if not good: raise ValueError("command-failed:test_tone")
             receipt.changed = True
             return
+        from agathodaimon.settings import _cmd
+        if _cmd.pipewire_available():
+            if field in ("output_device", "input_device"):
+                name = scalar(value, field)
+                media_class = "Audio/Sink" if field == "output_device" else "Audio/Source"
+                data = _cmd.pipewire_dump()
+                node = next((item for item in _cmd.pipewire_nodes(data, media_class)
+                             if _cmd.pipewire_props(item).get("node.name") == name and item.get("id") is not None), None)
+                if node is None: raise ValueError("invalid:" + field)
+                cmd = ["wpctl", "set-default", str(node["id"])]
+            elif field in ("volume", "input_volume"):
+                target = "@DEFAULT_AUDIO_SINK@" if field == "volume" else "@DEFAULT_AUDIO_SOURCE@"
+                cmd = ["wpctl", "set-volume", target, percentage(value, field)]
+            elif field == "muted":
+                cmd = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if boolean(value, field) else "0"]
+            else:
+                if (not isinstance(value, str) or not 1 <= len(value) <= 256
+                        or any(unicodedata.category(c) == "Cc" for c in value)):
+                    raise ValueError("invalid:card_profile")
+                data = _cmd.pipewire_dump()
+                card = _cmd.pipewire_card(data, _cmd.pipewire_default(data, "sink"))
+                if card is None or card.get("id") is None: raise ValueError("unsupported:card_profile")
+                profile = next((item for item in _cmd.pipewire_profiles(card, "EnumProfile")
+                                if item.get("name") == value and item.get("available") is not False
+                                and item.get("available") != "no"
+                                and item.get("index") is not None), None)
+                if profile is None: raise ValueError("invalid:card_profile")
+                cmd = ["wpctl", "set-profile", str(card["id"]), str(profile["index"])]
+            good, _, result = command(cmd)
+            receipt.commands.append({"argv": cmd, "returncode": result.returncode})
+            if not good: raise ValueError("command-failed:" + field)
+            receipt.changed = True
+            return
         if field == "card_profile":
             card, _ = _default_card()
             if not card: raise ValueError("unsupported:card_profile")
@@ -425,6 +476,7 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
         require("pactl",field); val=percentage(value,field) if field in ("volume","input_volume") else ("1" if boolean(value,field) else "0") if field=="muted" else str(scalar(value,field))
         commands={"volume":["pactl","set-sink-volume","@DEFAULT_SINK@",val],"input_volume":["pactl","set-source-volume","@DEFAULT_SOURCE@",val],"muted":["pactl","set-sink-mute","@DEFAULT_SINK@",val],"output_device":["pactl","set-default-sink",val],"input_device":["pactl","set-default-source",val]}; cmd=commands[field]; good,_,result=command(cmd); receipt.commands.append({"argv":cmd,"returncode":result.returncode})
         if not good: raise ValueError("command-failed:"+field)
+        receipt.changed = True
         return
     if kind == "notifications":
         if field != "do_not_disturb": raise ValueError("unsupported:"+field)
