@@ -197,7 +197,9 @@ def start(action, packages, install_recommends=True):
                        "--property=Type=exec", "--property=RemainAfterExit=yes"]
                 if "CADUCEUS_PACKAGES_RUN_DIR" in os.environ:
                     cmd.append("--setenv=CADUCEUS_PACKAGES_RUN_DIR=" + str(run_dir))
-                cmd += ["--", "/usr/bin/python3", str(Path(__file__).resolve()), "--worker", tx_id,
+                cmd += ["--", "/usr/bin/systemd-inhibit", "--what=shutdown:sleep", "--mode=block",
+                        "--who=HOMESERVER Package Manager", "--why=Applying Debian package transaction", "--",
+                        "/usr/bin/python3", str(Path(__file__).resolve()), "--worker", tx_id,
                         action, "1" if install_recommends else "0", *packages]
                 try:
                     launched = nidus_run(cmd, stdin=subprocess.DEVNULL, timeout=30, kill_group=True)
@@ -256,10 +258,8 @@ def _run_apt(tx_id, action, packages, recommends):
         args = ["-y", "-f", "--no-remove", "install"]
     else:
         args = ["update", "--allow-releaseinfo-change"]
-    prefix = ["/usr/bin/systemd-inhibit", "--what=shutdown:sleep", "--mode=block",
-              "--who=HOMESERVER Package Manager", "--why=Applying Debian package transaction", "--"]
     try:
-        child = subprocess.Popen(prefix + ["/usr/bin/apt-get", *options, *args],
+        child = subprocess.Popen(["/usr/bin/apt-get", *options, *args],
                                  stdin=subprocess.DEVNULL, stdout=None, stderr=None,
                                  env=_environment(), pass_fds=(write_fd,))
         os.close(write_fd)
@@ -285,9 +285,7 @@ def _worker(tx_id, action, recommends, packages):
         with _harmonia_lock(blocking=True):
             _simulate(action, packages, recommends)
             if action == "repair":
-                prefix = ["/usr/bin/systemd-inhibit", "--what=shutdown:sleep", "--mode=block",
-                          "--who=HOMESERVER Package Manager", "--why=Applying Debian package transaction", "--"]
-                proc = subprocess.run(prefix + ["/usr/bin/dpkg", "--force-confdef", "--force-confold", "--configure", "-a"],
+                proc = subprocess.run(["/usr/bin/dpkg", "--force-confdef", "--force-confold", "--configure", "-a"],
                                       stdin=subprocess.DEVNULL, env=_environment(), check=False)
                 if proc.returncode:
                     _update(tx_id, state="failed", exit_code=proc.returncode, error="dpkg-configure-failed")
