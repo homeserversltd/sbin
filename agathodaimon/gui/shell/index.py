@@ -386,7 +386,7 @@ def read_open_gate() -> tuple[bool, bool]:
             valid and isinstance(pin, dict) and pin.get("pin_required") is True)
 
 
-def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
+def run_application(registry: dict[str, Plug], standalone: str | None, initial_plug: str | None = None) -> int:
     Adw, Gio, GLib, Gtk = _gtk()
     from gi.repository import Gdk
 
@@ -396,6 +396,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
             super().__init__(application_id=f"com.homeservers.appliance.settings.{suffix}")
             self.registry = registry
             self.standalone = standalone
+            self.initial_plug = initial_plug
             self.window = None
             self.pin_required = False
 
@@ -679,6 +680,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
             rows: dict[Any, Plug] = {}
 
             first_row = None
+            target_ident = self.initial_plug or START_PLUG
             notifications_row = None
             notification_model_changed = None
             active = {"row": None, "content": None}
@@ -701,7 +703,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
 
                 if plug.ident == NOTIFICATIONS_PLUG:
                     notifications_row = row
-                if first_row is None or plug.ident == START_PLUG:
+                if first_row is None or plug.ident == target_ident:
                     first_row = row
 
             def activate_row(_listing: Any, row: Any) -> None:
@@ -753,7 +755,9 @@ def run_application(registry: dict[str, Plug], standalone: str | None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agathodaimon-gui-settings")
-    parser.add_argument("--standalone-plug", metavar="ID")
+    plug_options = parser.add_mutually_exclusive_group()
+    plug_options.add_argument("--standalone-plug", metavar="ID")
+    plug_options.add_argument("--plug", metavar="ID")
     parser.add_argument("--self-check", action="store_true")
 
     def refuse_arguments() -> int:
@@ -778,7 +782,12 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error(f"unknown plug: {args.standalone_plug}")
             except SystemExit:
                 return refuse_arguments()
-        return run_application(registry, args.standalone_plug)
+        if args.plug is not None and args.plug not in registry:
+            try:
+                parser.error(f"unknown plug: {args.plug}")
+            except SystemExit:
+                return refuse_arguments()
+        return run_application(registry, args.standalone_plug, initial_plug=args.plug)
     except (ImportError, ValueError) as error:
         print(f"agathodaimon-gui-settings: {error}", file=sys.stderr)
         return 1
