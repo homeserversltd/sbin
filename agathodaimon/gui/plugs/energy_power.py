@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import threading
 
-from agathodaimon._nidus.path import appliance_runtime_path
-
 from . import _common
 
 
@@ -14,6 +12,7 @@ _SET_PATH = "/api/v1/settings/energy/set"
 _POWER_BUTTON = [("poweroff", "Shut down"), ("suspend", "Suspend"), ("ignore", "Do nothing")]
 _SCREEN_TIMES = [(0, "Never"), (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"),
                  (1800, "30 minutes"), (3600, "1 hour")]
+_SLEEP_TIMES = [(0, "Never"), (900, "15 minutes"), (1800, "30 minutes"), (3600, "1 hour"), (7200, "2 hours")]
 
 
 def _screen_label(value: int) -> str:
@@ -46,19 +45,20 @@ def build_widget():
         return row, value
 
     screen_readonly, screen_value = value_row("Turn screen off after")
-    sleep = Adw.ActionRow(title="Sleep")
+    sleep = Adw.ComboRow(title="Sleep after", subtitle="Keeps the device reachable on the network when set to Never")
+    sleep_readonly, sleep_value = value_row("Sleep after")
     level, level_value = value_row("Battery level")
     battery, battery_value = value_row("Battery state")
     lid = Adw.ComboRow(title="Lid action")
     combos = {"power_button_action": power_button, "power_profile": profile, "screen_off_seconds": screen,
-              "lid_action": lid}
+              "sleep_seconds": sleep, "lid_action": lid}
     controls = {**combos, "charge_limit": charge_limit}
     # If an edited control becomes unavailable, its refusal still needs a
     # selectable subtitle; an insensitive widget can't receive text selection.
     unavailable = {field: value_row(row.get_title()) for field, row in controls.items()}
     read_status = Adw.ActionRow(title="Reading Energy & Power…", use_markup=False)
     fields_by_row = {row: field for field, row in controls.items()}
-    for row in (power_button, profile, screen, screen_readonly, sleep, level, battery, charge_limit, lid):
+    for row in (power_button, profile, screen, screen_readonly, sleep, sleep_readonly, level, battery, charge_limit, lid):
         row.set_visible(False)
         group.add(row)
         if row in fields_by_row:
@@ -72,8 +72,8 @@ def build_widget():
     values = {}
     busy = False
     last_read = None
-    tv = _common._json(str(appliance_runtime_path("profile"))).get("profile") in {"tv", "hometv"}
-    base_subtitles = {row: row.get_subtitle() for row in (*controls.values(), screen_readonly)}
+    base_subtitles = {row: row.get_subtitle() for row in (*controls.values(), screen_readonly, sleep_readonly)}
+    profile_present = False
     outcomes = {}
 
     def style_subtitle(widget, detail_at):
@@ -93,11 +93,12 @@ def build_widget():
             child = child.get_next_sibling()
 
     def paint_outcome(field):
-        readonly_screen = field == "screen_off_seconds" and screen_readonly.get_visible()
-        row = screen_readonly if readonly_screen else controls[field]
+        readonly_row = {"screen_off_seconds": screen_readonly, "sleep_seconds": sleep_readonly}.get(field)
+        readonly_screen = readonly_row is not None and readonly_row.get_visible()
+        row = readonly_row if readonly_screen else controls[field]
         message, signal, _ = outcomes.get(field, (base_subtitles[row], "", None))
         alternate, alternate_value = unavailable[field]
-        present = field not in {"charge_limit", "lid_action"} or field in values
+        present = (field not in {"charge_limit", "lid_action"} or field in values) and (field != "power_profile" or profile_present)
         needs_alternate = bool(signal) and not readonly_screen and field not in editable and present
         alternate.set_visible(needs_alternate)
         if not readonly_screen:
@@ -142,7 +143,7 @@ def build_widget():
             editable.add(field)
 
     def hydrate(reply):
-        nonlocal values
+        nonlocal values, profile_present
         editable.clear()
         values = reply["values"]
         readonly = reply.get("readonly")
@@ -166,7 +167,8 @@ def build_widget():
         else:
             base_subtitles[profile] = "This setting only affects the processor" if any(item.get("cpu_only") is True for item in offered) else ""
         power_button.set_visible(True)
-        profile.set_visible(True)
+        profile_present = "power_profile" in values or bool(offered)
+        profile.set_visible(profile_present)
 
         seconds = values.get("screen_off_seconds")
         seconds = seconds if type(seconds) is int and seconds >= 0 else None
@@ -181,9 +183,18 @@ def build_widget():
             set_choices("screen_off_seconds", _SCREEN_TIMES, seconds, "Current timeout unavailable",
                         extra_label=_screen_label(seconds) if seconds is not None else None)
 
-        has_battery = "battery_level" in values or "battery_state" in values
-        sleep.set_subtitle("This TV does not sleep" if tv and not has_battery else "Sleep is set by the system")
-        sleep.set_visible(True)
+        seconds = values.get("sleep_seconds")
+        seconds = seconds if type(seconds) is int and seconds >= 0 else None
+        reason = readonly.get("sleep_seconds")
+        reason = reason if isinstance(reason, str) else None
+        sleep.set_visible(not reason)
+        sleep_readonly.set_visible(bool(reason))
+        if reason:
+            base_subtitles[sleep_readonly] = _common._SWAY_ONLY_REASON if reason in _common._SWAY_ONLY_SIGNALS else "Set by the system"
+            sleep_value.set_label(_screen_label(seconds) if seconds is not None else "Unavailable")
+        else:
+            set_choices("sleep_seconds", _SLEEP_TIMES, seconds, "Current timeout unavailable",
+                        extra_label=_screen_label(seconds) if seconds is not None else None)
         level.set_visible("battery_level" in values)
         battery.set_visible("battery_state" in values)
         lid.set_visible("lid_action" in values)

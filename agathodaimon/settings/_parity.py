@@ -138,18 +138,19 @@ def _screen_environment() -> dict[str, str] | None:
 
 def read_energy() -> dict[str, Any]:
     readonly: dict[str, str] = {}
-    screen_off = None
+    screen_off = sleep_sec = None
     if _screen_environment() is not None:
         try:
-            screen_off = screen_idle.read_seconds(_shared.home())
+            screen_off, sleep_sec = screen_idle.read_config(_shared.home())
         except ValueError:
             pass
     else:
         readonly["screen_off_seconds"] = _shared.SWAY_SESSION_UNAVAILABLE
+        readonly["sleep_seconds"] = _shared.SWAY_SESSION_UNAVAILABLE
         if backends._owner_processes("hypridle"):
             screen_off = _hardware.hypridle_screen_off(_shared.home())
     power_key = _logind_action("HandlePowerKey")
-    values: dict[str, Any] = {"screen_off_seconds": screen_off, "sleep_seconds": None,
+    values: dict[str, Any] = {"screen_off_seconds": screen_off, "sleep_seconds": sleep_sec,
                               "power_button_action": power_key if power_key in _POWER_BUTTON_ACTIONS else None}
     battery = _hardware.battery_values()
     if battery:
@@ -512,31 +513,35 @@ def _plan_power_profile(value: Any) -> tuple[str, str] | None:
 
 def _plan_energy_file(field: str, value: Any, environment: dict[str, str] | None,
                       receipt: _shared.Receipt | None, preview: list[dict[str, Any]]) -> _EnergyFile | None:
-    if field == "screen_off_seconds":
+    if field in {"screen_off_seconds", "sleep_seconds"}:
         if environment is None:
             raise ValueError("unsupported:" + _shared.SWAY_SESSION_UNAVAILABLE)
-        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 86400:
-            raise ValueError("invalid:screen_off_seconds")
+        for name, item in value.items():
+            if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item <= 86400:
+                raise ValueError("invalid:" + name)
+        screen_off, sleep_sec = screen_idle.read_config(_shared.home())
+        screen_off = value.get("screen_off_seconds", screen_off)
+        sleep_sec = value.get("sleep_seconds", sleep_sec)
         path = _shared.home() / ".config/sway/screen-idle.json"
-        payload = (json.dumps({"screen_off_seconds": value}) + "\n").encode()
+        payload = (json.dumps({"screen_off_seconds": screen_off, "sleep_seconds": sleep_sec}) + "\n").encode()
         if receipt is None:
             preview.extend([{"write": str(path), "contents": payload.decode(), "dryRun": True},
                             {"argv": ["pkill", "-u", _shared.OWNER_USER, "-x", "swayidle"], "dryRun": True},
-                            {"argv": [_SCREEN_IDLE_LAUNCHER], "dryRun": True, "spawn": value > 0}])
+                            {"argv": [_SCREEN_IDLE_LAUNCHER], "dryRun": True, "spawn": bool(screen_off or sleep_sec)}])
             return
         owner = pwd.getpwnam(_shared.OWNER_USER)
         edit = {"path": path, "candidate": payload, "mode": 0o644,
                 "owner": (owner.pw_name, grp.getgrgid(owner.pw_gid).gr_name)}
 
         def read_screen():
-            seconds = screen_idle.read_seconds(_shared.home())
+            observed_screen, observed_sleep = screen_idle.read_config(_shared.home())
             running = _screen_idle_running(environment)
-            if seconds != value or running != bool(seconds):
+            if (observed_screen, observed_sleep) != (screen_off, sleep_sec) or running != bool(screen_off or sleep_sec):
                 raise ValueError("screen-idle-readback-mismatch")
-            return {"seconds": seconds, "swayidle": running}
+            return {"screen_off_seconds": observed_screen, "sleep_seconds": observed_sleep, "swayidle": running}
 
-        return _EnergyFile(edit, lambda: _restart_screen_idle(value, environment, receipt),
-                           lambda: _restart_screen_idle(screen_idle.read_seconds(_shared.home()), environment, receipt),
+        return _EnergyFile(edit, lambda: _restart_screen_idle(screen_off or sleep_sec, environment, receipt),
+                           lambda: _restart_screen_idle(any(screen_idle.read_config(_shared.home())), environment, receipt),
                            read_screen, reconcile=True)
     if field == "charge_limit":
         enabled = _shared.boolean(value, field)
@@ -621,10 +626,9 @@ def _write_energy(changes: dict[str, Any]) -> dict[str, Any]:
     for field in changes:
         if field in _hardware.SYSTEM_FIELDS:
             raise ValueError("unsupported:system-owned")
-        if field == "sleep_seconds":
-            raise ValueError("energy-idle-consumer-absent")
-    environment = _screen_environment() if "screen_off_seconds" in changes else None
-    if "screen_off_seconds" in changes and environment is None:
+    idle_changes = {field: changes[field] for field in ("screen_off_seconds", "sleep_seconds") if field in changes}
+    environment = _screen_environment() if idle_changes else None
+    if idle_changes and environment is None:
         raise ValueError("unsupported:" + _shared.SWAY_SESSION_UNAVAILABLE)
     preview: list[dict[str, Any]] = []
     dry_run = os.environ.get("CADUCEUS_SETTINGS_DRY_RUN") == "1"
@@ -633,6 +637,10 @@ def _write_energy(changes: dict[str, Any]) -> dict[str, Any]:
     profile = None
     try:
         for field, value in changes.items():
+            if field in idle_changes:
+                if field != next(iter(idle_changes)):
+                    continue
+                value = idle_changes
             if field == "power_profile":
                 profile = _plan_power_profile(value)
                 if dry_run and profile is not None:
