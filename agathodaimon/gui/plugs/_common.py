@@ -773,7 +773,7 @@ class _LiveSlider:
             self._advance()
 
 
-def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, specs: list[dict[str, Any]], *, required_route: str | None = None, mutation_method: str = "PATCH", page: Any = None, on_read: Callable[[dict[str, Any]], None] | None = None) -> Any:
+def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, specs: list[dict[str, Any]], *, required_route: str | None = None, mutation_method: str = "PATCH", page: Any = None, on_read: Callable[[dict[str, Any]], None] | None = None, advanced_title: str = "Advanced", advanced_subtitle: str = "", group_description: Callable[[dict[str, Any]], str] | None = None) -> Any:
     """Build one receipt-backed settings pane over its admitted Caduceus door."""
     import gi
 
@@ -791,6 +791,10 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
     unavailable_rows: dict[str, Any] = {}
     absent_reasons: dict[str, str] = {}
     hidden_absent_fields = {spec["field"] for spec in specs if spec.get("hide_absent") is True}
+    advanced_fields = {spec["field"] for spec in specs if spec.get("advanced")}
+    advanced_expander = Adw.ExpanderRow(title=GLib.markup_escape_text(advanced_title),
+                                       subtitle=GLib.markup_escape_text(advanced_subtitle),
+                                       expanded=False) if advanced_fields else None
     status_generation: dict[str, int] = {}
     getters: dict[str, Any] = {}
     setters: dict[str, Any] = {}
@@ -945,6 +949,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
 
     for spec in specs:
         field = spec["field"]
+        add_row = advanced_expander.add_row if field in advanced_fields else group.add
         status_generation[field] = 0
         absent_reasons[field] = spec.get("absent", "Can't be changed from Settings yet")
         kind = spec.get("kind", "entry")
@@ -1104,14 +1109,14 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
         add_info(row, spec.get("info"))
         rows[field] = row
         set_control_sensitive(field, False)
-        group.add(row)
+        add_row(row)
         if kind == "choice":
             combo = Adw.ComboRow(title=title)
             add_info(combo, spec.get("info"))
             _combo_search(Gtk, Gdk, combo)
             combo.set_visible(False)
             combo.set_sensitive(False)
-            group.add(combo)
+            add_row(combo)
             choices[field] = {"entry": row, "combo": combo, "values": [],
                               "empty_label": spec.get("absent", "No selection")}
         status_row = Adw.ActionRow(focusable=True, activatable=False, selectable=False)
@@ -1128,8 +1133,8 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             unavailable.set_sensitive(False)
         unavailable.set_visible(False)
         unavailable_rows[field] = unavailable
-        group.add(unavailable)
-        group.add(status_row)
+        add_row(unavailable)
+        add_row(status_row)
         if signal:
             static_signals[field] = signal
             show_status(field, "Can't be changed from Settings yet", signal)
@@ -1217,6 +1222,14 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                     state["status"].pop(selected, None)
                     show_status(selected)
             row.connect("changed", on_entry_changed)
+
+    if advanced_expander is not None:
+        group.add(advanced_expander)
+
+    def update_advanced_visibility() -> None:
+        if advanced_expander is not None:
+            advanced_expander.set_visible(any(rows[field].get_visible() or unavailable_rows[field].get_visible()
+                                              or status_rows[field].get_visible() for field in advanced_fields))
 
     def reveal_row(field: str) -> None:
         rows[field].set_visible(True)
@@ -1435,6 +1448,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                             show_saved(field)
         finally:
             state["hydrating"] = False
+        update_advanced_visibility()
         group.set_visible(read_error.get_visible() or any(row.get_visible() for row in rows.values())
                           or any(row.get_visible() for row in unavailable_rows.values())
                           or any(row.get_visible() for row in status_rows.values()))
@@ -1443,6 +1457,8 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
 
     def fail_read(signal: str, settled: set[str]) -> bool:
         nonlocal read_focus_field
+        if group_description is not None:
+            group.set_description("")
         focus = _focus(group)
         for field in lost_replies.keys() & sliders.keys():
             slider = sliders[field]
@@ -1468,6 +1484,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             reveal_row(field)
             if field not in sliders or field not in lost_replies:
                 show_status(field, _UNCONFIRMED, signal)
+        update_advanced_visibility()
         return False
 
     def finish_read(generation: int, receipt: dict[str, Any] | None, error: str | None) -> bool:
@@ -1490,6 +1507,9 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
         try:
             apply_values(receipt["values"], options if isinstance(options, dict) else {},
                          readonly if isinstance(readonly, dict) else {}, awaiting_read - lost_replies.keys())
+            if group_description is not None:
+                desc = group_description(receipt) or ""
+                group.set_description(GLib.markup_escape_text(desc))
         except Exception:
             return fail_read("Caduceus returned an invalid receipt", settled)
         awaiting_read.clear()
