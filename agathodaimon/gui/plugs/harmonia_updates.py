@@ -290,7 +290,7 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
             return None
         if not isinstance(raw_failures, list):
             return None
-        failures: list[dict[str, str]] = []
+        failures: list[dict[str, str | None]] = []
         for failure in raw_failures:
             if not isinstance(failure, dict):
                 return None
@@ -298,7 +298,11 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
             signal = failure.get("signal")
             if not isinstance(module, str) or not isinstance(signal, str):
                 return None
-            failures.append({"module": module, "signal": signal})
+            failures.append({
+                "module": module, "signal": signal,
+                "summary": _text(failure.get("summary")) or None,
+                "detail": _text(failure.get("detail")) or None,
+            })
         normalized.append(
             {
                 "run_id": item["run_id"],
@@ -314,6 +318,19 @@ def _normalise_history(runs: list[Any]) -> list[dict[str, Any]] | None:
         )
     normalized.sort(key=_run_sort_key)
     return normalized
+
+
+def _format_failure_copy_text(finished_at: Any, failure: dict[str, Any]) -> str:
+    lines = []
+    if timestamp := _text(finished_at):
+        lines.append(f"Finished at: {timestamp}")
+    lines.append(f"Module: {failure['module']}")
+    if summary := _text(failure.get("summary")):
+        lines.append(f"Summary: {summary}")
+    if detail := _text(failure.get("detail")):
+        lines.append(f"Detail: {detail}")
+    lines.append(f"Signal: {failure['signal']}")
+    return "\n".join(lines)
 
 
 def _has_history(receipt: Any) -> bool:
@@ -864,6 +881,37 @@ def build_widget() -> Any:
         if had_focus and root is not None and root.get_focus() is None and widget.get_mapped() and widget.is_sensitive():
             widget.grab_focus()
 
+    def append_failure_diagnostics(box: Any, failure: dict[str, Any], *, overview: bool = False) -> None:
+        module = _text(failure["module"]) or "Unknown module"
+        signal = _text(failure["signal"]) or "No signal returned"
+        summary = _text(failure.get("summary"))
+        detail = _text(failure.get("detail"))
+        if overview:
+            module = module[:61].rstrip() + "…" if len(module) > 64 else module
+            text = summary or signal
+            limit = 240 if summary else 180
+            text = text[:limit - 1].rstrip() + "…" if len(text) > limit else text
+        else:
+            text = summary or signal
+        title = Gtk.Label(label=f"{module}: {text}", xalign=0, wrap=True, selectable=True, hexpand=True)
+        title.set_width_chars(1)
+        title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        title.add_css_class("error" if overview else "monospace" if not summary else "heading")
+        box.append(title)
+        if detail:
+            detail_label = Gtk.Label(label=detail, xalign=0, wrap=True, selectable=True, hexpand=True)
+            detail_label.set_width_chars(1)
+            detail_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            detail_label.add_css_class("monospace")
+            box.append(detail_label)
+        if summary:
+            signal_label = Gtk.Label(label=signal, xalign=0, wrap=True, selectable=True, hexpand=True)
+            signal_label.set_width_chars(1)
+            signal_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            signal_label.add_css_class("monospace")
+            signal_label.add_css_class("dim-label")
+            box.append(signal_label)
+
     def render_status() -> None:
         render_update_buttons()
         latest_failed = _latest_run_failed(data["history"]) if data["history_ready"] else None
@@ -926,15 +974,7 @@ def build_widget() -> Any:
             failures = history[0]["failures"]
             if failures:
                 for failure in failures[:3]:
-                    module = _text(failure["module"]) or "Unknown module"
-                    signal = _text(failure["signal"]) or "No signal returned"
-                    if len(module) > 64:
-                        module = module[:61].rstrip() + "…"
-                    if len(signal) > 180:
-                        signal = signal[:177].rstrip() + "…"
-                    label = Gtk.Label(label=f"{module}: {signal}", xalign=0, wrap=True)
-                    label.add_css_class("error")
-                    failure_signals_box.append(label)
+                    append_failure_diagnostics(failure_signals_box, failure, overview=True)
                 if len(failures) > 3:
                     more_label = Gtk.Label(label="Further failure signals are in History.", xalign=0, wrap=True)
                     more_label.add_css_class("dim-label")
@@ -1261,12 +1301,11 @@ def build_widget() -> Any:
                 append_message(card, "No failure signal was returned.", error=True)
             for failure in run["failures"]:
                 failure_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                failure_text = f"{failure['module']}: {failure['signal']}"
-                signal_label = Gtk.Label(label=failure_text, xalign=0, wrap=True, selectable=True, hexpand=True)
-                signal_label.add_css_class("monospace")
-                failure_row.append(signal_label)
+                failure_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
+                append_failure_diagnostics(failure_content, failure)
+                failure_row.append(failure_content)
                 copy_button = Gtk.Button(label="Copy", valign=Gtk.Align.CENTER)
-                clipboard_text = f"{run['finished_at'] or ''} {failure['module']}: {failure['signal']}"
+                clipboard_text = _format_failure_copy_text(run.get("finished_at"), failure)
                 copy_button.connect("clicked", copy_failure, clipboard_text)
                 failure_row.append(copy_button)
                 card.append(failure_row)
