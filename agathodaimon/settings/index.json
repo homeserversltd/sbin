@@ -14,7 +14,8 @@
     "ssh",
     "samba",
     "gtk-settings-shell",
-    "installed-fonts"
+    "installed-fonts",
+    "packages"
   ],
   "sclerite": {
     "name": "all",

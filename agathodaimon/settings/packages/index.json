@@ -1,0 +1,8 @@
+{
+  "children": [
+    "simulate-one-debian-package-transaction-plan",
+    "apply-one-debian-package-transaction-detached",
+    "read-active-debian-package-transaction-status",
+    "refresh-debian-package-catalog-index"
+  ]
+}
