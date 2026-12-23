@@ -17,7 +17,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Callable, Iterator, Mapping
 from urllib.parse import urlsplit
-from urllib.request import Request as UrlRequest, urlopen
+from agathodaimon._caduceus_socket import request_local_caduceus
 
 LOAD_CONTEXT_SCHEMA = "appliance.load.context.v1"
 BENCHMARK_SCHEMA = "caduceus.benchmark.v1"
@@ -268,15 +268,15 @@ def _load_seat(schema_id: str) -> dict[str, Any]:
             return cached
     seat = _load_seat_local(schema_id)
     if seat is None:
-        base = _caduceus_base_url()
-        request = UrlRequest(
-            f"{base}/api/v1/appliance/caduceus-schema-registry/read-one-schema-seat-by-its-id",
-            data=json.dumps({"id": schema_id}).encode("utf-8"),
+        status, _, raw = request_local_caduceus(
+            "/api/v1/appliance/caduceus-schema-registry/read-one-schema-seat-by-its-id",
+            body=json.dumps({"id": schema_id}).encode("utf-8"),
             headers={"Accept": "application/json", "Content-Type": "application/json"},
-            method="POST",
+            method="POST", timeout=2.0, max_bytes=64 * 1024 + 1,
+            url_override=os.environ.get("CADUCEUS_URL"),
         )
-        with urlopen(request, timeout=2.0) as response:
-            raw = response.read(64 * 1024 + 1)
+        if not 200 <= status < 300:
+            raise ValueError("schema-seat-request-refused")
         if len(raw) > 64 * 1024:
             raise ValueError("schema-seat-too-large")
         answer = json.loads(raw.decode("utf-8"))

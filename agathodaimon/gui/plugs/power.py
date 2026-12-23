@@ -1,52 +1,27 @@
 """Power controls in the Settings sidebar header."""
 from __future__ import annotations
 
-import ipaddress
 import json
-import urllib.error
-import urllib.parse
-import urllib.request
+from http.client import HTTPException
 from typing import Any
 
 from agathodaimon.gui.plugs._attendance import GATE
-from agathodaimon.gui.plugs._common import CADUCEUS_URL, _background, _receipt_ok, _refusal_signal
+from agathodaimon.gui.plugs import _common
+from agathodaimon.gui.plugs._common import _background, _receipt_ok, _refusal_signal
 
 PLUG = None
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str,
-                         headers: Any, newurl: str) -> None:
-        return None
-
-
 def _post(verb: str, pin: str | None = None) -> dict[str, Any]:
     try:
-        url = urllib.parse.urlsplit(CADUCEUS_URL)
-        try:
-            local = url.hostname == "localhost" or ipaddress.ip_address(url.hostname or "").is_loopback
-        except ValueError:
-            local = False
-        if url.scheme != "http" or not local or url.username is not None or url.password is not None:
-            raise RuntimeError("Caduceus must be on this device")
         data = json.dumps({"flags": {"exousia": {"pin": pin}}} if pin is not None else {}).encode("utf-8")
     finally:
         pin = None
-    request = urllib.request.Request(
-        CADUCEUS_URL + "/api/v1/appliance/power/" + verb,
-        data=data, headers={"Content-Type": "application/json", **GATE.headers()}, method="POST",
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
-        try:
-            response = opener.open(request, timeout=30)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            status = response.code
-            raw = response.read(256 * 1024)
+        status, _, raw = _common._local_request("/api/v1/appliance/power/" + verb,
+            method="POST", body=data, headers={"Content-Type": "application/json", **GATE.headers()}, timeout=30)
         receipt = json.loads(raw)
-    except (OSError, ValueError, UnicodeDecodeError) as error:
+    except (OSError, HTTPException, ValueError, UnicodeDecodeError) as error:
         raise RuntimeError("Caduceus is unavailable or returned an unreadable response") from error
     if not isinstance(receipt, dict):
         raise RuntimeError("Caduceus returned an invalid receipt")

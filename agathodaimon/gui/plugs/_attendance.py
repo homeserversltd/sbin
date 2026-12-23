@@ -1,16 +1,14 @@
 """The settings window's shared Caduceus document and attendance."""
 from __future__ import annotations
 
-import ipaddress
 import json
 import threading
-import urllib.error
-import urllib.parse
-import urllib.request
 import uuid
+from http.client import HTTPException
 from typing import Any, Callable
 
-from ._common import CADUCEUS_URL, _receipt_ok, _refusal_signal
+from . import _common
+from ._common import _receipt_ok, _refusal_signal
 
 PIN_REFUSALS = frozenset({
     "exousia-pin-required", "exousia-pin-wrong", "caduceus-attendance-not-current",
@@ -33,24 +31,11 @@ class _Attendance:
         return headers
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        host = urllib.parse.urlsplit(CADUCEUS_URL).hostname or ""
         try:
-            loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback:
-            raise RuntimeError("PIN can only be sent to local Caduceus")
-        request = urllib.request.Request(CADUCEUS_URL + path, data=json.dumps(payload).encode("utf-8"),
-                                         headers={"Content-Type": "application/json"}, method="POST")
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            try:
-                response = opener.open(request, timeout=30)
-            except urllib.error.HTTPError as error:
-                response = error
-            with response:
-                receipt = json.loads(response.read(256 * 1024))
-        except (OSError, ValueError, UnicodeDecodeError) as error:
+            _, _, raw = _common._local_request(path, method="POST", body=json.dumps(payload).encode("utf-8"),
+                                               headers={"Content-Type": "application/json", **self.headers()}, timeout=30)
+            receipt = json.loads(raw)
+        except (OSError, HTTPException, ValueError, UnicodeDecodeError) as error:
             raise RuntimeError("Caduceus is unavailable or returned an unreadable response") from error
         if not isinstance(receipt, dict):
             raise RuntimeError("Caduceus returned an invalid response")

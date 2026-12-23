@@ -7,27 +7,32 @@ import math
 import os
 import subprocess
 import threading
-import urllib.error
-import urllib.request
 import uuid
 from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Callable
 
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._caduceus_socket import open_local_caduceus_connection, request_local_caduceus
 
 def _caduceus_url() -> str:
-    configured = os.environ.get("CADUCEUS_URL")
-    if configured:
-        return configured.rstrip("/")
-    try:
-        from agathodaimon._load_trace import _caduceus_base_url
-        return _caduceus_base_url()
-    except (OSError, ValueError, KeyError, TypeError):
-        return "http://127.0.0.1:3014"
+    return os.environ.get("CADUCEUS_URL") or ""
 
 
 CADUCEUS_URL = _caduceus_url()
+
+
+def _local_url_override() -> str | None:
+    value = CADUCEUS_URL or os.environ.get("CADUCEUS_URL")
+    return None if not value or value == "unix:///run/caduceus/staff.sock" else value
+
+
+def _local_connection(timeout: float = 30):
+    return open_local_caduceus_connection(timeout=timeout, url_override=_local_url_override())
+
+
+def _local_request(path: str, **kwargs):
+    return request_local_caduceus(path, url_override=_local_url_override(), **kwargs)
 
 
 def _read(path: str) -> str:
@@ -116,22 +121,17 @@ def _request(path: str, method: str = 'GET', payload: dict[str, Any] | None = No
     try:
         data = json.dumps(_staff_envelope(path, payload)).encode('utf-8')
         request_headers = {'Content-Type': 'application/json', **GATE.headers(), **(headers or {})}
-        request = urllib.request.Request(CADUCEUS_URL + path, data=data, headers=request_headers, method=method)
-        try:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(request, timeout=30) as response:
-                raw = response.read(256 * 1024)
-        except urllib.error.HTTPError as error:
-            if 400 <= error.code < 500:
-                refused = f'Caduceus refused with HTTP {error.code}'
-            with error:
-                raw = error.read(256 * 1024)
+        status, _, raw = _local_request(path, method=method, body=data, headers=request_headers, timeout=30)
+        if 400 <= status < 500:
+            refused = f'Caduceus refused with HTTP {status}'
         try:
             value = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise RuntimeError('Caduceus returned an unreadable receipt') from error
         if not isinstance(value, dict):
             raise RuntimeError('Caduceus returned an invalid receipt')
+        if not 200 <= status < 300 and _receipt_ok(value):
+            raise _HTTPRefusal(f'Caduceus refused with HTTP {status}')
         if refused is not None and (_receipt_ok(value) or not _refusal_signal(value)):
             raise RuntimeError(refused)
         return value
@@ -152,18 +152,12 @@ def _direct_request(path: str, method: str = "GET", payload: dict[str, Any] | No
 
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {**GATE.headers(), **({"Content-Type": "application/json"} if data is not None else {})}
-    request = urllib.request.Request(CADUCEUS_URL + path, data=data, headers=headers, method=method)
     try:
-        try:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(request, timeout=timeout) as response:
-                raw = response.read(256 * 1024)
-        except urllib.error.HTTPError as error:
-            if method == "GET":
-                raise RuntimeError("Caduceus read refused") from error
-            raw = error.read(256 * 1024)
+        status, _, raw = _local_request(path, method=method, body=data, headers=headers, timeout=timeout)
+        if status >= 300 and method == "GET":
+            raise RuntimeError("Caduceus read refused")
         value = json.loads(raw)
-    except (OSError, urllib.error.URLError, ValueError, UnicodeDecodeError) as error:
+    except (OSError, HTTPException, ValueError, UnicodeDecodeError) as error:
         raise RuntimeError("Caduceus is unavailable or returned an unreadable response") from error
     if not isinstance(value, dict):
         raise RuntimeError("Caduceus returned an invalid response")
@@ -200,22 +194,11 @@ def _settings_request(path: str, payload: dict[str, Any], timeout: float = 30) -
     try:
         data = json.dumps(payload).encode('utf-8')
         request_headers = {'Content-Type': 'application/json', **GATE.headers()}
-        request = urllib.request.Request(CADUCEUS_URL + path, data=data, headers=request_headers, method='POST')
-        status = 200
-        refusal_header = ''
-        try:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(request, timeout=timeout) as response:
-                status = response.status
-                refusal_header = response.headers.get('x-caduceus-refusal', '')
-                raw = response.read(256 * 1024)
-        except urllib.error.HTTPError as error:
-            status = error.code
-            refusal_header = error.headers.get('x-caduceus-refusal', '') if error.headers else ''
-            if 400 <= status < 500:
-                refused = f'Caduceus refused with HTTP {status}'
-            with error:
-                raw = error.read(256 * 1024)
+        status, response_headers, raw = _local_request(path, method='POST', body=data,
+                                                        headers=request_headers, timeout=timeout)
+        refusal_header = response_headers.get('x-caduceus-refusal', '')
+        if 400 <= status < 500:
+            refused = f'Caduceus refused with HTTP {status}'
         try:
             value = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:

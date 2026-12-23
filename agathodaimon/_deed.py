@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 import json
 import re
 import sys
-from urllib.parse import urlsplit
-from urllib.request import Request, ProxyHandler, HTTPRedirectHandler, build_opener
+import os
 
+from agathodaimon._caduceus_socket import request_local_caduceus
 from agathodaimon._envelope import appliance_runtime_path
 
 
@@ -27,11 +27,6 @@ def debug_scope(enabled: bool):
         _debug = previous
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def send(organ: str, verb: str, ok: bool, *, target: str = "", duration_ms: int = 0,
          signal: str = "operation-failed", outcome: str | None = None,
          stages: list | None = None, counts: dict | None = None,
@@ -46,11 +41,6 @@ def send(organ: str, verb: str, ok: bool, *, target: str = "", duration_ms: int 
             not (c.isascii() and (c.isalnum() or c in "-_.")) for c in target
         ):
             raise ValueError("invalid deed target")
-        config = json.loads(appliance_runtime_path("config").read_text(encoding="utf-8"))
-        bind = config["caduceus"]["bind"]
-        parsed = urlsplit(bind if "://" in bind else "http://" + bind)
-        if parsed.username is not None or parsed.password is not None or parsed.port is None:
-            raise ValueError("invalid caduceus bind")
         try:
             profile = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
             body_id = profile.get("body_id") or profile.get("bodyId") or profile.get("profile") or "unknown-body"
@@ -114,11 +104,12 @@ def send(organ: str, verb: str, ok: bool, *, target: str = "", duration_ms: int 
         if _debug and len(data) + len(mark) < 1024:
             # Mark the already-bounded JSON object without dropping a field.
             data = data[:-1] + mark + b"}"
-        request = Request(f"http://127.0.0.1:{parsed.port}/api/v1/appliance/hyalos-appliance-log/add-one-schema-stamped-channel-event-to-the-appliance-log-by-appending-it", data=data,
-                          headers={"Content-Type": "application/json"}, method="POST")
-        with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=2) as response:
-            if not 200 <= response.status < 300:
-                raise OSError("door rejected deed")
+        status, _, _ = request_local_caduceus(
+            "/api/v1/appliance/hyalos-appliance-log/add-one-schema-stamped-channel-event-to-the-appliance-log-by-appending-it",
+            method="POST", body=data, headers={"Content-Type": "application/json"}, timeout=2.0,
+            url_override=os.environ.get("CADUCEUS_URL"))
+        if not 200 <= status < 300:
+            raise OSError("door rejected deed")
         return True
     except Exception:
         try:

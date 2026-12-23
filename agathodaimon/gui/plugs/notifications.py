@@ -5,6 +5,7 @@ import json
 import re
 
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 import threading
 import urllib.error
 import urllib.request
@@ -15,7 +16,7 @@ from agathodaimon.carapace import normalize_profile
 from ._attendance import GATE, PIN_REFUSALS
 from ._backup_pair import choose_drive
 from . import _common
-from ._common import CADUCEUS_URL, _receipt_ok, _refusal_signal, build_settings_widget
+from ._common import _receipt_ok, _refusal_signal, build_settings_widget
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
 _PENDING_NOTIFICATIONS_DOOR = (
@@ -80,20 +81,22 @@ def _fold(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return folded
 
 
-def _get_json(path: str, base: str = CADUCEUS_URL) -> tuple[int, dict[str, Any] | None]:
-    request = urllib.request.Request(base + path, headers={"Accept": "application/json"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        response = opener.open(request, timeout=4)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        status = response.code
-        # Older profiles can answer an absent door with an HTML 404.
-        if status in (404, 405, 501):
-            return status, None
-        limit = 16 * 1024 * 1024 if path == "/api/v1/ruyi" else 256 * 1024
-        raw = response.read(limit + 1)
+def _get_json(path: str, base: str | None = None) -> tuple[int, dict[str, Any] | None]:
+    limit = 16 * 1024 * 1024 if path == "/api/v1/ruyi" else 256 * 1024
+    if base is None:
+        status, _, raw = _common._local_request(path, headers={"Accept": "application/json"}, timeout=4, max_bytes=limit + 1)
+    else:
+        request = urllib.request.Request(base + path, headers={"Accept": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            response = opener.open(request, timeout=4)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            status = response.code
+            raw = response.read(limit + 1)
+    if status in (404, 405, 501):
+        return status, None
     if len(raw) > limit:
         raise ValueError("response too large")
     value = json.loads(raw)
@@ -102,20 +105,11 @@ def _get_json(path: str, base: str = CADUCEUS_URL) -> tuple[int, dict[str, Any] 
     return status, value
 
 
-def _post_json(path: str, payload: dict[str, Any], base: str = CADUCEUS_URL) -> tuple[int, dict[str, Any] | None]:
-    request = urllib.request.Request(
-        base + path, data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        response = opener.open(request, timeout=4)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        status = response.code
-        if status in (404, 405, 501):
-            return status, None
-        raw = response.read(256 * 1024 + 1)
+def _post_json(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any] | None]:
+    status, _, raw = _common._local_request(path, method="POST", body=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"}, timeout=4, max_bytes=256 * 1024 + 1)
+    if status in (404, 405, 501):
+        return status, None
     if len(raw) > 256 * 1024:
         raise ValueError("response too large")
     value = json.loads(raw)
@@ -148,13 +142,13 @@ def _refusal(value: dict[str, Any]) -> str:
 
 def _own_mac() -> str:
     try:
-        status, receipt = _post_json(_SEAT_IDENTITY_DOOR, {"seat": "1"}, CADUCEUS_URL)
+        status, receipt = _post_json(_SEAT_IDENTITY_DOOR, {"seat": "1"})
         if status != 200 or not receipt or receipt.get("ok") is not True or receipt.get("service") != "caduceus":
             return ""
         seat = receipt.get("seat")
         mac = seat.get("mac") if isinstance(seat, dict) else None
         return mac if isinstance(mac, str) and re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac) else ""
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, HTTPException, ValueError, urllib.error.URLError):
         return ""
 
 
@@ -240,7 +234,7 @@ def _read_notifications_model() -> dict[str, Any]:
         count = sum(isinstance(item, dict) and item.get("state") == "pending" for item in values)
         model.update(state="ready" if items else "empty", pending_count=count, notifications=_fold(items),
                      message="" if items else "No household notifications.")
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, HTTPException, ValueError, urllib.error.URLError):
         pass
     return model
 
@@ -349,7 +343,7 @@ def _read_trust() -> dict[str, Any] | None:
             trust.update(state="accept", message="Accept HomeServer trust on this device.")
         else:
             trust.update(state="trusted", message="Trusted")
-    except (OSError, ValueError, TypeError, urllib.error.URLError):
+    except (OSError, HTTPException, ValueError, TypeError, urllib.error.URLError):
         pass
     return trust
 
@@ -365,18 +359,11 @@ def read_model() -> dict[str, Any]:
 
 def _trust_fetch(server: str, renew: bool, prompt: Callable[[], str | None]) -> str:
     def post() -> tuple[int, dict[str, Any]]:
-        request = urllib.request.Request(
-            CADUCEUS_URL + "/api/v1/network/house-ca/install-the-house-ca-trust-bundle-fetched-from-a-named-peer-by-its-server",
-            data=json.dumps({"server": server, "platform": "linux", "renew": renew}).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()}, method="POST")
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            response = opener.open(request, timeout=330)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            status = response.code
-            raw = response.read(256 * 1024 + 1)
+        status, _, raw = _common._local_request(
+            "/api/v1/network/house-ca/install-the-house-ca-trust-bundle-fetched-from-a-named-peer-by-its-server",
+            body=json.dumps({"server": server, "platform": "linux", "renew": renew}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()},
+            method="POST", timeout=330, max_bytes=256 * 1024 + 1)
         if len(raw) > 256 * 1024:
             raise ValueError("response too large")
         receipt = json.loads(raw)
@@ -393,7 +380,7 @@ def _trust_fetch(server: str, renew: bool, prompt: Callable[[], str | None]) -> 
             return "Could not update trust: " + signal.replace("-", " ").replace("_", " ") + "."
     except RuntimeError as error:
         return str(error)
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, HTTPException, ValueError, urllib.error.URLError):
         pass
     return "Could not update HomeServer trust. Try again."
 
@@ -435,17 +422,8 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
         data = json.dumps({"id": ident, "verb": verb, "fields": {}}).encode("utf-8")
 
     def post() -> tuple[int, dict[str, Any]]:
-        request = urllib.request.Request(
-            CADUCEUS_URL + path, data=data, method="POST",
+        status, _, raw = _common._local_request(path, body=data, method="POST", timeout=120,
             headers={"Content-Type": "application/json", "Accept": "application/json", **GATE.headers()})
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            response = opener.open(request, timeout=120)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            status = response.code
-            raw = response.read(256 * 1024)
         try:
             value = json.loads(raw)
         except (UnicodeDecodeError, ValueError) as error:

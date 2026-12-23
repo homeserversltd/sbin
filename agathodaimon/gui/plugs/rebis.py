@@ -1,10 +1,8 @@
 """HomeTV posture and Tailscale controls through the Settings attendance."""
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
-from urllib.parse import urlsplit
 
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
@@ -44,14 +42,6 @@ _REFUSALS = {
 
 
 def _request(path, payload):
-    url = urlsplit(_common.CADUCEUS_URL)
-    try:
-        local = url.hostname == "localhost" or ipaddress.ip_address(url.hostname or "").is_loopback
-    except ValueError:
-        local = False
-    if (url.scheme != "http" or not local or url.username is not None or url.password is not None
-            or url.path or url.query or url.fragment):
-        raise RuntimeError("Caduceus must be on this device")
     return _common._settings_request(path, payload, timeout=45 if path in (_UP, _DOWN, _AUTHKEY) else 30)
 
 

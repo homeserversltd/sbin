@@ -1,13 +1,11 @@
 """Folder copies and backup-drive pairing in the appliance settings shell."""
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import threading
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from http.client import HTTPException
 from typing import Any, Callable, TypeGuard
-from urllib.parse import urlsplit
 
 from agathodaimon._envelope import wipe_bytes
 
@@ -322,14 +320,7 @@ def _link_refusal(signal: str) -> str:
 def _link_home(pin: str) -> str:
     """Send the PIN once to local Caduceus, with no proxy or redirect."""
     try:
-        url = urlsplit(_common.CADUCEUS_URL)
-        host = url.hostname or ""
-        if (url.scheme not in ("http", "https") or url.username is not None or url.password is not None
-                or url.path not in ("", "/") or url.query or url.fragment
-                or not (host == "localhost" or ipaddress.ip_address(host).is_loopback)):
-            return _LINK_UNCONFIRMED
-        connect = HTTPSConnection if url.scheme == "https" else HTTPConnection
-        connection = connect(host, url.port, timeout=40)
+        connection = _common._local_connection(timeout=40)
         try:
             body = bytearray(json.dumps({"flags": {"inlet": {"pin": pin}}}), "ascii")
             pin = ""
@@ -356,21 +347,14 @@ def _link_home(pin: str) -> str:
 def _unlock_drive(device: str, password: str | None, prompt_pin: Callable[[], str | None]) -> tuple[bool, str]:
     """Send the secret only to local Caduceus, without redirects or proxying."""
     try:
-        url = urlsplit(_common.CADUCEUS_URL)
-        host = url.hostname or ""
-        if (url.scheme not in ("http", "https") or url.username is not None or url.password is not None
-                or url.path not in ("", "/") or url.query or url.fragment
-                or not (host == "localhost" or ipaddress.ip_address(host).is_loopback)):
-            return False, "backup-drive-unlock-unavailable"
-        connect = HTTPSConnection if url.scheme == "https" else HTTPConnection
         for attempt in range(2):
-            fields = {"device": device}
-            if password is not None:
-                fields["passphrase"] = password
-            body = bytearray(json.dumps(fields), "utf-8")
-            fields.clear()
-            connection = connect(host, url.port, timeout=240)
+            connection = _common._local_connection(timeout=240)
             try:
+                fields = {"device": device}
+                if password is not None:
+                    fields["passphrase"] = password
+                body = bytearray(json.dumps(fields), "utf-8")
+                fields.clear()
                 try:
                     connection.request("POST", UNLOCK_DOOR, body=body,
                                        headers={"Content-Type": "application/json", **GATE.headers()})

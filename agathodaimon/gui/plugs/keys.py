@@ -1,14 +1,12 @@
 """Manage user keys without reading values, and change the admin password locally."""
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import unicodedata
 from functools import partial
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from http.client import HTTPException
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
 from . import _common
 from ._attendance import ATTENDANCE_REFUSALS, GATE
@@ -38,14 +36,7 @@ def _post(path: str, payload: dict[str, Any], timeout: int) -> tuple[bool, dict[
     # Use the shell's endpoint and attendance, but never follow a redirect
     # or send either a value or an attendance header through a proxy.
     try:
-        url = urlsplit(_common.CADUCEUS_URL)
-        host = "127.0.0.1" if url.hostname == "localhost" else url.hostname
-        if (url.scheme not in ("http", "https") or host is None
-                or not ipaddress.ip_address(host).is_loopback or url.username is not None
-                or url.path not in ("", "/") or url.query or url.fragment):
-            return False, {}
-        connect = HTTPSConnection if url.scheme == "https" else HTTPConnection
-        connection = connect(host, url.port, timeout=timeout)
+        connection = _common._local_connection(timeout=timeout)
         try:
             connection.request("POST", path, json.dumps(payload).encode("utf-8"),
                                {"Content-Type": "application/json", **GATE.headers()})
