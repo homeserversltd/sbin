@@ -19,7 +19,7 @@ def _is_hometv():
     return isinstance(profile, dict) and normalize_profile(profile.get("profile")) == "hometv"
 
 
-PLUG = ({"id": "rebis", "title": "Rebis", "icon": "security-high-symbolic", "order": 45, "parent": None}
+PLUG = ({"id": "rebis", "title": "Network Privacy", "icon": "security-high-symbolic", "order": 45, "parent": None}
         if _is_hometv() else None)
 
 _STATUS = "/api/v1/network/rebis/status"
@@ -29,15 +29,15 @@ _UP = "/api/v1/network/tailscaled/on-the-tailscaled-link-and-offer-the-home-netw
 _DOWN = "/api/v1/network/tailscaled/off-the-tailscaled-link"
 _AUTHKEY = "/api/v1/network/tailscaled/connect-the-tailscaled-link-to-the-tailnet-with-an-auth-key-read-from-stdin"
 _POSTURES = {
-    "open-home": ("Direct (Open Home)", "Direct routing is a selection, not an assurance of trust."),
-    "armored-wild": ("Sealed · Fail-Closed (Armored)", "Hardened fail-closed posture through the declared membrane."),
+    "open-home": ("Normal", "Connects straight to the internet, like most devices. Best for everyday streaming at home."),
+    "armored-wild": ("Private", "Sends everything through your private Tailscale network. If that connection drops, the TV goes offline rather than connecting unprotected."),
 }
-_CONNECTIONS = {"connected": "Connected", "needs-login": "Needs Login", "disconnected": "Disconnected"}
+_CONNECTIONS = {"connected": "Connected", "needs-login": "Sign-in needed", "disconnected": "Not connected"}
 _REFUSALS = {
-    "rebis-binary-missing": "Rebis is not installed on this device.",
-    "rebis-tailscale-not-running": "Tailscale is not running. Use Connect in the Tailscale section below, then try again.",
-    "exousia-pin-not-yet-provisioned": "Set up the appliance PIN in Settings, then try again.",
-    "tailscale-authkey-pattern-refused": "Enter a valid Tailscale auth key, then try again.",
+    "rebis-binary-missing": "Private mode isn't installed on this TV yet.",
+    "rebis-tailscale-not-running": "Private mode needs Tailscale. Tap Connect in the Tailscale section below, then try again.",
+    "exousia-pin-not-yet-provisioned": "Set your appliance PIN in Settings first, then try again.",
+    "tailscale-authkey-pattern-refused": "That doesn't look like a Tailscale key. Keys start with \"tskey-\". Check it and try again.",
 }
 
 
@@ -55,38 +55,35 @@ def build_widget():
     from gi.repository import Adw, Gio, GLib, Gtk
 
     page = _common._page(Adw, PLUG)
-    posture_group = _common._group(Adw, page, "Posture")
-    posture = Adw.ActionRow(title="Network posture", subtitle="Reading…")
-    boot = Adw.ActionRow(title="Boot / last cast", subtitle="Reading…")
-    selected_row = Adw.ActionRow(title="Selected posture", subtitle="Not selected in this window")
+    posture_group = _common._group(Adw, page, "How this TV connects")
+    posture = Adw.ActionRow(title="Checking connection…")
     direct_row = Adw.ActionRow(title=_POSTURES["open-home"][0], subtitle=_POSTURES["open-home"][1])
     sealed_row = Adw.ActionRow(title=_POSTURES["armored-wild"][0], subtitle=_POSTURES["armored-wild"][1])
-    direct = Gtk.Button(label="Select", valign=Gtk.Align.CENTER)
-    sealed = Gtk.Button(label="Select", valign=Gtk.Align.CENTER)
+    direct = Gtk.Button(label="Switch", valign=Gtk.Align.CENTER)
+    sealed = Gtk.Button(label="Switch", valign=Gtk.Align.CENTER)
     direct_row.add_suffix(direct)
     sealed_row.add_suffix(sealed)
-    posture_actions = Adw.ActionRow(title="Posture status")
-    refresh = Gtk.Button(label="Refresh", valign=Gtk.Align.CENTER)
-    posture_actions.add_suffix(refresh)
-    for row in (posture, selected_row, direct_row, sealed_row, boot, posture_actions):
+    refresh = Gtk.Button(label="Check again", valign=Gtk.Align.CENTER)
+    posture.add_suffix(refresh)
+    for row in (posture, direct_row, sealed_row):
         posture_group.add(row)
 
-    tailscale_group = _common._group(Adw, page, "Tailscale")
+    tailscale_group = _common._group(Adw, page, "Tailscale (private network)")
     connection = Adw.ActionRow(title="Status", subtitle="Reading…")
-    tailnet = Adw.ActionRow(title="Tailnet", use_markup=False, visible=False)
-    ip = Adw.ActionRow(title="Tailscale IP", use_markup=False, visible=False)
-    login = Adw.ActionRow(title="Login URL", use_markup=False, subtitle_selectable=True, visible=False)
+    tailnet = Adw.ActionRow(title="Network name", use_markup=False, visible=False)
+    ip = Adw.ActionRow(title="Private address", use_markup=False, visible=False)
+    login = Adw.ActionRow(title="Sign-in link", use_markup=False, subtitle_selectable=True, visible=False)
     open_url = Gtk.Button(label="Open in Browser", valign=Gtk.Align.CENTER, sensitive=False)
     copy_url = Gtk.Button(label="Copy URL", valign=Gtk.Align.CENTER, sensitive=False)
     login.add_suffix(open_url)
     login.add_suffix(copy_url)
-    tailscale_actions = Adw.ActionRow(title="Tailscale actions")
+    tailscale_actions = Adw.ActionRow(title="")
     connect = Gtk.Button(label="Connect", valign=Gtk.Align.CENTER)
     disconnect = Gtk.Button(label="Disconnect", valign=Gtk.Align.CENTER)
-    authkey = Gtk.Button(label="Set Auth Key…", valign=Gtk.Align.CENTER)
-    reauth = Adw.ExpanderRow(title="Re-authenticate", visible=False, expanded=False)
-    reauth_row = Adw.ActionRow(title="Auth Key")
-    reauth_key = Gtk.Button(label="Set Auth Key…", valign=Gtk.Align.CENTER)
+    authkey = Gtk.Button(label="Enter sign-in key…", valign=Gtk.Align.CENTER)
+    reauth = Adw.ExpanderRow(title="Sign in again", visible=False, expanded=False)
+    reauth_row = Adw.ActionRow(title="Sign-in key")
+    reauth_key = Gtk.Button(label="Enter sign-in key…", valign=Gtk.Align.CENTER)
     reauth_row.add_suffix(reauth_key)
     reauth.add_row(reauth_row)
     for button in (connect, disconnect, authkey):
@@ -95,6 +92,7 @@ def build_widget():
         tailscale_group.add(row)
 
     pending = 0
+    pending_target = None
     current = None
     tail_state = None
     current_url = None
@@ -102,7 +100,7 @@ def build_widget():
 
     def controls():
         for target, button in (("open-home", direct), ("armored-wild", sealed)):
-            button.set_label("Active" if current == target else "Select")
+            button.set_label("Switching…" if pending_target == target else "✓ In use" if current == target else "Switch")
             button.set_sensitive(not pending and current is not None and current != target)
         refresh.set_sensitive(not pending)
         connect.set_sensitive(not pending and tail_state != "connected")
@@ -134,8 +132,10 @@ def build_widget():
         def finished(reply, error):
             nonlocal pending
             pending -= 1
-            done(reply or {}, error is None and _common._receipt_ok(reply or {}))
-            controls()
+            try:
+                done(reply or {}, error is None and _common._receipt_ok(reply or {}))
+            finally:
+                controls()
             return False
 
         def work():
@@ -155,42 +155,35 @@ def build_widget():
         if not isinstance(name, str) or name not in _POSTURES:
             return False
         current = name
-        title, description = _POSTURES[name]
-        posture.set_title("Last receipted posture")
-        posture.set_subtitle(f"{title} · {description}")
+        title = _POSTURES[name][0]
+        replay = final.get("replayNeeded")
+        persistence = ("Restores on next restart" if replay else "Stays on after restart") if isinstance(replay, bool) else "Check again for restart status"
+        posture.set_title("Connection mode")
+        posture.set_subtitle(f"{title} · {persistence}")
         return True
 
     def clear_posture(message):
         nonlocal current
         current = None
-        posture.set_title("Network posture")
+        posture.set_title("Connection mode")
         posture.set_subtitle(message)
-        boot.set_subtitle("Refresh to read")
 
     def posture_read(reply, ok):
         final = reply.get("final")
         if not ok or not show_posture(final):
-            clear_posture("Rebis status is unavailable. Try Refresh.")
+            clear_posture("Connection mode is unavailable. Tap Check again.")
             return
-        last = final.get("lastPosture")
-        last_label = _POSTURES[last][0] if isinstance(last, str) and last in _POSTURES else "Not recorded"
-        replay = final.get("replayNeeded")
-        boot_label = "Unknown"
-        if isinstance(replay, bool):
-            boot_label = "Replay needed" if replay else "No replay needed"
-        boot.set_subtitle(f"{boot_label} · {last_label}")
 
     def posture_changed(reply, ok):
         if ok and show_posture(reply.get("final")):
-            boot.set_subtitle("Refresh to read")
             return
         signal = _common._refusal_signal(reply)
         if reply.get("mutationPerformed") is False:
             show_posture(reply.get("final"))
         elif signal not in ATTENDANCE_REFUSALS:
-            clear_posture("Unknown — refresh to read")
-        alert("Couldn't change Rebis posture", signal,
-              "Rebis did not confirm the change. Refresh to see the current posture.")
+            clear_posture("Unknown — tap Check again")
+        alert("Couldn't switch modes", signal,
+              "The TV didn't confirm the change. Tap Check again to see which mode it's in.")
 
     def show_connection(state, message, details=None, login_url=None):
         nonlocal tail_state, current_url
@@ -202,7 +195,7 @@ def build_widget():
         for row, value, visible, missing in (
             (tailnet, details.get("tailnet"), state == "connected", "Not reported"),
             (ip, details.get("ip"), state == "connected", "Not reported"),
-            (login, current_url, state == "needs-login" or (state != "connected" and bool(current_url)), "No URL reported. Choose Connect to try again."),
+            (login, current_url, state == "needs-login" or (state != "connected" and bool(current_url)), "No sign-in link reported. Choose Connect to try again."),
         ):
             row.set_subtitle((value if isinstance(value, str) and value else missing) if visible else "")
             row.set_visible(visible)
@@ -212,7 +205,7 @@ def build_widget():
         try:
             Gio.AppInfo.launch_default_for_uri_finish(result)
         except GLib.Error:
-            alert("Couldn't open browser", None, "Open the login URL on another device.")
+            alert("Couldn't open browser", None, "Open the sign-in link on another device.")
 
     def open_login(_button):
         if current_url:
@@ -242,7 +235,7 @@ def build_widget():
 
     def tailscale_read(reply, ok):
         if not ok or not show_tailscale(reply):
-            show_connection(None, "Tailscale status is unavailable. Try Refresh.")
+            show_connection(None, "Tailscale status is unavailable. Tap Check again.")
 
     def tailscale_action(path, heading, payload=None):
         if pending:
@@ -253,19 +246,19 @@ def build_widget():
             if ok and observed:
                 return
             if not observed and reply.get("mutationPerformed") is not False:
-                show_connection(None, "Unknown — refresh to read")
+                show_connection(None, "Unknown — tap Check again")
             alert(heading, _common._refusal_signal(reply),
-                  "Tailscale did not confirm the action. Refresh to see the current connection.")
+                  "Tailscale did not confirm the action. Tap Check again to see the current connection.")
 
         ask(path, done, payload)
 
     def set_key(_button):
         if pending:
             return
-        entry = Gtk.PasswordEntry(placeholder_text="Tailscale auth key", enable_undo=False, show_peek_icon=False)
-        dialog = Adw.AlertDialog(heading="Set Tailscale Auth Key", extra_child=entry)
+        entry = Gtk.PasswordEntry(placeholder_text="tskey-...", enable_undo=False, show_peek_icon=False)
+        dialog = Adw.AlertDialog(heading="Enter Tailscale sign-in key", extra_child=entry)
         dialog.add_response("cancel", "Cancel")
-        dialog.add_response("set", "Set Auth Key")
+        dialog.add_response("set", "Save key")
         dialog.set_response_appearance("set", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_response_enabled("set", False)
         dialog.set_default_response("set")
@@ -281,7 +274,7 @@ def build_widget():
             entry.set_text("")
             if key:
                 reauth.set_expanded(False)
-                tailscale_action(_AUTHKEY, "Couldn't set the Tailscale auth key", {"key": key})
+                tailscale_action(_AUTHKEY, "Couldn't save the Tailscale sign-in key", {"key": key})
 
         dialog.connect("response", response)
         dialog.present(page)
@@ -293,9 +286,14 @@ def build_widget():
             ask(_TAILSCALE_STATUS, tailscale_read)
 
     def change(_button, target):
+        nonlocal pending_target
         if not pending and current is not None and target != current:
-            selected_row.set_subtitle(f"Requested: {_POSTURES[target][0]}")
-            ask(_TOGGLE, posture_changed, {"posture": target})
+            pending_target = target
+            def done(reply, ok):
+                nonlocal pending_target
+                pending_target = None
+                posture_changed(reply, ok)
+            ask(_TOGGLE, done, {"posture": target})
 
     refresh.connect("clicked", reload)
     direct.connect("clicked", change, "open-home")

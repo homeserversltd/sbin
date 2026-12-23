@@ -106,8 +106,9 @@ def _binding_kind(members):
 
 
 def _command_caption(bindings):
-    commands = list(dict.fromkeys(item.get("command") for item in bindings
-                                  if isinstance(item.get("command"), str) and item.get("command")))
+    named = any(isinstance(item.get("name"), str) and item["name"].strip() for item in bindings)
+    commands = [] if named else list(dict.fromkeys(item.get("command") for item in bindings
+                                                   if isinstance(item.get("command"), str) and item.get("command")))
     overridden = [human_keys(_binding_keys(item)) or "(unbound)" for item in bindings
                   if item.get("overridden") is True]
     details = commands + (["Overridden: " + ", ".join(overridden)] if overridden else [])
