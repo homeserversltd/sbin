@@ -18,7 +18,29 @@ def build_widget():
     gi.require_version("Adw", "1")
     from gi.repository import Adw
 
-    page = build_settings_widget(PLUG, "display", "", SPECS)
+    def describe(receipt):
+        if receipt.get("headless") is True:
+            return ("No screen plugged in — plug in a TV or monitor to adjust display settings. "
+                    "Plugged-in displays start on Automatic.")
+        return ""
+
+    def disable_headless(receipt):
+        if receipt.get("headless") is not True:
+            return
+        titles = {spec["title"] for spec in SPECS}
+
+        def disable(widget):
+            if isinstance(widget, Adw.PreferencesRow) and widget.get_title() in titles:
+                widget.set_sensitive(False)
+            child = widget.get_first_child()
+            while child is not None:
+                disable(child)
+                child = child.get_next_sibling()
+
+        disable(page)
+
+    page = build_settings_widget(PLUG, "display", "", SPECS,
+                                 on_read=disable_headless, group_description=describe)
 
     def shorten_current_scale(combo, _param):
         model = combo.get_model()

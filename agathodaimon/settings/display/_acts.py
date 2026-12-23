@@ -440,6 +440,7 @@ def _write_table(path: Path, payload: str) -> None:
 def _get_reply(settings: Mapping[str, Any], selected: Mapping[str, Any]) -> dict[str, Any]:
     try:
         outputs = _outputs(selected)
+        is_headless = bool(outputs) and all(str(x.get("name", "")).startswith("HEADLESS-") for x in outputs)
         _lines, _start, _end, _body, rows, selection = _table_parse(_read_table())
         keys = _keys(outputs)
         output = _picked(outputs, selection)
@@ -461,9 +462,10 @@ def _get_reply(settings: Mapping[str, Any], selected: Mapping[str, Any]) -> dict
         options["orientation"].insert(0, automatic)
         options.setdefault("refresh_rate", [])
         options["output"] = [{"value": keys[str(x["name"])], "label":
+                              "Headless (no screen plugged in)" if is_headless else
                               f"{x['make']} {x['model']} ({x['name']})" if _identifier(x) else str(x["name"])}
                              for x in _listed(outputs)]
-        if output:
+        if output and not is_headless:
             mode = _row(rows, output, keys, "mode")
             if mode:
                 values["resolution"] = mode.split("@", 1)[0]
@@ -483,7 +485,10 @@ def _get_reply(settings: Mapping[str, Any], selected: Mapping[str, Any]) -> dict
                     values["hdr"] = output["hdr"]
                 if features.get("adaptive_sync") is True and output.get("adaptive_sync_status") in {"enabled", "disabled"}:
                     values["adaptive_sync"] = output["adaptive_sync_status"] == "enabled"
-        return {"ok": True, "values": values, "options": options, "mutationPerformed": False,
+        if is_headless:
+            values["refresh_rate"] = "auto"
+            options["refresh_rate"] = [automatic]
+        return {"ok": True, "values": values, "options": options, "headless": is_headless, "mutationPerformed": False,
                 "observations": {"backend": dict(selected), "settings": {"source": settings.get("source"), "fallback": None, "defaulted": []},
                                  "live": {"ok": True, "source": "sway-ipc", "preferred_exposed_by_sway": False, "kms_status": kms.get("status"), "kms_errors": kms.get("errors", []), "connectors": connectors, "signal": None}, "resolved": resolved}}
     except (OSError, ValueError, TypeError, KeyError) as error:
