@@ -82,7 +82,7 @@ def build_widget():
         posture_group.add(row)
 
     tailscale_group = _common._group(Adw, page, "Tailscale")
-    connection = Adw.ActionRow(title="Connection", subtitle="Reading…")
+    connection = Adw.ActionRow(title="Status", subtitle="Reading…")
     tailnet = Adw.ActionRow(title="Tailnet", use_markup=False, visible=False)
     ip = Adw.ActionRow(title="Tailscale IP", use_markup=False, visible=False)
     login = Adw.ActionRow(title="Login URL", use_markup=False, subtitle_selectable=True, visible=False)
@@ -188,7 +188,7 @@ def build_widget():
         boot_label = "Unknown"
         if isinstance(replay, bool):
             boot_label = "Replay needed" if replay else "No replay needed"
-        boot.set_subtitle(f"Boot: {boot_label} · Last cast: {last_label}")
+        boot.set_subtitle(f"{boot_label} · {last_label}")
 
     def posture_changed(reply, ok):
         if ok and show_posture(reply.get("final")):

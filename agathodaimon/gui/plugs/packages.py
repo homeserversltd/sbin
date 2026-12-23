@@ -647,7 +647,6 @@ def build_widget():
             image = Gtk.Image(pixel_size=32)
             icon(image, pkg)
             top.append(image)
-            top.append(text_label(pkg.get("display_name") or name, "heading"))
             box.append(top)
             box.append(text_label(f"{name}  {pkg.get('version') or ''}", "monospace", "dim-label", selectable=True))
             box.append(text_label(f"{pkg.get('origin') or ''}  {pkg.get('section') or ''}  {_size(pkg.get('installed_size_kb'))}", "dim-label", selectable=True))
@@ -657,7 +656,7 @@ def build_widget():
                 box.append(Gtk.LinkButton(uri=homepage, label=homepage, halign=Gtk.Align.START))
             group = Adw.PreferencesGroup()
             for label, value in (("Status", pkg.get("status")), ("Tier", pkg.get("tier")),
-                                 ("Protection", pkg.get("protected_reason") or ("Protected" if pkg.get("protected") else "Not protected"))):
+                                 ("Protected", pkg.get("protected_reason") or ("Yes" if pkg.get("protected") else "No"))):
                 group.add(Adw.ActionRow(title=label, subtitle=str(value or "—")))
             box.append(group)
             for key, label in (("depends", "Depends"), ("required_by", "Required by"), ("installed_files", "Installed files")):

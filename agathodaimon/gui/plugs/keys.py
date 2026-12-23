@@ -213,7 +213,7 @@ def _password_error(old_pw: str, new_pw: str, confirmation: str) -> str:
 
 
 def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
-    group = _common._group(Adw, page, "Admin Password")
+    group = _common._group(Adw, page, "")
     group.set_description("Update the owner account password and the system encryption vault.")
     row = Adw.ActionRow(title="Change Admin Password", use_markup=False, selectable=False)
     change = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
@@ -316,7 +316,7 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
 
 
 def _add_vault_auto_unlock_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Callable[[], None]:
-    group = _common._group(Adw, page, "Vault Auto-Unlock")
+    group = _common._group(Adw, page, "")
     row = Adw.SwitchRow(title="Auto-unlock vault on boot", use_markup=False,
                         subtitle="Reading vault status…", sensitive=False)
     group.add(row)

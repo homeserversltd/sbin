@@ -1084,7 +1084,7 @@ def build_widget() -> Any:
         drive = model["drive"]
         if drive["state"] == "mounted":
             row(drive["model"], f"Size: {drive['size']} · Used: {drive['used']} · Free: {drive['free']}")
-            row("Health", drive["health"])
+            row("Condition", drive["health"])
             if drive["last_copy"] is not None:
                 row("Copied from your HomeServer", drive["last_copy"])
         elif drive["state"] in ("candidates", "empty"):
