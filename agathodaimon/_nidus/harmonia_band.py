@@ -135,7 +135,7 @@ def _envelope_command(envelope: Any, allowed_argv: Callable[[list[str]], bool]) 
     return [_HARMONIA, "--envelope", json.dumps(envelope, separators=(",", ":"))]
 
 
-def main(allowed_argv: Callable[[list[str]], bool]) -> int:
+def main(allowed_argv: Callable[[list[str]], bool], *, detach: bool = False) -> int:
     try:
         payload, payload_intent_id, outer_intent_id = _request_object()
         if "invocation_id" not in payload:
@@ -178,8 +178,7 @@ def main(allowed_argv: Callable[[list[str]], bool]) -> int:
         child_argv = [
             _SYSTEMD_RUN,
             "--quiet",
-            "--wait",
-            "--pipe",
+            *(["--no-block"] if detach else ["--wait", "--pipe"]),
             "--collect",
             "--property",
             _property(invocation_id),

@@ -13,4 +13,4 @@ def _allowed_argv(command: list[str]) -> bool:
 
 def main(argv: Sequence[str] | None = None) -> int:
     del argv
-    return harmonia_band.main(_allowed_argv)
+    return harmonia_band.main(_allowed_argv, detach=True)
