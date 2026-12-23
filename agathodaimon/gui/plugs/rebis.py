@@ -19,7 +19,7 @@ def _is_hometv():
     return isinstance(profile, dict) and normalize_profile(profile.get("profile")) == "hometv"
 
 
-PLUG = ({"id": "rebis", "title": "Network Privacy", "icon": "security-high-symbolic", "order": 45, "parent": None}
+PLUG = ({"id": "rebis", "title": "Decorum", "icon": "security-high-symbolic", "order": 45, "parent": None}
         if _is_hometv() else None)
 
 _STATUS = "/api/v1/network/rebis/status"
@@ -29,15 +29,15 @@ _UP = "/api/v1/network/tailscaled/on-the-tailscaled-link-and-offer-the-home-netw
 _DOWN = "/api/v1/network/tailscaled/off-the-tailscaled-link"
 _AUTHKEY = "/api/v1/network/tailscaled/connect-the-tailscaled-link-to-the-tailnet-with-an-auth-key-read-from-stdin"
 _POSTURES = {
-    "open-home": ("Normal", "Connects straight to the internet, like most devices. Best for everyday streaming at home."),
-    "armored-wild": ("Private", "Sends everything through your private Tailscale network. If that connection drops, the TV goes offline rather than connecting unprotected."),
+    "open-home": ("Privatus", "Connects to the internet directly from your home network."),
+    "armored-wild": ("Publicus", "All traffic goes through your private Tailscale network. If that drops, nothing leaks out."),
 }
-_CONNECTIONS = {"connected": "Connected", "needs-login": "Sign-in needed", "disconnected": "Not connected"}
+_CONNECTIONS = {"connected": "Connected", "needs-login": "Needs sign-in", "disconnected": "Off"}
 _REFUSALS = {
-    "rebis-binary-missing": "Private mode isn't installed on this TV yet.",
-    "rebis-tailscale-not-running": "Private mode needs Tailscale. Tap Connect in the Tailscale section below, then try again.",
-    "exousia-pin-not-yet-provisioned": "Set your appliance PIN in Settings first, then try again.",
-    "tailscale-authkey-pattern-refused": "That doesn't look like a Tailscale key. Keys start with \"tskey-\". Check it and try again.",
+    "rebis-binary-missing": "Network protection is not installed on this device. Run a system update or contact support to restore it.",
+    "rebis-tailscale-not-running": "Tailscale is not connected. Choose Connect in the Tailscale section below, then try again.",
+    "exousia-pin-not-yet-provisioned": "Set up the appliance PIN in Settings, then try again.",
+    "tailscale-authkey-pattern-refused": "That key does not look like a valid Tailscale auth key. Check the key and try again.",
 }
 
 
@@ -55,20 +55,19 @@ def build_widget():
     from gi.repository import Adw, Gio, GLib, Gtk
 
     page = _common._page(Adw, PLUG)
-    posture_group = _common._group(Adw, page, "How this TV connects")
-    posture = Adw.ActionRow(title="Checking connection…")
+    posture_group = _common._group(Adw, page, "Network")
     direct_row = Adw.ActionRow(title=_POSTURES["open-home"][0], subtitle=_POSTURES["open-home"][1])
     sealed_row = Adw.ActionRow(title=_POSTURES["armored-wild"][0], subtitle=_POSTURES["armored-wild"][1])
-    direct = Gtk.Button(label="Switch", valign=Gtk.Align.CENTER)
-    sealed = Gtk.Button(label="Switch", valign=Gtk.Align.CENTER)
+    direct = Gtk.Button(label="Select", valign=Gtk.Align.CENTER)
+    sealed = Gtk.Button(label="Select", valign=Gtk.Align.CENTER)
     direct_row.add_suffix(direct)
     sealed_row.add_suffix(sealed)
-    refresh = Gtk.Button(label="Check again", valign=Gtk.Align.CENTER)
-    posture.add_suffix(refresh)
-    for row in (posture, direct_row, sealed_row):
+    refresh = Gtk.Button(label="Refresh", valign=Gtk.Align.CENTER)
+    posture_group.set_header_suffix(refresh)
+    for row in (direct_row, sealed_row):
         posture_group.add(row)
 
-    tailscale_group = _common._group(Adw, page, "Tailscale (private network)")
+    tailscale_group = _common._group(Adw, page, "Tailscale")
     connection = Adw.ActionRow(title="Status", subtitle="Reading…")
     tailnet = Adw.ActionRow(title="Network name", use_markup=False, visible=False)
     ip = Adw.ActionRow(title="Private address", use_markup=False, visible=False)
@@ -100,11 +99,14 @@ def build_widget():
 
     def controls():
         for target, button in (("open-home", direct), ("armored-wild", sealed)):
-            button.set_label("Switching…" if pending_target == target else "✓ In use" if current == target else "Switch")
+            button.set_label("Switching…" if pending_target == target else "Active" if current == target else "Select")
             button.set_sensitive(not pending and current is not None and current != target)
         refresh.set_sensitive(not pending)
         connect.set_sensitive(not pending and tail_state != "connected")
-        disconnect.set_sensitive(not pending and tail_state in ("connected", "needs-login"))
+        connect.set_visible(tail_state != "connected")
+        connect.set_label("Sign in" if tail_state == "needs-login" else "Connect")
+        disconnect.set_sensitive(not pending and tail_state == "connected")
+        disconnect.set_visible(tail_state == "connected")
         authkey.set_sensitive(not pending)
         reauth_key.set_sensitive(not pending)
         authkey.set_visible(tail_state != "connected")
@@ -155,23 +157,18 @@ def build_widget():
         if not isinstance(name, str) or name not in _POSTURES:
             return False
         current = name
-        title = _POSTURES[name][0]
-        replay = final.get("replayNeeded")
-        persistence = ("Restores on next restart" if replay else "Stays on after restart") if isinstance(replay, bool) else "Check again for restart status"
-        posture.set_title("Connection mode")
-        posture.set_subtitle(f"{title} · {persistence}")
+        posture_group.set_description("")
         return True
 
-    def clear_posture(message):
+    def clear_posture():
         nonlocal current
         current = None
-        posture.set_title("Connection mode")
-        posture.set_subtitle(message)
+        posture_group.set_description("Couldn't read the current network mode. Choose Refresh to try again.")
 
     def posture_read(reply, ok):
         final = reply.get("final")
         if not ok or not show_posture(final):
-            clear_posture("Connection mode is unavailable. Tap Check again.")
+            clear_posture()
             return
 
     def posture_changed(reply, ok):
@@ -181,9 +178,9 @@ def build_widget():
         if reply.get("mutationPerformed") is False:
             show_posture(reply.get("final"))
         elif signal not in ATTENDANCE_REFUSALS:
-            clear_posture("Unknown — tap Check again")
-        alert("Couldn't switch modes", signal,
-              "The TV didn't confirm the change. Tap Check again to see which mode it's in.")
+            clear_posture()
+        alert("Couldn't change network mode", signal,
+              "This device did not confirm the switch to the new network mode. Choose Refresh to check which mode is active, then try again.")
 
     def show_connection(state, message, details=None, login_url=None):
         nonlocal tail_state, current_url
@@ -195,10 +192,11 @@ def build_widget():
         for row, value, visible, missing in (
             (tailnet, details.get("tailnet"), state == "connected", "Not reported"),
             (ip, details.get("ip"), state == "connected", "Not reported"),
-            (login, current_url, state == "needs-login" or (state != "connected" and bool(current_url)), "No sign-in link reported. Choose Connect to try again."),
         ):
             row.set_subtitle((value if isinstance(value, str) and value else missing) if visible else "")
             row.set_visible(visible)
+        login.set_subtitle(current_url or "")
+        login.set_visible(bool(current_url))
         controls()
 
     def launched(_source, result):
@@ -235,7 +233,7 @@ def build_widget():
 
     def tailscale_read(reply, ok):
         if not ok or not show_tailscale(reply):
-            show_connection(None, "Tailscale status is unavailable. Tap Check again.")
+            show_connection(None, "Tailscale status is unavailable. Tap Refresh.")
 
     def tailscale_action(path, heading, payload=None):
         if pending:
@@ -246,9 +244,9 @@ def build_widget():
             if ok and observed:
                 return
             if not observed and reply.get("mutationPerformed") is not False:
-                show_connection(None, "Unknown — tap Check again")
+                show_connection(None, "Unknown — tap Refresh")
             alert(heading, _common._refusal_signal(reply),
-                  "Tailscale did not confirm the action. Tap Check again to see the current connection.")
+                  "Tailscale did not confirm the action. Tap Refresh to see the current connection.")
 
         ask(path, done, payload)
 

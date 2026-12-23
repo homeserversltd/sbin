@@ -411,7 +411,7 @@ def build_widget() -> Any:
         "timer_enabled": False,
         "timer_busy": False,
         "timer_pending": None,
-        "timer_message": "Reading Caduceus…",
+        "timer_message": "Checking…",
         "schedule": None,
         "schedule_error": "",
         "schedule_busy": False,
@@ -559,19 +559,19 @@ def build_widget() -> Any:
     update_spinner = Gtk.Spinner()
     update_spinner.update_state([Gtk.AccessibleState.HIDDEN], [True])
 
-    settings_group = Adw.PreferencesGroup(title="Automatic updates")
+    settings_group = Adw.PreferencesGroup()
     column.append(settings_group)
-    timer_row = Adw.ActionRow(title="Automatic updates", subtitle="Reading Caduceus…")
+    timer_row = Adw.ActionRow(title="Automatic updates", subtitle="Checking…")
     settings_group.add(timer_row)
     timer_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
     timer_switch.set_sensitive(False)
     timer_switch.set_visible(False)
     timer_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Automatic updates"])
     timer_row.add_suffix(timer_switch)
-    schedule_row = Adw.ActionRow(title="Schedule", subtitle="Reading Caduceus…", activatable=True)
+    schedule_row = Adw.ActionRow(title="Schedule", subtitle="Checking…", activatable=True)
     schedule_row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
     settings_group.add(schedule_row)
-    safe_mode_row = Adw.ActionRow(title="Safe mode", subtitle="Reading Caduceus…")
+    safe_mode_row = Adw.ActionRow(title="Safe mode", subtitle="Checking…")
     settings_group.add(safe_mode_row)
     safe_info = Gtk.Button(icon_name="dialog-information-symbolic", valign=Gtk.Align.CENTER)
     safe_info.add_css_class("flat")
@@ -1188,7 +1188,7 @@ def build_widget() -> Any:
         switch.set_sensitive(known and not locked)
         switch.update_state([Gtk.AccessibleState.BUSY], [pending is not None])
         if pending is not None:
-            message = "Waiting for Caduceus confirmation…"
+            message = "Saving…"
         elif not known:
             message = "Module setting unavailable."
         elif locked:
@@ -1697,7 +1697,7 @@ def build_widget() -> Any:
             data["timer_known"] = True
             if pending is not None:
                 if enabled != pending["requested"]:
-                    data["timer_message"] = "Automatic-update change was not confirmed by Caduceus."
+                    data["timer_message"] = "Couldn't confirm the automatic-update change. Check the switch and try again."
                 else:
                     data["timer_message"] = "Automatic-update setting confirmed."
                 data["timer_pending"] = None
@@ -1747,7 +1747,7 @@ def build_widget() -> Any:
                 if pending["phase"] == "confirming" and type(observed) is bool:
                     data["module_pending"].pop(identifier, None)
                     if observed != pending["requested"]:
-                        data["module_errors"][identifier] = "Module change was not confirmed by Caduceus."
+                        data["module_errors"][identifier] = "Couldn't confirm the update-module change. Refresh the list and try again."
                     else:
                         data["module_errors"].pop(identifier, None)
         current = (data["modules_ready"], data["modules_error"], data["modules"],
@@ -1906,7 +1906,7 @@ def build_widget() -> Any:
                 data["timer_message"] = error or _receipt_error(receipt, "Automatic-update change refused.")
             else:
                 data["timer_known"] = False
-                data["timer_message"] = "Confirming automatic-update setting with Caduceus…"
+                data["timer_message"] = "Confirming automatic-update setting…"
             if data["alive"]:
                 render_timer()
                 request_timer()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 from . import _common
 from ._common import _page
@@ -26,8 +27,17 @@ def _resolution(Gdk) -> str:
         geometry = monitor.get_geometry()
         scale = monitor.get_scale() if hasattr(monitor, "get_scale") else monitor.get_scale_factor()
         width, height = round(geometry.width * scale), round(geometry.height * scale)
-        modes.append(f"{width}x{height} @ {monitor.get_refresh_rate() / 1000:.0f}Hz")
+        refresh = monitor.get_refresh_rate()
+        modes.append(f"{width}x{height}" + (f" @ {refresh / 1000:.0f}Hz" if refresh > 0 else ""))
     return ", ".join(modes)
+
+
+def _memory(value: str) -> str:
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)MiB / (\d+(?:\.\d+)?)MiB", value)
+    if match is None:
+        return value
+    used, total = (float(number) * 1_048_576 / 1_000_000_000 for number in match.groups())
+    return f"{used:.1f} GB of {total:.1f} GB"
 
 
 def _groups(Gdk) -> list[tuple[str, list[tuple[str, str]]]]:
@@ -49,7 +59,7 @@ def _groups(Gdk) -> list[tuple[str, list[tuple[str, str]]]]:
         ("Software", [
             ("Operating System", reply.get("operating_system", "")),
             ("Kernel", reply.get("kernel", "")),
-            ("Packages", reply.get("packages", "")),
+            ("Packages", reply.get("packages", "").removesuffix(" (dpkg)")),
             ("Window Manager", _wm()),
             ("Uptime", reply.get("uptime", "")),
         ]),
@@ -57,7 +67,7 @@ def _groups(Gdk) -> list[tuple[str, list[tuple[str, str]]]]:
             ("Model", reply.get("model", "")),
             ("Processor", reply.get("processor", "")),
             *graphics,
-            ("Memory", reply.get("memory", "")),
+            ("Memory", _memory(reply.get("memory", ""))),
             ("Disk (/)", reply.get("disk", "")),
             ("Resolution", _resolution(Gdk)),
         ]),
