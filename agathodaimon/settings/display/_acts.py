@@ -462,7 +462,7 @@ def _get_reply(settings: Mapping[str, Any], selected: Mapping[str, Any]) -> dict
         options["orientation"].insert(0, automatic)
         options.setdefault("refresh_rate", [])
         options["output"] = [{"value": keys[str(x["name"])], "label":
-                              "Headless (no screen plugged in)" if is_headless else
+                              "Headless" if is_headless else
                               f"{x['make']} {x['model']} ({x['name']})" if _identifier(x) else str(x["name"])}
                              for x in _listed(outputs)]
         if output and not is_headless:
