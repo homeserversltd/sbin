@@ -12,6 +12,7 @@ import math
 import os
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -589,6 +590,31 @@ def _sway_require_success(argv: list[str]) -> None:
         raise RuntimeError("desktop-session-command-failed: swaymsg")
 
 
+def _default_sway_bg_command(palette: Mapping[str, str]) -> str:
+    config = _config_dir() / "sway/conf.d/output.conf"
+    try:
+        if config.is_file():
+            lines = config.read_text(encoding="utf-8").splitlines()
+            for line in reversed(lines):
+                if not re.match(r"^\s*output\s+\*\s+bg(?:\s|$)", line):
+                    continue
+                parts = shlex.split(line)
+                if len(parts) >= 5 and (len(parts) == 5 or parts[5].startswith("#")):
+                    value, mode = parts[3:5]
+                    if mode in {"fill", "fit", "stretch", "center", "tile"} and Path(value).is_file():
+                        return f"output * bg {json.dumps(value, ensure_ascii=False)} {mode}"
+                    if mode == "solid_color" and HEX_COLOR_RE.fullmatch(value):
+                        return f"output * bg {value} solid_color"
+                break
+    except (OSError, UnicodeError, ValueError):
+        pass
+
+    default = SYSTEM_WALLPAPER_DIR / "homeserver-01.png"
+    if default.is_file():
+        return f"output * bg {json.dumps(str(default), ensure_ascii=False)} fill"
+    return f"output * bg {palette['surface_0']} solid_color"
+
+
 def _sway_apply(state: Mapping[str, Any], palette: Mapping[str, str]) -> None:
     try:
         from agathodaimon.settings import _sway
@@ -607,6 +633,8 @@ def _sway_apply(state: Mapping[str, Any], palette: Mapping[str, str]) -> None:
     wallpaper = state.get("wallpaper")
     if isinstance(wallpaper, str) and Path(wallpaper).is_file():
         commands.append(f"output * bg {json.dumps(wallpaper, ensure_ascii=False)} fill")
+    elif wallpaper is None:
+        commands.append(_default_sway_bg_command(palette))
     for command in commands:
         _sway_require_success(["swaymsg", "-s", socket_path, command])
 
