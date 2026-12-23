@@ -1,4 +1,4 @@
-"""Read-only view of the font families Fontconfig finds on this device."""
+"""Installed font families and the interface font selection."""
 from __future__ import annotations
 
 import re
@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 from . import _common
+from ._attendance import ATTENDANCE_REFUSALS, GATE
 from agathodaimon.gui.plugs._common import _page
 
 PLUG = {"id": "fonts", "title": "Fonts", "icon": "preferences-desktop-font-symbolic", "order": 45, "parent": None}
@@ -26,6 +27,14 @@ _ALIASES = {
     "C059": "Century Schoolbook", "D050000L": "Dingbats",
     "P052": "Palatino", "Z003": "Zapf Chancery",
 }
+
+
+def _parse_interface_font(raw: object) -> tuple[str | None, str]:
+    if not isinstance(raw, str) or not raw.strip():
+        return None, "11"
+    text = raw.strip()
+    match = re.search(r"\s+(\d+(?:\.\d+)?)$", text)
+    return (text[:match.start()], match.group(1)) if match else (text, "11")
 
 
 def _display_family_name(family: str) -> str:
@@ -116,7 +125,7 @@ def build_widget():
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, GLib, Gtk, Pango
+    from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
     page = _page(Adw, PLUG)
     data_home = Path(GLib.get_user_data_dir())
@@ -136,13 +145,128 @@ def build_widget():
     status_row.get_parent().set_focusable(False)
     page.add(status)
 
-    def finish(groups: FontGroups | None) -> bool:
+    def finish(groups: FontGroups | None, current: tuple[str | None, str]) -> bool:
         if page.get_root() is None:
             return GLib.SOURCE_REMOVE
         if groups is None:
             status_row.set_title("This device couldn’t list its installed fonts.")
             return GLib.SOURCE_REMOVE
         page.remove(status)
+        active = {"family": current[0], "size": current[1]}
+        badges = []
+
+        def sync_badges():
+            for family, badge in badges:
+                badge.set_visible(family == active["family"])
+
+        def open_detail(family, styles, folders):
+            dialog = Adw.Dialog(title=_display_family_name(family), content_width=480)
+            toolbar = Adw.ToolbarView()
+            toolbar.add_top_bar(Adw.HeaderBar())
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                        propagate_natural_height=True, max_content_height=560)
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                              margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+            specimen = Gtk.Label(label="Aa Bb Cc 123\nThe quick brown fox jumps over the lazy dog.",
+                                 use_markup=False, wrap=True, xalign=0)
+            attributes = Pango.AttrList()
+            attributes.insert(Pango.attr_family_new(family))
+            attributes.insert(Pango.attr_scale_new(1.35))
+            specimen.set_attributes(attributes)
+            content.append(specimen)
+            details = Adw.PreferencesGroup()
+            details.add(Adw.ActionRow(title="Styles", subtitle=", ".join(sorted(styles)) or "No named styles",
+                                      use_markup=False))
+            details.add(Adw.ActionRow(title="Location", subtitle="\n".join(str(path) for path in sorted(folders)) or "Not reported",
+                                      use_markup=False, subtitle_selectable=True))
+            content.append(details)
+            button = Gtk.Button()
+            content.append(button)
+            message = Gtk.Label(label="", wrap=True, xalign=0, use_markup=False)
+            message.add_css_class("dim-label")
+            content.append(message)
+            scroll.set_child(content)
+            toolbar.set_content(scroll)
+            dialog.set_child(toolbar)
+
+            def update_button():
+                is_current = family == active["family"]
+                button.set_label("Current interface font" if is_current else "Use as interface font")
+                button.set_sensitive(not is_current)
+                if is_current:
+                    button.remove_css_class("suggested-action")
+                else:
+                    button.add_css_class("suggested-action")
+
+            def save(_button):
+                size = active["size"]
+                button.set_sensitive(False)
+                message.set_label("Saving…")
+
+                def work():
+                    payload = {"font": f"{family} {size}"}
+                    stale_attendance = GATE.attendance
+                    receipt = _common._settings_request("/api/v1/settings/appearance/set", payload)
+                    if (not _common._receipt_ok(receipt)
+                            and _common._refusal_signal(receipt) in ATTENDANCE_REFUSALS
+                            and GATE.reopen_inline(page, stale_attendance=stale_attendance)):
+                        receipt = _common._settings_request("/api/v1/settings/appearance/set", payload)
+                    if not _common._receipt_ok(receipt):
+                        return False, None
+                    readback = _common._read_settings("appearance")
+                    values = readback.get("values")
+                    if not _common._receipt_ok(readback) or not isinstance(values, dict):
+                        return True, None
+                    return True, values
+
+                def done(result, error):
+                    accepted, values = result if result is not None else (False, None)
+                    confirmed = False
+                    if values is not None:
+                        read_family, read_size = _parse_interface_font(values.get("font"))
+                        active.update(family=read_family, size=read_size)
+                        sync_badges()
+                        raw_font = values.get("font")
+                        has_size = isinstance(raw_font, str) and re.search(r"\s+\d+(?:\.\d+)?\s*$", raw_font)
+                        try:
+                            confirmed = (bool(has_size) and read_family == family
+                                         and float(read_size) == float(size)
+                                         and (values.get("font_size") is None
+                                              or float(values["font_size"]) == float(size)))
+                        except (TypeError, ValueError):
+                            confirmed = False
+                    update_button()
+                    message.set_label("Saved" if confirmed else
+                                      "Couldn’t confirm this change." if accepted or error else
+                                      "This font couldn’t be saved.")
+                    return GLib.SOURCE_REMOVE
+
+                _common._background(GLib, work, done)
+
+            button.connect("clicked", save)
+            update_button()
+            dialog.present(page)
+
+        def open_folder(button):
+            def fail():
+                alert = Adw.AlertDialog(heading="Couldn’t open fonts folder",
+                                        body="The fonts folder could not be opened.")
+                alert.add_response("close", "Close")
+                alert.present(page)
+
+            def launched(_source, result):
+                try:
+                    Gio.AppInfo.launch_default_for_uri_finish(result)
+                except GLib.Error:
+                    fail()
+
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                Gio.AppInfo.launch_default_for_uri_async(
+                    folder.as_uri(), button.get_display().get_app_launch_context(), None, launched)
+            except (OSError, ValueError, GLib.Error):
+                fail()
+
         system = Path("/usr/share/fonts")
         added = Path("/usr/local/share/fonts")
         owner_roots = [root for root in roots if root not in (system, added)]
@@ -153,6 +277,10 @@ def build_widget():
                 continue
             families = groups.get(root, {})
             group = Adw.PreferencesGroup(title=roots.get(root, str(root)))
+            if root == folder:
+                open_button = Gtk.Button(label="Open fonts folder", valign=Gtk.Align.CENTER)
+                open_button.connect("clicked", open_folder)
+                group.set_header_suffix(open_button)
             entries = []
             empty = None
 
@@ -165,7 +293,9 @@ def build_widget():
             def add_family(family):
                 styles, folders = families[family]
                 row = Adw.ActionRow(title=_display_family_name(family), use_markup=False,
-                                    activatable=False, focusable=True)
+                                    activatable=True, focusable=True)
+                row.connect("activated", lambda _row, name=family, styles=styles, folders=folders:
+                            open_detail(name, styles, folders))
                 row.set_tooltip_text("\n".join(str(path) for path in sorted(folders)))
                 preview = Gtk.Label(label="Aa Bb Cc — The quick brown fox", use_markup=False)
                 attributes = Pango.AttrList()
@@ -177,6 +307,11 @@ def build_widget():
                 label = Gtk.Label(label=description)
                 label.add_css_class("dim-label")
                 row.add_suffix(label)
+                badge = Gtk.Label(label="In use")
+                badge.add_css_class("dim-label")
+                badge.set_visible(family == active["family"])
+                row.add_suffix(badge)
+                badges.append((family, badge))
                 add_row(row)
                 return row
 
@@ -254,7 +389,15 @@ def build_widget():
 
     def read() -> None:
         groups = _fetch_font_groups()
-        GLib.idle_add(finish, groups)
+        current = (None, "11")
+        try:
+            appearance = _common._read_settings("appearance")
+            values = appearance.get("values")
+            if _common._receipt_ok(appearance) and isinstance(values, dict):
+                current = _parse_interface_font(values.get("font"))
+        except (RuntimeError, TypeError, ValueError, AttributeError):
+            pass
+        GLib.idle_add(finish, groups, current)
 
     def on_map(widget) -> None:
         widget.disconnect(map_handler)
