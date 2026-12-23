@@ -29,6 +29,8 @@ PLUG = {
 STATUS_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-harmonia-update-profile-state-and-route-presence"
 TIMER_DOOR = "/api/v1/update/service/status"
 TIMER_TOGGLE_DOOR = "/api/v1/update/service/toggle"
+SCHEDULE_DOOR = "/api/v1/update/schedule"
+LEDGER_DOOR = "/api/v1/appliance/hyalos-appliance-log/list-one-page-of-the-appliance-log-by-its-offset-and-limit"
 CHECK_DOOR = "/api/v1/appliance/harmonia-update-engine/verify-whether-a-harmonia-update-is-available-and-record-the-check"
 UPDATE_DOOR = "/api/v1/appliance/harmonia-update-engine/converge-this-appliance-to-the-latest-harmonia-sources-now"
 MODULES_DOOR = "/api/v1/appliance/harmonia-module-profile/list-all-modules-with-enabled-state-and-metadata"
@@ -243,11 +245,58 @@ def _local_time(value: Any, *, minutes: bool = False, unix_seconds: bool = False
     return rendered or local.isoformat(timespec="seconds")
 
 
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _parse_calendar(value: str) -> tuple[int, int, int, int, int] | None:
+    if value == "hourly":
+        return 0, 0, 1, 3, 0
+    match = re.fullmatch(r"(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?\*-\*-(\*|\d{2}) (\d{2}):(\d{2}):00", value)
+    if not match:
+        return None
+    weekday, day, hour, minute = match.groups()
+    hour, minute = int(hour), int(minute)
+    if hour > 23 or minute > 59 or (weekday and day != "*"):
+        return None
+    if weekday:
+        return 2, [name[:3] for name in _WEEKDAYS].index(weekday), 1, hour, minute
+    if day == "*":
+        return 1, 0, 1, hour, minute
+    day_number = int(day)
+    return (3, 0, day_number, hour, minute) if 1 <= day_number <= 28 else None
+
+
+def _calendar_expression(preset: int, weekday: int, day: int, hour: int, minute: int) -> str:
+    time = f"{hour:02d}:{minute:02d}:00"
+    if preset == 0:
+        return "hourly"
+    if preset == 1:
+        return f"*-*-* {time}"
+    if preset == 2:
+        return f"{_WEEKDAYS[weekday][:3]} *-*-* {time}"
+    return f"*-*-{day:02d} {time}"
+
+
+def _calendar_label(value: str) -> str:
+    parsed = _parse_calendar(value)
+    if parsed is None:
+        return value
+    preset, weekday, day, hour, minute = parsed
+    time = f"{hour:02d}:{minute:02d}"
+    if preset == 0:
+        return "Every hour"
+    if preset == 1:
+        return f"Every day at {time}"
+    if preset == 2:
+        return f"Every {_WEEKDAYS[weekday]} at {time}"
+    return f"Monthly on day {day} at {time}"
+
+
 def _interactable_time_line(item: dict[str, Any]) -> str:
-    parts = []
-    if changed := _local_time(item.get("reference_changed_at"), minutes=True):
-        parts.append(f"Changed by HomeServer {changed}")
-    if seen := _local_time(item.get("created_at"), minutes=True, unix_seconds=True):
+    changed = _local_time(item.get("reference_changed_at"), minutes=True)
+    seen = _local_time(item.get("created_at"), minutes=True, unix_seconds=True)
+    parts = [f"Changed by HomeServer {changed}"] if changed else []
+    if seen and seen != changed:
         parts.append(f"Seen here {seen}")
     return " · ".join(parts)
 
@@ -352,7 +401,7 @@ def build_widget() -> Any:
     active_dialog: dict[str, Any] = {}
 
     reads = {name: 0 for name in (
-        "status", "timer", "safe_mode", "modules", "interactables", "history", "headline",
+        "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "schedule", "ledger",
     )}
     data: dict[str, Any] = {
         "alive": True,
@@ -363,6 +412,12 @@ def build_widget() -> Any:
         "timer_busy": False,
         "timer_pending": None,
         "timer_message": "Reading Caduceus…",
+        "schedule": None,
+        "schedule_error": "",
+        "schedule_busy": False,
+        "ledger_offset": 0,
+        "ledger_total": 0,
+        "ledger_busy": False,
         "safe_modules": None,
         "safe_mode_pending": None,
         "safe_mode_read_error": "",
@@ -397,7 +452,14 @@ def build_widget() -> Any:
     }
 
     stack = Gtk.Stack(hexpand=True, vexpand=True)
-    updates_page = Adw.PreferencesPage(title="Updates", icon_name=PLUG["icon"])
+    updates_page = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+    updates_page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    clamp = Adw.Clamp(maximum_size=900, tightening_threshold=600)
+    updates_page.set_child(clamp)
+    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+    for edge in ("top", "bottom", "start", "end"):
+        getattr(column, f"set_margin_{edge}")(18)
+    clamp.set_child(column)
     max_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True, vexpand=True)
     for edge in ("top", "bottom", "start", "end"):
         getattr(max_page, f"set_margin_{edge}")(12)
@@ -422,25 +484,14 @@ def build_widget() -> Any:
         dialog.set_child(view)
         return dialog, body
 
-    def make_header_button(label: str, icon_name: str, tooltip: str) -> Any:
-        button = Gtk.Button(valign=Gtk.Align.CENTER)
-        content = Adw.ButtonContent(label=label, icon_name=icon_name)
-        content.set_use_underline(False)
-        button.set_child(content)
-        button.set_tooltip_text(tooltip)
-        return button
-
-    modules_button = make_header_button("Modules", "preferences-system-symbolic", "Turn update modules on or off")
-    history_button = make_header_button("History", "document-open-recent-symbolic", "Recent update runs")
-    silenced_button = make_header_button("Silenced", "notifications-disabled-symbolic", "Files you silenced")
-    header_buttons = (modules_button, history_button, silenced_button)
     modules_dialog, modules_dialog_body = make_dialog("Update modules", 760)
     history_dialog, history_dialog_body = make_dialog("Update history", 640, scroll=False)
+    schedule_dialog, schedule_body = make_dialog("Update schedule", 480, scroll=False)
     silenced_dialog, silenced_box = make_dialog("Silenced updates", 760)
     silenced_box.set_spacing(10)
 
     status_group = Adw.PreferencesGroup()
-    updates_page.add(status_group)
+    column.append(status_group)
     status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     status_card.add_css_class("card")
     status_group.add(status_card)
@@ -455,14 +506,21 @@ def build_widget() -> Any:
     status_top.append(status_icon)
     status_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
     status_top.append(status_text)
-    headline_label = Gtk.Label(label="Update status unavailable", xalign=0, wrap=True)
+    headline_label = Gtk.Label(label="Update status unavailable", xalign=0, single_line_mode=True, ellipsize=Pango.EllipsizeMode.END)
     headline_label.add_css_class("title-1")
     status_text.append(headline_label)
     last_update_label = Gtk.Label(label="Last update time unavailable", xalign=0, wrap=True)
     last_update_label.add_css_class("dim-label")
     status_text.append(last_update_label)
-    outcomes_box = Adw.WrapBox(child_spacing=2, line_spacing=2)
-    status_text.append(outcomes_box)
+    hero_details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    for edge in ("bottom", "start", "end"):
+        getattr(hero_details, f"set_margin_{edge}")(18)
+    status_card.append(hero_details)
+    caption = Gtk.Label(label="Last 10 runs", xalign=0)
+    caption.add_css_class("dim-label")
+    hero_details.append(caption)
+    outcomes_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+    hero_details.append(outcomes_box)
     outcomes_message = Gtk.Label(xalign=0, wrap=True)
     outcomes_box.append(outcomes_message)
     outcome_buttons = []
@@ -472,13 +530,13 @@ def build_widget() -> Any:
         outcomes_box.append(button)
         outcome_buttons.append(button)
     failure_signals_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    status_text.append(failure_signals_box)
+    hero_details.append(failure_signals_box)
     status_error_label = Gtk.Label(xalign=0, wrap=True)
     status_error_label.add_css_class("error")
-    status_text.append(status_error_label)
+    hero_details.append(status_error_label)
     update_message_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     update_message_row.set_visible(False)
-    status_text.append(update_message_row)
+    hero_details.append(update_message_row)
     update_message_label = Gtk.Label(xalign=0, wrap=True)
     update_message_row.append(update_message_label)
     update_clock_label = Gtk.Label(xalign=0, valign=Gtk.Align.START)
@@ -489,58 +547,57 @@ def build_widget() -> Any:
     update_keep_on_label = Gtk.Label(label=f"Leave this {device} powered on.", xalign=0, wrap=True)
     update_keep_on_label.add_css_class("dim-label")
     update_keep_on_label.set_visible(False)
-    status_text.append(update_keep_on_label)
+    hero_details.append(update_keep_on_label)
     update_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, valign=Gtk.Align.CENTER)
-    status_top.append(update_actions)
+    hero_details.append(update_actions)
     check_button = Gtk.Button(label="Check for updates")
-    update_actions.append(check_button)
     update_button = Gtk.Button(label="Update Now (?)")
     update_button.add_css_class("suggested-action")
     update_button.add_css_class("pill")
     update_actions.append(update_button)
+    update_actions.append(check_button)
     update_spinner = Gtk.Spinner()
     update_spinner.update_state([Gtk.AccessibleState.HIDDEN], [True])
 
-    status_card.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-    timer_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    for edge in ("bottom", "start", "end"):
-        getattr(timer_row, f"set_margin_{edge}")(18)
-    status_card.append(timer_row)
-    timer_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-    timer_row.append(timer_text)
-    timer_title = Gtk.Label(label="Automatic updates", xalign=0)
-    timer_title.add_css_class("heading")
-    timer_text.append(timer_title)
-    timer_message_label = Gtk.Label(label="Reading Caduceus…", xalign=0, wrap=True)
-    timer_text.append(timer_message_label)
+    settings_group = Adw.PreferencesGroup(title="Automatic updates")
+    column.append(settings_group)
+    timer_row = Adw.ActionRow(title="Automatic updates", subtitle="Reading Caduceus…")
+    settings_group.add(timer_row)
     timer_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
     timer_switch.set_sensitive(False)
     timer_switch.set_visible(False)
     timer_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Automatic updates"])
-    timer_row.append(timer_switch)
-
-    safe_mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    for edge in ("bottom", "start", "end"):
-        getattr(safe_mode_row, f"set_margin_{edge}")(18)
-    status_card.append(safe_mode_row)
-    safe_mode_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-    safe_mode_row.append(safe_mode_text)
-    safe_mode_title = Gtk.Label(label="Safe mode", xalign=0)
-    safe_mode_title.add_css_class("heading")
-    safe_mode_text.append(safe_mode_title)
-    safe_mode_message_label = Gtk.Label(label="Reading Caduceus…", xalign=0, wrap=True)
-    safe_mode_message_label.add_css_class("dim-label")
-    safe_mode_text.append(safe_mode_message_label)
+    timer_row.add_suffix(timer_switch)
+    schedule_row = Adw.ActionRow(title="Schedule", subtitle="Reading Caduceus…", activatable=True)
+    schedule_row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+    settings_group.add(schedule_row)
+    safe_mode_row = Adw.ActionRow(title="Safe mode", subtitle="Reading Caduceus…")
+    settings_group.add(safe_mode_row)
+    safe_info = Gtk.Button(icon_name="dialog-information-symbolic", valign=Gtk.Align.CENTER)
+    safe_info.add_css_class("flat")
+    safe_info.set_tooltip_text("Compare Safe mode and Developer mode")
+    safe_info.update_property([Gtk.AccessibleProperty.LABEL], ["Compare Safe mode and Developer mode"])
+    safe_mode_row.add_suffix(safe_info)
     safe_mode_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
     safe_mode_switch.set_sensitive(False)
     safe_mode_switch.set_visible(False)
     safe_mode_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Safe mode"])
-    safe_mode_row.append(safe_mode_switch)
+    safe_mode_row.add_suffix(safe_mode_switch)
 
-    pending_group = Adw.PreferencesGroup()
-    updates_page.add(pending_group)
+    pending_group = Adw.PreferencesGroup(description="An update changed these files, but your copy is different. Yes takes the new version; Silence keeps yours and stops asking.")
+    column.append(pending_group)
     pending_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     pending_group.add(pending_box)
+    more_group = Adw.PreferencesGroup(title="More")
+    column.append(more_group)
+    def more_row(title: str) -> Any:
+        row = Adw.ActionRow(title=title, activatable=True)
+        row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        more_group.add(row)
+        return row
+    modules_button = more_row("Modules")
+    history_button = more_row("History")
+    silenced_button = more_row("Silenced files")
 
     def make_module_flow() -> Any:
         return Gtk.FlowBox(
@@ -626,6 +683,7 @@ def build_widget() -> Any:
         comparison_columns.append(column)
     comparison_dialog.set_extra_child(comparison_columns)
     modules_safe_info.connect("clicked", lambda button: comparison_dialog.present(button))
+    safe_info.connect("clicked", lambda button: comparison_dialog.present(button))
 
     module_empty_label = Gtk.Label(label="No update modules were reported.", xalign=0, wrap=True)
     module_empty_label.add_css_class("dim-label")
@@ -638,13 +696,68 @@ def build_widget() -> Any:
     module_layout: list[tuple[str, str, str, str, bool]] | None = None
     module_controls: dict[str, tuple[Any, int, Any, Any]] = {}
 
+    history_views = Adw.ViewStack(vexpand=True)
+    history_switcher = Adw.ViewSwitcher(stack=history_views, halign=Gtk.Align.CENTER)
+    history_dialog_body.append(history_switcher)
+    history_dialog_body.append(history_views)
+    recent_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    history_views.add_titled(recent_page, "recent", "Recent runs")
+    ledger_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    history_views.add_titled(ledger_page, "ledger", "Ledger")
+    ledger_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    ledger_page.append(scroll_view(ledger_box))
+    ledger_footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    ledger_page.append(ledger_footer)
+    ledger_previous = Gtk.Button(label="Previous")
+    ledger_next = Gtk.Button(label="Next")
+    ledger_refresh = Gtk.Button(label="Refresh")
+    ledger_page_label = Gtk.Label(label="Page 1 of 1 (0 entries)", hexpand=True)
+    for widget in (ledger_previous, ledger_page_label, ledger_next, ledger_refresh):
+        ledger_footer.append(widget)
     history_filter = Gtk.DropDown.new_from_strings(["All modules"])
     history_filter.set_halign(Gtk.Align.START)
     history_filter.update_property([Gtk.AccessibleProperty.LABEL], ["Filter by module"])
-    history_dialog_body.append(history_filter)
+    recent_page.append(history_filter)
     history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    history_dialog_body.append(scroll_view(history_box))
+    recent_page.append(scroll_view(history_box))
     history_module_ids: list[str] = []
+
+    preset_picker = Gtk.DropDown.new_from_strings(["Every hour", "Every day", "Once a week", "Once a month"])
+    preset_picker.update_property([Gtk.AccessibleProperty.LABEL], ["Frequency"])
+    schedule_body.append(preset_picker)
+    weekday_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    weekday_row.append(Gtk.Label(label="Weekday", hexpand=True, xalign=0))
+    weekday_picker = Gtk.DropDown.new_from_strings(list(_WEEKDAYS))
+    weekday_picker.update_property([Gtk.AccessibleProperty.LABEL], ["Weekday"])
+    weekday_row.append(weekday_picker)
+    schedule_body.append(weekday_row)
+    day_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    day_row.append(Gtk.Label(label="Day of month", hexpand=True, xalign=0))
+    day_picker = Gtk.SpinButton.new_with_range(1, 28, 1)
+    day_picker.update_property([Gtk.AccessibleProperty.LABEL], ["Day of month"])
+    day_row.append(day_picker)
+    schedule_body.append(day_row)
+    time_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    time_row.append(Gtk.Label(label="Time", hexpand=True, xalign=0))
+    hour_picker = Gtk.SpinButton.new_with_range(0, 23, 1)
+    minute_picker = Gtk.SpinButton.new_with_range(0, 59, 1)
+    hour_picker.update_property([Gtk.AccessibleProperty.LABEL], ["Hour"])
+    minute_picker.update_property([Gtk.AccessibleProperty.LABEL], ["Minute"])
+    time_row.append(hour_picker)
+    time_row.append(Gtk.Label(label=":"))
+    time_row.append(minute_picker)
+    schedule_body.append(time_row)
+    schedule_summary = Gtk.Label(xalign=0, wrap=True)
+    schedule_body.append(schedule_summary)
+    schedule_feedback = Gtk.Label(xalign=0, wrap=True)
+    schedule_body.append(schedule_feedback)
+    schedule_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+    schedule_cancel = Gtk.Button(label="Cancel")
+    schedule_save = Gtk.Button(label="Save schedule")
+    schedule_save.add_css_class("suggested-action")
+    schedule_actions.append(schedule_cancel)
+    schedule_actions.append(schedule_save)
+    schedule_body.append(schedule_actions)
 
     def clear(box: Any) -> None:
         child = box.get_first_child()
@@ -705,6 +818,8 @@ def build_widget() -> Any:
             minimum, natural, minimum_baseline, natural_baseline = Gtk.ScrolledWindow.do_measure(
                 self, orientation, for_size
             )
+            if orientation == Gtk.Orientation.HORIZONTAL:
+                return minimum, natural, -1, -1
             if orientation == Gtk.Orientation.VERTICAL and self.preview_rows:
                 width = max(1, for_size - 32) if for_size >= 0 else -1
                 needed = sum(row.measure(orientation, width)[1] for row in self.preview_rows)
@@ -938,8 +1053,10 @@ def build_widget() -> Any:
         history = data["history"] if data["history_ready"] else []
         if history and isinstance(history[0].get("finished_at"), str):
             last_update_label.set_text(f"Last update: {_local_time(history[0]['finished_at'])}")
+            history_button.set_subtitle(f"Last run {_local_time(history[0]['finished_at'])}")
         else:
             last_update_label.set_text("Last update time unavailable")
+            history_button.set_subtitle("No runs recorded" if data["history_ready"] else "History unavailable")
 
         outcomes_message.set_visible(not history)
         if not history:
@@ -1015,13 +1132,8 @@ def build_widget() -> Any:
         if known:
             timer_switch.set_active(data["timer_enabled"])
         message = data["timer_message"] or "Install available updates automatically on schedule."
-        timer_message_label.set_text(message)
-        timer_message_label.remove_css_class("success")
-        timer_message_label.remove_css_class("error")
-        timer_message_label.remove_css_class("dim-label")
-        timer_message_label.add_css_class(
-            "error" if "unavailable" in message.lower() or "refus" in message.lower() else "dim-label"
-        )
+        timer_row.set_subtitle(GLib.markup_escape_text(message))
+        render_schedule()
 
     def render_safe_modes() -> None:
         safe_modules = data["safe_modules"]
@@ -1038,17 +1150,17 @@ def build_widget() -> Any:
         if enabled is None:
             summary = "Could not read Safe mode settings." if read_error else "Reading Safe mode settings…"
         elif enabled:
-            summary = "Holding core updates to the signed Fire Seal with automatic rollback."
+            summary = "On — holds core updates to the signed Fire Seal with automatic rollback."
         else:
-            summary = "Taking newest module releases right away with no automatic rollback."
+            summary = "Off — new releases install right away, with no automatic rollback."
         if enabled:
             breaker.add_css_class("accent")
         else:
             breaker.remove_css_class("accent")
         feedback = ("Saving Safe mode setting…", False) if pending else data["safe_mode_feedback"]
         message, error = feedback if feedback is not None else (summary, read_error)
+        safe_mode_row.set_subtitle(GLib.markup_escape_text(message))
         for label, text, failed in (
-            (safe_mode_message_label, message, error),
             (modules_safe_summary, summary, read_error),
             (modules_safe_feedback, message if feedback is not None else "", error),
         ):
@@ -1097,6 +1209,7 @@ def build_widget() -> Any:
         ready = data["modules_ready"]
         items = data["modules"] if ready else []
         error = data["modules_error"] or ("" if ready else "Update modules unavailable.")
+        modules_button.set_subtitle(GLib.markup_escape_text(f"{sum(item['enabled'] is True for item in items)} enabled" if ready else error))
         module_error_label.set_text(error)
         module_error_label.set_visible(bool(error))
         module_empty_label.set_visible(ready and not items)
@@ -1162,6 +1275,12 @@ def build_widget() -> Any:
             render_module_setting(item)
 
     def render_pending() -> None:
+        expanded = {}
+        child = pending_box.get_first_child()
+        while child is not None:
+            if isinstance(child, Adw.ExpanderRow):
+                expanded[getattr(child, "_interactable_id", "")] = child.get_expanded()
+            child = child.get_next_sibling()
         clear(pending_box)
         data["max_buttons"] = {}
         data["action_focus"] = []
@@ -1175,10 +1294,22 @@ def build_widget() -> Any:
             render_silenced()
             return
         visible_items = [item for item in data["interactables"] if not item["silenced"]]
+        pending_group.set_title(f"Config changes waiting for you ({len(visible_items)})")
         pending_group.set_visible(bool(visible_items))
         for item in visible_items:
             identifier = item["id"]
-            frame, card = make_card()
+            diff = item.get("diff")
+            rows = diff_rows(diff) if isinstance(diff, str) and diff else []
+            counts = f"−{sum(sign == '-' for sign, _, _ in rows)} +{sum(sign == '+' for sign, _, _ in rows)}"
+            subtitle = " · ".join(part for part in (counts, _interactable_time_line(item)) if part)
+            frame = Adw.ExpanderRow(title=GLib.markup_escape_text(_text(item.get("target_path"))),
+                                    subtitle=GLib.markup_escape_text(subtitle),
+                                    expanded=expanded.get(identifier, False))
+            frame._interactable_id = identifier
+            data["action_focus"].append(frame)
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            for edge in ("top", "bottom", "start", "end"):
+                getattr(card, f"set_margin_{edge}")(12)
             append_interactable_file(card, item)
             message = data["agree_messages"].get(identifier, "")
             if message:
@@ -1187,6 +1318,7 @@ def build_widget() -> Any:
                 card.append(message_label)
 
             append_actions(card, item, maximize=True)
+            frame.add_row(card)
             pending_box.append(frame)
         render_silenced()
         if data["max_id"] is not None:
@@ -1195,9 +1327,8 @@ def build_widget() -> Any:
     def render_silenced() -> None:
         clear(silenced_box)
         items = [item for item in data["interactables"] if item["silenced"]] if data["interactables_ready"] else []
-        silenced_button.get_child().set_label(f"Silenced ({len(items)})" if items else "Silenced")
-        silenced_button.set_tooltip_text("Files you silenced" if items else "Nothing is silenced")
-        silenced_button.set_sensitive(bool(items) or silenced_dialog.get_parent() is not None)
+        silenced_button.set_subtitle(f"{len(items)} silenced")
+        silenced_button.set_visible(bool(items))
         if not items:
             append_message(silenced_box, "Nothing is silenced.")
         for item in items:
@@ -1336,6 +1467,185 @@ def build_widget() -> Any:
         display = _button.get_display()
         if display is not None:
             display.get_clipboard().set(text)
+
+    def render_schedule() -> None:
+        calendar = data["schedule"]
+        label = _calendar_label(calendar) if isinstance(calendar, str) else (data["schedule_error"] or "Reading schedule…")
+        if isinstance(calendar, str) and label and data["timer_known"] and not data["timer_enabled"]:
+            if label.startswith(("Every ", "Monthly ")):
+                label = label[0].lower() + label[1:]
+            label = "Off · would run " + label
+        schedule_row.set_subtitle(GLib.markup_escape_text(label))
+        schedule_row.set_sensitive(isinstance(calendar, str) and not data["schedule_busy"])
+
+    def finish_schedule(receipt: Any, error: str | None, generation: int) -> bool:
+        if generation != reads["schedule"] or not data["alive"]:
+            return False
+        if not error and isinstance(receipt, dict) and _receipt_ok(receipt) and _text(receipt.get("calendar")):
+            data["schedule"] = receipt["calendar"]
+            data["schedule_error"] = ""
+        else:
+            data["schedule"] = None
+            data["schedule_error"] = error or _receipt_error(receipt, "Update schedule unavailable.")
+        render_schedule()
+        return False
+
+    def schedule_changed(*_args: Any) -> None:
+        preset = preset_picker.get_selected()
+        weekday_row.set_visible(preset == 2)
+        day_row.set_visible(preset == 3)
+        time_row.set_visible(preset != 0)
+        calendar = _calendar_expression(preset, weekday_picker.get_selected(), day_picker.get_value_as_int(),
+                                        hour_picker.get_value_as_int(), minute_picker.get_value_as_int())
+        schedule_summary.set_text(_calendar_label(calendar))
+
+    def open_schedule(_row: Any) -> None:
+        if not data["alive"] or data["schedule_busy"] or schedule_dialog.get_parent() is not None:
+            return
+        parsed = _parse_calendar(data["schedule"] or "") or (0, 0, 1, 3, 0)
+        preset, weekday, day, hour, minute = parsed
+        preset_picker.set_selected(preset)
+        weekday_picker.set_selected(weekday)
+        day_picker.set_value(day)
+        hour_picker.set_value(hour)
+        minute_picker.set_value(minute)
+        schedule_feedback.set_text("")
+        schedule_changed()
+        schedule_dialog.present(stack)
+
+    def save_schedule(_button: Any) -> None:
+        if data["schedule_busy"]:
+            return
+        calendar = _calendar_expression(preset_picker.get_selected(), weekday_picker.get_selected(),
+                                        day_picker.get_value_as_int(), hour_picker.get_value_as_int(),
+                                        minute_picker.get_value_as_int())
+        data["schedule_busy"] = True
+        schedule_dialog.set_can_close(False)
+        schedule_cancel.set_sensitive(False)
+        reads["schedule"] += 1
+        generation = reads["schedule"]
+        schedule_save.set_sensitive(False)
+        schedule_feedback.set_text("Saving schedule…")
+        render_schedule()
+        def current() -> bool:
+            return data["alive"] and generation == reads["schedule"]
+        def saved(receipt: Any, error: str | None) -> bool:
+            if not current():
+                return False
+            if error or not isinstance(receipt, dict) or not _receipt_ok(receipt):
+                data["schedule_busy"] = False
+                schedule_dialog.set_can_close(True)
+                schedule_cancel.set_sensitive(True)
+                schedule_save.set_sensitive(True)
+                schedule_feedback.set_text(error or _receipt_error(receipt, "Schedule change refused."))
+                render_schedule()
+                return False
+            schedule_feedback.set_text("Confirming schedule…")
+            def confirmed(observed: Any, read_error: str | None) -> bool:
+                if not current():
+                    return False
+                data["schedule_busy"] = False
+                schedule_dialog.set_can_close(True)
+                schedule_cancel.set_sensitive(True)
+                schedule_save.set_sensitive(True)
+                if (not read_error and isinstance(observed, dict) and _receipt_ok(observed)
+                        and observed.get("calendar") == calendar):
+                    data["schedule"] = calendar
+                    data["schedule_error"] = ""
+                    schedule_dialog.close()
+                else:
+                    schedule_feedback.set_text("Could not confirm the schedule.")
+                render_schedule()
+                return False
+            _background(GLib, lambda: _settings_request(SCHEDULE_DOOR, {}), confirmed)
+            return False
+        _background(GLib, lambda: _attended_request(SCHEDULE_DOOR, {"calendar": calendar},
+                                                    lambda: prompt_pin(current), flat=True), saved)
+
+    def request_ledger(offset: int) -> None:
+        if not data["alive"] or data["ledger_busy"] or history_dialog.get_parent() is None:
+            return
+        data["ledger_busy"] = True
+        reads["ledger"] += 1
+        generation = reads["ledger"]
+        clear(ledger_box)
+        append_message(ledger_box, "Reading ledger…")
+        ledger_previous.set_sensitive(False)
+        ledger_next.set_sensitive(False)
+        ledger_refresh.set_sensitive(False)
+        def current() -> bool:
+            return (data["alive"] and generation == reads["ledger"] and history_dialog.get_parent() is not None
+                    and history_views.get_visible_child_name() == "ledger")
+        def finished(receipt: Any, error: str | None) -> bool:
+            if not current():
+                return False
+            data["ledger_busy"] = False
+            clear(ledger_box)
+            ledger_refresh.set_sensitive(True)
+            if (error or not isinstance(receipt, dict) or not _receipt_ok(receipt)
+                    or not isinstance(receipt.get("rows"), list)
+                    or type(receipt.get("total_lines")) is not int or receipt["total_lines"] < 0):
+                append_message(ledger_box, error or _receipt_error(receipt, "Ledger unavailable."), error=True)
+                return False
+            if any(not isinstance(item, dict) or
+                   (item.get("signal") is not None and not isinstance(item.get("signal"), str))
+                   for item in receipt["rows"]):
+                append_message(ledger_box, "Ledger returned an invalid entry.", error=True)
+                return False
+            total = receipt["total_lines"]
+            if offset > 0 and offset >= total:
+                # The ledger can shrink between page requests. Re-read the
+                # last extant page instead of displaying a nonexistent page.
+                request_ledger(((total - 1) // 20) * 20 if total else 0)
+                return False
+            data["ledger_offset"] = offset
+            data["ledger_total"] = total
+            pages = max(1, (total + 19) // 20)
+            ledger_page_label.set_text(f"Page {offset // 20 + 1} of {pages} ({total} entries)")
+            ledger_previous.set_sensitive(offset > 0)
+            ledger_next.set_sensitive(offset + 20 < total)
+            if not receipt["rows"]:
+                append_message(ledger_box, "No ledger entries recorded.")
+            for item in receipt["rows"]:
+                frame, body = make_card()
+                head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                title = " · ".join(filter(None, (_text(item.get("target")), _text(item.get("verb"))))) or "Deed"
+                title_label = Gtk.Label(label=title, xalign=0, wrap=True, hexpand=True)
+                title_label.add_css_class("title-4")
+                head.append(title_label)
+                time_label = Gtk.Label(label=_local_time(item.get("at")), xalign=1)
+                time_label.add_css_class("dim-label")
+                head.append(time_label)
+                body.append(head)
+                outcome = _text(item.get("outcome")) or "unknown"
+                outcome_label = Gtk.Label(label=outcome, xalign=0)
+                outcome_label.add_css_class("success" if outcome in ("ok", "success", "changed") else "error" if outcome in ("failed", "error") else "dim-label")
+                body.append(outcome_label)
+                meta = []
+                if kind := _text(item.get("kind")):
+                    meta.append(kind)
+                duration = item.get("duration_ms")
+                if type(duration) is int and duration >= 0:
+                    meta.append(_duration(duration))
+                if meta:
+                    append_message(body, " · ".join(meta))
+                signal = _text(item.get("signal"))
+                if signal and signal != "none":
+                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    label = Gtk.Label(label=signal, xalign=0, wrap=True, selectable=True, hexpand=True)
+                    row.append(label)
+                    copy = Gtk.Button(label="Copy")
+                    copy.connect("clicked", copy_failure, signal)
+                    row.append(copy)
+                    body.append(row)
+                elif item.get("trouble") or outcome in ("failed", "error"):
+                    copy = Gtk.Button(label="Copy", halign=Gtk.Align.START)
+                    copy.connect("clicked", copy_failure, f"{title} · {outcome}")
+                    body.append(copy)
+                ledger_box.append(frame)
+            return False
+        _background(GLib, lambda: _attended_request(LEDGER_DOOR, {"organ": "harmonia", "offset": offset, "limit": 20},
+                                                    lambda: prompt_pin(current), flat=True), finished)
 
     def _refresh_headline() -> None:
         render_status()
@@ -1558,6 +1868,8 @@ def build_widget() -> Any:
         request_read("interactables", INTERACTABLES_DOOR, finish_interactables)
         request_headline()
         request_timer()
+        if not data["schedule_busy"]:
+            request_read("schedule", SCHEDULE_DOOR, finish_schedule)
 
     def refresh_all() -> None:
         if not data["alive"]:
@@ -1940,6 +2252,7 @@ def build_widget() -> Any:
 
     def open_history(_button: Any) -> None:
         if data["alive"] and history_dialog.get_parent() is None:
+            history_views.set_visible_child_name("recent")
             history_dialog.present(stack)
             request_read("history", HISTORY_DOOR, finish_history)
 
@@ -1963,8 +2276,9 @@ def build_widget() -> Any:
                 return False
             root = stack.get_root()
             focus = root.get_focus() if root is not None else None
-            targets = [*header_buttons, *outcome_buttons, check_button, update_button, timer_switch,
-                       safe_mode_switch, *data["action_focus"]]
+            targets = [*outcome_buttons, update_button, check_button, timer_switch, schedule_row,
+                       safe_info, safe_mode_switch, *data["action_focus"], modules_button,
+                       history_button, silenced_button]
             targets = [widget for widget in targets if widget.get_mapped()
                        and widget.get_focusable() and widget.is_sensitive()]
             current = focus
@@ -1978,7 +2292,7 @@ def build_widget() -> Any:
                     return bool(targets[next_index].grab_focus())
         return False
 
-    for widget in (stack, *header_buttons):
+    for widget in (stack,):
         key_controller = Gtk.EventControllerKey.new()
         key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         key_controller.connect("key-pressed", on_key)
@@ -2001,7 +2315,7 @@ def build_widget() -> Any:
         dialog = active_dialog.get("dialog")
         if dialog is not None:
             dialog.close()
-        for popup in (comparison_dialog, modules_dialog, history_dialog, silenced_dialog):
+        for popup in (comparison_dialog, modules_dialog, history_dialog, silenced_dialog, schedule_dialog):
             if popup.get_parent() is not None:
                 popup.force_close()
         if data["refresh_source"] is not None:
@@ -2009,6 +2323,11 @@ def build_widget() -> Any:
             data["refresh_source"] = None
         for name in reads:
             reads[name] += 1
+        data["schedule_busy"] = False
+        data["ledger_busy"] = False
+        schedule_save.set_sensitive(True)
+        schedule_cancel.set_sensitive(True)
+        schedule_dialog.set_can_close(True)
 
     def periodic_refresh() -> bool:
         if not data["alive"]:
@@ -2030,12 +2349,29 @@ def build_widget() -> Any:
     modules_safe_handler = modules_safe_switch.connect("state-set", toggle_safe_mode, "harmonia")
     check_button.connect("clicked", check_updates)
     update_button.connect("clicked", update_now)
-    modules_button.connect("clicked", open_modules)
-    history_button.connect("clicked", open_history)
+    modules_button.connect("activated", open_modules)
+    history_button.connect("activated", open_history)
     for button in outcome_buttons:
         button.connect("clicked", open_history)
     history_filter_handler = history_filter.connect("notify::selected", lambda *_args: render_history())
-    silenced_button.connect("clicked", open_dialog, silenced_dialog)
+    silenced_button.connect("activated", open_dialog, silenced_dialog)
+    schedule_row.connect("activated", open_schedule)
+    for widget, signal in ((preset_picker, "notify::selected"), (weekday_picker, "notify::selected"),
+                           (day_picker, "value-changed"), (hour_picker, "value-changed"),
+                           (minute_picker, "value-changed")):
+        widget.connect(signal, schedule_changed)
+    schedule_cancel.connect("clicked", lambda _button: schedule_dialog.close())
+    schedule_save.connect("clicked", save_schedule)
+    def history_view_changed(*_args: Any) -> None:
+        if history_views.get_visible_child_name() == "ledger":
+            request_ledger(0)
+        else:
+            reads["ledger"] += 1
+            data["ledger_busy"] = False
+    history_views.connect("notify::visible-child-name", history_view_changed)
+    ledger_previous.connect("clicked", lambda _button: request_ledger(max(0, data["ledger_offset"] - 20)))
+    ledger_next.connect("clicked", lambda _button: request_ledger(data["ledger_offset"] + 20))
+    ledger_refresh.connect("clicked", lambda _button: request_ledger(data["ledger_offset"]))
     stack.connect("map", on_map)
     stack.connect("unmap", on_unmap)
 
@@ -2046,5 +2382,4 @@ def build_widget() -> Any:
     render_pending()
     render_history()
     refresh_all()
-    stack.header_buttons = header_buttons
     return stack
