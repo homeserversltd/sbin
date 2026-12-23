@@ -610,8 +610,11 @@ def _default_sway_bg_command(palette: Mapping[str, str]) -> str:
         pass
 
     default = SYSTEM_WALLPAPER_DIR / "homeserver-01.png"
-    if default.is_file():
-        return f"output * bg {json.dumps(str(default), ensure_ascii=False)} fill"
+    try:
+        if default.is_file():
+            return f"output * bg {json.dumps(str(default), ensure_ascii=False)} fill"
+    except OSError:
+        pass
     return f"output * bg {palette['surface_0']} solid_color"
 
 
