@@ -674,7 +674,13 @@ def build_widget():
             if not pkg.get("protected"):
                 button.add_css_class("destructive-action" if action == "remove" else "suggested-action")
                 button.connect("clicked", lambda *_: (sheet.close(), simulate(action, [name])))
-            box.append(button)
+            footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            for edge in ("top", "bottom", "start", "end"):
+                getattr(footer, "set_margin_" + edge)(12)
+            footer.append(button)
+            footer_clamp = Adw.Clamp(maximum_size=520)
+            footer_clamp.set_child(footer)
+            sheet.get_child().add_bottom_bar(footer_clamp)
             def log_done(status, _error):
                 if sheet in state["dialogs"] and _receipt_ok(status or {}) and status.get("log_tail"):
                     box.append(text_label("Recent apt log", "heading"))
