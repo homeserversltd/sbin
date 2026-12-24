@@ -46,4 +46,4 @@ Learn more at **[arpaservers.com](https://arpaservers.com)**.
 
 ## License
 
-`sbin` is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for the full terms.
+`sbin` is licensed under the **Business Source License 1.1**, converting to the **GNU Affero General Public License v3.0** three years after each version's release. See [license](license) for the full terms.
