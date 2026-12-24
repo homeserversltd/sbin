@@ -6,6 +6,8 @@
 import os
 import sys
 import pathlib
+import stat
+from collections import Counter
 import shutil # For removing directories during overwrite
 from agathodaimon.linker.logger_utils import get_logger, mutation
 from agathodaimon.linker.permissions_helper import get_app_permissions_for_path, set_file_ownership_and_permissions
@@ -202,7 +204,14 @@ def create_hardlink(source: pathlib.Path, destination_dir: pathlib.Path, name: s
 @mutation("delete")
 def delete_path(path: pathlib.Path) -> dict:
     """Apply the TUI's guarded file/directory deletion rule."""
-    if path.is_file():
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return {"ok": False, "status": "refused", "reason": "target is not a file or directory"}
+    except OSError as error:
+        return {"ok": False, "status": "failed", "error": str(error)}
+
+    if stat.S_ISREG(mode):
         try:
             path.unlink()
             logger.info(f"Deleted file: {path.name}")
@@ -210,46 +219,45 @@ def delete_path(path: pathlib.Path) -> dict:
         except OSError as error:
             logger.error(f"Error deleting file {path.name}: {error}")
             return {"ok": False, "status": "failed", "error": str(error)}
-    if not path.is_dir():
+    if not stat.S_ISDIR(mode):
         return {"ok": False, "status": "refused", "reason": "target is not a file or directory"}
 
+    refused = {"ok": False, "status": "refused", "reason": "directory contains non-hardlink content"}
+    files = []
+    directories = []
+    counts = Counter()
+    pending = [path]
     try:
-        items_inside = list(path.iterdir())
-    except OSError as error:
-        logger.error(f"Error reading directory {path.name}: {error}")
-        return {"ok": False, "status": "failed", "error": str(error)}
+        # Finish the whole no-follow eligibility walk before removing anything.
+        while pending:
+            directory = pending.pop()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    metadata = entry.stat(follow_symlinks=False)
+                    child = pathlib.Path(entry.path)
+                    if stat.S_ISDIR(metadata.st_mode):
+                        directories.append(child)
+                        pending.append(child)
+                    elif stat.S_ISREG(metadata.st_mode):
+                        key = (metadata.st_dev, metadata.st_ino)
+                        counts[key] += 1
+                        files.append((child, key, metadata.st_nlink))
+                    else:
+                        return refused
+        if any(nlink <= counts[key] for _, key, nlink in files):
+            return refused
 
-    if not items_inside:
-        try:
-            path.rmdir()
-            logger.info(f"Removed empty directory: {path.name}")
-            return {"ok": True, "status": "deleted_empty_directory"}
-        except OSError as error:
-            logger.error(f"Error removing empty directory {path.name}: {error}")
-            return {"ok": False, "status": "failed", "error": str(error)}
-
-    try:
-        only_hardlinks = all(not item.is_dir() and item.stat().st_nlink > 1 for item in items_inside)
-    except OSError as error:
-        logger.error(f"Error reading directory {path.name}: {error}")
-        return {"ok": False, "status": "failed", "error": str(error)}
-    if not only_hardlinks:
-        logger.info(f"Directory '{path.name}' contains non-hardlink items. Skipping deletion.")
-        return {
-            "ok": False,
-            "status": "refused",
-            "reason": "directory contains non-hardlink content",
-        }
-
-    try:
-        for item in items_inside:
-            item.unlink()
-            logger.info(f"Deleted internal hardlink: {item.name}")
+        for child, _, _ in files:
+            child.unlink()
+            logger.info(f"Deleted internal hardlink: {child.name}")
+        for directory in reversed(directories):
+            directory.rmdir()
         path.rmdir()
+        status = "deleted_hardlink_directory" if files or directories else "deleted_empty_directory"
         logger.info(f"Removed directory: {path.name}")
-        return {"ok": True, "status": "deleted_hardlink_directory"}
+        return {"ok": True, "status": status}
     except OSError as error:
-        logger.error(f"Error cleaning up directory {path.name}: {error}")
+        logger.error(f"Error deleting directory {path.name}: {error}")
         return {"ok": False, "status": "failed", "error": str(error)}
 
 
