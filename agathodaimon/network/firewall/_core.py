@@ -1748,7 +1748,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
             if action == "register":
                 manager = manager or _dhcp_manager(dhcp_manager_factory)
                 observed, leases = _observed_projection(manager, policies, runner, base_firewall_path)
-                if mac not in {row["mac"] for row in observed}:
+                if mac not in {row["mac"] for row in observed} and mac not in _reservation_rows(manager):
                     raise FirewallRefused("firewall-mac-not-observed")
                 pinned_ip, created, reservation_error = _reservation_for(manager, mac)
                 if reservation_error:
