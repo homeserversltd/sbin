@@ -46,7 +46,6 @@ STATUS_SCHEMA = "caduceus.update.status.v1"
 HISTORY_SCHEMA = "caduceus.update.history.v1"
 UPDATE_POLL_MS = 3_000
 UPDATE_WATCH_SECONDS = 30 * 60
-_MODULE_CARD_CLASS: Any = None
 
 
 def _matches_read_schema(receipt: Any, former: str, path: str) -> bool:
@@ -127,60 +126,6 @@ def _is_core_module(item: dict[str, Any], safe_modules: set[str] | None) -> bool
 def _toggle_module(identifier: str, payload: dict[str, Any], prompt: Callable[[], str | None]) -> dict[str, Any]:
     body = {"id": identifier, "state": "on" if payload["enabled"] else "off"}
     return _attended_request(MODULE_TOGGLE_DOOR, body, prompt, flat=True)
-
-
-def _module_card_class(Gtk: Any) -> Any:
-    global _MODULE_CARD_CLASS
-    if _MODULE_CARD_CLASS is None:
-        class ModuleSquareCardLayout(Gtk.LayoutManager):
-            __gtype_name__ = "AgathodaimonHarmoniaModuleSquareCardLayout"
-
-            def do_get_request_mode(self, widget: Any) -> Any:
-                return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
-
-            def do_measure(
-                self,
-                widget: Any,
-                orientation: Any,
-                for_size: int,
-            ) -> tuple[int, int, int, int]:
-                content = widget.get_first_child()
-                if content is None:
-                    return 0, 0, -1, -1
-
-                if orientation == Gtk.Orientation.HORIZONTAL:
-                    minimum, _, _, _ = content.measure(orientation, for_size)
-                    minimum = max(176, minimum)
-                    natural = max(176, minimum)
-                    return minimum, natural, -1, -1
-
-                minimum, natural, _, _ = content.measure(orientation, for_size)
-                square = max(176 if for_size < 0 else for_size, minimum)
-                return square, max(square, natural), -1, -1
-
-            def do_allocate(self, widget: Any, width: int, height: int, baseline: int) -> None:
-                content = widget.get_first_child()
-                if content is not None:
-                    content.allocate(width, height, baseline, None)
-
-        class ModuleSquareCard(Gtk.Box):
-            __gtype_name__ = "AgathodaimonHarmoniaModuleSquareCard"
-
-            def __init__(self) -> None:
-                super().__init__(orientation=Gtk.Orientation.VERTICAL)
-                self.set_layout_manager(ModuleSquareCardLayout())
-                self.add_css_class("card")
-                self.set_hexpand(True)
-                self.set_vexpand(True)
-                self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-                self.content.set_hexpand(True)
-                self.content.set_vexpand(True)
-                for edge in ("top", "bottom", "start", "end"):
-                    getattr(self.content, f"set_margin_{edge}")(12)
-                self.append(self.content)
-
-        _MODULE_CARD_CLASS = ModuleSquareCard
-    return _MODULE_CARD_CLASS
 
 
 def _text(value: Any) -> str:
@@ -397,7 +342,6 @@ def build_widget() -> Any:
     gi.require_version("Adw", "1")
     from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-    ModuleSquareCard = _module_card_class(Gtk)
     active_dialog: dict[str, Any] = {}
 
     reads = {name: 0 for name in (
@@ -602,7 +546,8 @@ def build_widget() -> Any:
     def make_module_flow() -> Any:
         return Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-            min_children_per_line=1, max_children_per_line=3, column_spacing=12, row_spacing=12,
+            min_children_per_line=1, max_children_per_line=2,
+            column_spacing=10, row_spacing=10, valign=Gtk.Align.START,
         )
 
     module_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -1227,12 +1172,17 @@ def build_widget() -> Any:
             clear(core_module_flow)
             clear(other_module_flow)
             for identifier, title, summary, repo_tag, core in layout:
-                card = ModuleSquareCard()
-                content = card.content
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=False)
+                card.add_css_class("card")
+                content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, vexpand=True)
+                for edge in ("top", "bottom", "start", "end"):
+                    getattr(content, f"set_margin_{edge}")(10)
+                card.append(content)
+
                 title = title or _humanize(identifier)
                 header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 title_label = Gtk.Label(label=title, xalign=0, wrap=True, hexpand=True)
-                title_label.add_css_class("title-4")
+                title_label.add_css_class("heading")
                 header.append(title_label)
                 repo_label = Gtk.Label(label=repo_tag, xalign=1, valign=Gtk.Align.START)
                 for css_class in ("monospace", "dim-label", "update-module-repo-pill"):
