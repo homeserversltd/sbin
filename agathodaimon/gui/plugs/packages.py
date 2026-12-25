@@ -61,12 +61,15 @@ def build_widget():
              "search_timer": 0, "poll_timer": 0, "polling": False, "busy": False,
              "scope": "all", "tier": "user", "counts": {}, "truncated": False,
              "tx": {}, "last_tx": None, "error": "", "interrupted": False,
-             "dialogs": set(), "window": None, "keys": None, "split": False,
+             "dialogs": set(), "window": None, "keys": None,
+             "view_mode": "split", "saved_pos": None,
              "mutating": 0, "confirming": False, "deferred_error": ""}
     tasks = Gtk.Button(visible=False, valign=Gtk.Align.CENTER)
+    view_btn = Gtk.Button.new_from_icon_name("view-dual-symbolic")
+    view_btn.set_focus_on_click(False)
     refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
     refresh.set_tooltip_text("Refresh package catalog")
-    root.header_buttons = (tasks, refresh)
+    root.header_buttons = (tasks, view_btn, refresh)
 
     def request(path, payload, finish, attended=False):
         epoch = state["epoch"]
@@ -691,6 +694,47 @@ def build_widget():
     def inside(focus, widget):
         return focus is not None and (focus == widget or focus.is_ancestor(widget))
 
+    views = {
+        "split": ("Split", "available"),
+        "available": ("Available only", "installed"),
+        "installed": ("Installed only", "split"),
+    }
+
+    def update_view_tooltip():
+        label, next_mode = views[state["view_mode"]]
+        view_btn.set_tooltip_text(f"View: {label} (click for {views[next_mode][0]})")
+
+    def restore_split():
+        if state["view_mode"] != "split":
+            return
+        if state["saved_pos"]:
+            paned.set_position(state["saved_pos"])
+        elif state["alive"] and paned.get_height() > 1:
+            paned.set_position(int(paned.get_height() * .52))
+
+    def cycle_view(_button):
+        current = state["view_mode"]
+        if current == "split" and paned.get_position() > 0:
+            state["saved_pos"] = paned.get_position()
+        mode = views[current][1]
+        state["view_mode"] = mode
+        focus = state["window"].get_focus() if state["window"] else None
+        in_top = inside(focus, searchbar) or inside(focus, available[5])
+        in_bottom = inside(focus, bottom)
+        searchbar.set_visible(mode != "installed")
+        available[5].set_visible(mode != "installed")
+        bottom.set_visible(mode != "available")
+        if mode == "available" and in_bottom:
+            search.grab_focus()
+        elif mode == "installed" and in_top:
+            tiers.grab_focus()
+        elif mode == "split":
+            restore_split()
+        update_view_tooltip()
+
+    update_view_tooltip()
+    view_btn.connect("clicked", cycle_view)
+
     def key_pressed(_controller, key, _code, mods):
         window = state["window"]
         focus = window.get_focus() if window else None
@@ -723,8 +767,11 @@ def build_widget():
             # older window capture would otherwise scroll the first pane.
             search.set_position(0 if key in home else -1)
             return True
-        if key in home + end + up + down and (inside(focus, body) or in_search):
-            scroll = installed[4] if inside(focus, bottom) else available[4]
+        mode = state["view_mode"]
+        single_header = mode != "split" and focus in root.header_buttons
+        if key in home + end + up + down and (inside(focus, body) or single_header):
+            use_installed = mode == "installed" or (mode == "split" and inside(focus, bottom))
+            scroll = installed[4] if use_installed else available[4]
             adjustment = scroll.get_vadjustment()
             lower = adjustment.get_lower()
             maximum = max(lower, adjustment.get_upper() - adjustment.get_page_size())
@@ -746,12 +793,8 @@ def build_widget():
             keys.connect("key-pressed", key_pressed)
             window.add_controller(keys)
             state["keys"], state["window"] = keys, window
-        def split_once():
-            if state["alive"] and not state["split"] and paned.get_height() > 1:
-                paned.set_position(int(paned.get_height() * .52))
-                state["split"] = True
-            return False
-        GLib.idle_add(split_once)
+        if not paned.get_property("position-set"):
+            GLib.idle_add(restore_split)
         queue_search()
         read_installed()
         poll_status()
