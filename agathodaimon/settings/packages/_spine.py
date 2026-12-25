@@ -38,9 +38,9 @@ _HARMONIA_ROOT = Path("/etc/harmonia")
 _MANIFEST_LIMIT = 2 * 1024 * 1024
 _GENERIC_PACKAGE_ROOTS = frozenset((
     "/", "/etc", "/etc/systemd", "/etc/systemd/system", "/etc/xdg",
-    "/etc/xdg/menus", "/etc/sudoers.d", "/usr", "/usr/local",
-    "/usr/local/bin", "/usr/local/sbin", "/home", "/home/owner",
-    "/home/owner/.config",
+    "/etc/xdg/menus", "/etc/sudoers.d", "/usr", "/usr/share", "/usr/lib", "/usr/libexec",
+    "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/var", "/var/lib",
+    "/home", "/home/owner", "/home/owner/.config",
 ))
 
 
@@ -483,17 +483,38 @@ def _purge_conflict(package, managed):
     targets = set()
     try:
         for item in managed:
-            targets.add(str(_checked_path(item, True)))
+            targets.add(_checked_path(item, True))
     except (TypeError, ValueError):
         raise ValueError("purge-file-inspection-unavailable") from None
     for item in owned:
         package_path = PurePosixPath(item)
-        for target in targets:
-            target_path = PurePosixPath(target)
-            if (package_path == target_path or target_path in package_path.parents
-                    or (package_path in target_path.parents and item not in _GENERIC_PACKAGE_ROOTS)):
-                return True
-    return False
+        if package_path in targets or any(parent in targets for parent in package_path.parents):
+            return True
+
+    ancestors = {str(parent) for target in targets for parent in target.parents}
+    candidates = (owned & ancestors) - _GENERIC_PACKAGE_ROOTS
+    if not candidates:
+        return False
+
+    search = nidus_run(["dpkg-query", "-S", *sorted(candidates)], timeout=15,
+                       kill_group=True, stdin=subprocess.DEVNULL)
+    if search.returncode or not isinstance(search.stdout, str):
+        raise ValueError("purge-file-inspection-unavailable")
+    owners = {}
+    for line in search.stdout.splitlines():
+        names, _, path = line.partition(": ")
+        try:
+            directory = str(_checked_path(path, True))
+        except ValueError:
+            raise ValueError("purge-file-inspection-unavailable") from None
+        for owner in names.split(","):
+            name = owner.strip().split(":", 1)[0]
+            if not _NAME.fullmatch(name):
+                raise ValueError("purge-file-inspection-unavailable")
+            owners.setdefault(directory, set()).add(name)
+    if not candidates.issubset(owners):
+        raise ValueError("purge-file-inspection-unavailable")
+    return any(len(owners[item]) <= 1 for item in candidates)
 
 
 def _yes(value):
