@@ -1181,7 +1181,7 @@ def build_widget() -> Any:
 
                 title = title or _humanize(identifier)
                 header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                title_label = Gtk.Label(label=title, xalign=0, wrap=True, hexpand=True)
+                title_label = Gtk.Label(label=title, xalign=0, wrap=True, hexpand=True, width_chars=10, max_width_chars=22)
                 title_label.add_css_class("heading")
                 header.append(title_label)
                 repo_label = Gtk.Label(label=repo_tag, xalign=1, valign=Gtk.Align.START)
@@ -1190,11 +1190,11 @@ def build_widget() -> Any:
                 header.append(repo_label)
                 content.append(header)
                 if summary:
-                    summary_label = Gtk.Label(label=summary, xalign=0, wrap=True)
+                    summary_label = Gtk.Label(label=summary, xalign=0, wrap=True, width_chars=16, max_width_chars=30)
                     summary_label.add_css_class("dim-label")
                     content.append(summary_label)
 
-                setting_label = Gtk.Label(xalign=0, wrap=True, visible=False)
+                setting_label = Gtk.Label(xalign=0, wrap=True, visible=False, max_width_chars=30)
                 content.append(setting_label)
                 control_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 control_row.set_vexpand(True)
@@ -1205,7 +1205,7 @@ def build_widget() -> Any:
                 control_row.append(module_switch)
                 content.append(control_row)
                 handler = module_switch.connect("state-set", toggle_module, identifier)
-                error_label = Gtk.Label(xalign=0, wrap=True, visible=False)
+                error_label = Gtk.Label(xalign=0, wrap=True, visible=False, max_width_chars=30)
                 error_label.add_css_class("error")
                 content.append(error_label)
                 module_controls[identifier] = module_switch, handler, setting_label, error_label
