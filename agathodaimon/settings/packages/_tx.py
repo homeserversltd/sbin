@@ -327,7 +327,7 @@ def read_status(include_log=False, log_lines=80):
         answer["active"] = answer["state"] == "running" and running
     except (Refusal, OSError, ValueError):
         answer.update(ok=False, state="failed", firstMissingSignal="packages-status-unavailable")
-    if shutil.which("dpkg"):
+    if not answer["active"] and shutil.which("dpkg"):
         try:
             audit = nidus_run(["/usr/bin/dpkg", "--audit"], stdin=subprocess.DEVNULL, timeout=20, kill_group=True)
             if audit.returncode:
