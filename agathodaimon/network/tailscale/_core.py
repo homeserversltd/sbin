@@ -29,12 +29,19 @@ from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import runtime_root
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.run import popen as nidus_popen
-from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.write import WriteError, atomic_replace
+from agathodaimon._nidus.write import write as write_transaction
 from agathodaimon.carapace import normalize_profile
 
 NOUN = "tailscale"
 TAILSCALE = "/usr/bin/tailscale"
 KEA_CONFIG = Path("/etc/kea/kea-dhcp4.conf")
+UNBOUND_CONF_D = Path("/etc/unbound/unbound.conf.d")
+UNBOUND_TS_NET_CONF = UNBOUND_CONF_D / "tailscale-ts-net.conf"
+UNBOUND_TS_NET_CONTENT = (
+    b'server:\n    domain-insecure: "ts.net"\n'
+    b'forward-zone:\n    name: "ts.net."\n    forward-addr: 100.100.100.100\n'
+)
 NGINX = "/usr/sbin/nginx"
 MAX_BYTES = 32 * 1024 * 1024
 KEY_PATTERN = re.compile(r"^tskey-(auth|client)-[A-Za-z0-9-]+$")
@@ -335,17 +342,22 @@ def _preferences(*, client: bool = False) -> tuple[dict[str, Any] | None, str]:
         return None, "tailscale-prefs-invalid"
 
 
-def _prepare_home(action: str, before: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _is_client_profile() -> bool:
     try:
         profile_data = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
-        profile = normalize_profile(profile_data.get("profile")) if isinstance(profile_data, dict) else None
-        if not isinstance(profile, str):
-            raise ValueError("invalid profile")
     except FileNotFoundError:
-        profile = "homeserver"
+        return False  # Preserve the legacy HomeServer default.
+    profile = normalize_profile(profile_data.get("profile")) if isinstance(profile_data, dict) else None
+    if not isinstance(profile, str):
+        raise ValueError("invalid profile")
+    return bool(profile) and profile != "homeserver"
+
+
+def _prepare_home(action: str, before: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    try:
+        client = _is_client_profile()
     except (OSError, ValueError, UnicodeError, RecursionError):
         return None, _receipt(action, False, "tailscale-prefs-invalid", observed=before, attempt="read-profile")
-    client = bool(profile) and profile != "homeserver"
     routes, route_signal = ([], "none") if client else _home_routes()
     prefs, signal_name = _preferences(client=client)
     if prefs is None:
@@ -1325,6 +1337,50 @@ def _start_up(up_flags: list[str], prior_login_url: str | None) -> subprocess.Co
         return None
 
 
+def _sync_unbound_ts_net(enabled: bool) -> dict[str, Any]:
+    if not UNBOUND_CONF_D.is_dir():
+        return {"status": "skipped", "changed": False}
+
+    path = UNBOUND_TS_NET_CONF
+    candidate = UNBOUND_TS_NET_CONTENT if enabled else None
+    idle = {"status": "unchanged" if enabled else "absent", "changed": False}
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return {"status": "not-regular", "changed": False}
+        if enabled and _read_regular(path)[0] == candidate:
+            return idle
+    except FileNotFoundError:
+        if not enabled:
+            return idle
+    except (OSError, Refused):
+        return {"status": "read-failed", "changed": False}
+
+    def verify():
+        checkconf = shutil.which("unbound-checkconf") or shutil.which("unbound-checkconf", path="/usr/sbin")
+        if checkconf is not None:
+            result = _run([checkconf], 15)
+            if result is None or result.returncode != 0:
+                raise ValueError("unbound-checkconf failed")
+
+    # The shared writer atomically replaces the file and restores bytes and
+    # metadata on verification failure. Reload only after verification passes.
+    try:
+        parts = write_transaction([{"path": path, "candidate": candidate, "mode": 0o644}], verify=verify)
+    except WriteError as error:
+        if error.restore_errors:
+            return {"status": "rollback-failed", "changed": True}
+        phase_signal = error.parts["final_receipt"]["firstMissingSignal"]
+        status = "checkconf-failed" if phase_signal == "verify-failed" else "write-failed"
+        return {"status": status, "changed": False}
+    if not parts["changed"]:
+        return idle
+
+    result = unit.reload_or_restart("unbound.service", runner=lambda argv: _run(argv, 30))
+    if result is None or result.returncode != 0:
+        return {"status": "reload-failed", "changed": True}
+    return {"status": "installed" if enabled else "removed", "changed": True}
+
+
 def _up_receipt() -> dict[str, Any]:
     before, signal_name = _status()
     if before is None:
@@ -1336,8 +1392,11 @@ def _up_receipt() -> dict[str, Any]:
     if before["connected"]:
         final = dict(before, preferences=home["desired"], homeRouteSignal=home["routeSignal"])
         final["loginUrl"] = None
+        if not home["client"]:
+            final["unboundTsNet"] = _sync_unbound_ts_net(True)
+        changed = home["changed"] or final.get("unboundTsNet", {}).get("changed", False)
         return _receipt("up", True, observed=home["observed"], attempt="connected-home-preferences", final=final,
-                        mutation=home["changed"], changed=home["changed"])
+                        mutation=changed, changed=changed)
     up_flags = (["--reset"] if home["client"] else []) + home["upFlags"]
     result = _start_up(up_flags, before.get("loginUrl"))
     output = "" if result is None else result.stdout + "\n" + result.stderr
@@ -1365,6 +1424,9 @@ def _up_receipt() -> dict[str, Any]:
     pending = result is not None and after["status"] == "needs-login" and bool(login_url)
     ok = (result is not None and after["connected"]) or pending
     changed = home["changed"] or before["status"] != after["status"] or before["loginUrl"] != final["loginUrl"] or (result is not None and result.returncode == 0)
+    if after["connected"] and not home["client"]:
+        final["unboundTsNet"] = _sync_unbound_ts_net(True)
+        changed = changed or final["unboundTsNet"]["changed"]
     return _receipt("up", ok, "none" if ok else "tailscale-up-not-connected", observed=home["observed"],
                     could_change=["tailscaled login state"],
                     attempt={"command": "tailscale up --timeout=12s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
@@ -1382,6 +1444,15 @@ def _down_receipt() -> dict[str, Any]:
                         attempt={"command": "tailscale down", "returnCode": result.returncode if result else None}, mutation=result is not None)
     ok = result is not None and result.returncode == 0 and after["connected"] is False
     changed = before["status"] != after["status"]
+    if ok:
+        try:
+            client = _is_client_profile()
+        except (OSError, ValueError, UnicodeError, RecursionError):
+            after["unboundTsNet"] = {"status": "profile-unreadable", "changed": False}
+        else:
+            if not client:
+                after["unboundTsNet"] = _sync_unbound_ts_net(False)
+                changed = changed or after["unboundTsNet"]["changed"]
     return _receipt("down", ok, "none" if ok else "tailscale-down-readback-failed", observed=before,
                     could_change=["tailscaled login state"],
                     attempt={"command": "tailscale down", "returnCode": result.returncode if result else None},
@@ -1418,6 +1489,8 @@ def _authkey_receipt(key: str | None) -> dict[str, Any]:
     ok = result is not None and result.returncode == 0 and after["connected"] is True
     changed = home["changed"] or before["status"] != after["status"] or (result is not None and result.returncode == 0)
     final = dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"])
+    if ok and not home["client"]:
+        final["unboundTsNet"] = _sync_unbound_ts_net(True)
     return _receipt("authkey", ok, "none" if ok else "tailscale-authkey-authentication-failed", observed=home["observed"],
                     could_change=["tailscaled login state"],
                     attempt={"command": "tailscale up --auth-key=file:/dev/stdin --timeout=18s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
