@@ -12,9 +12,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 
 

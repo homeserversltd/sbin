@@ -1,7 +1,6 @@
 """Detached Debian transactions; progress is transient and the journal owns output."""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,15 +9,11 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 from contextlib import contextmanager
 
-# The transient worker runs under the system Python rather than the staff venv.
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-
-from agathodaimon._nidus.lock import held, LockUnavailable
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd, held
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings.packages._spine import validate_package
 
 UNIT = "caduceus-packages-tx.service"
@@ -58,17 +53,8 @@ def _read_state():
 def _write_state(state):
     directory = _run_dir()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".packages-tx-", dir=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(state, stream, separators=(",", ":"))
-            stream.write("\n")
-        os.replace(tmp, directory / "packages-tx.json")
-    finally:
-        try:
-            os.unlink(tmp)
-        except FileNotFoundError:
-            pass
+    payload = (json.dumps(state, separators=(",", ":")) + "\n").encode("utf-8")
+    atomic_replace(directory / "packages-tx.json", payload, 0o600, prefix=".packages-tx-")
 
 
 def _update(tx_id, **fields):
@@ -114,8 +100,8 @@ def _harmonia_lock(*, blocking=False):
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise Refusal("harmonia-lock-unavailable")
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-            except BlockingIOError as exc:
+                acquire_fd(fd, blocking=blocking)
+            except LockUnavailable as exc:
                 raise Refusal("harmonia-update-in-progress", "busy") from exc
         service = _ctl("is-active", "harmonia.service")
         status = service.stdout.strip()
@@ -194,12 +180,14 @@ def start(action, packages, install_recommends=True):
                          "current_package": None, "detail": None, "error": None, "exit_code": None}
                 _write_state(state)
                 cmd = ["/usr/bin/systemd-run", "--quiet", "--unit=" + UNIT,
-                       "--property=Type=exec", "--property=RemainAfterExit=yes"]
+                       "--property=Type=exec", "--property=RemainAfterExit=yes",
+                       "--working-directory=" + str(Path(__file__).resolve().parents[3])]
                 if "CADUCEUS_PACKAGES_RUN_DIR" in os.environ:
                     cmd.append("--setenv=CADUCEUS_PACKAGES_RUN_DIR=" + str(run_dir))
                 cmd += ["--", "/usr/bin/systemd-inhibit", "--what=shutdown:sleep", "--mode=block",
                         "--who=HOMESERVER Package Manager", "--why=Applying Debian package transaction", "--",
-                        "/usr/bin/python3", str(Path(__file__).resolve()), "--worker", tx_id,
+                        "/usr/bin/python3", "-E", "-s", "-B", "-m", "agathodaimon.settings.packages._tx",
+                        "--worker", tx_id,
                         action, "1" if install_recommends else "0", *packages]
                 try:
                     launched = nidus_run(cmd, stdin=subprocess.DEVNULL, timeout=30, kill_group=True)

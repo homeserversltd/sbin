@@ -24,6 +24,10 @@ class _EnvelopeStdin(StringIO):
     def buffer(self):
         return BytesIO(self.getvalue().encode("utf-8"))
 
+    @property
+    def staff_args(self) -> tuple[str, ...]:
+        return _request_state.get().args
+
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT.parent) not in sys.path: sys.path.insert(0, str(ROOT.parent))
@@ -42,10 +46,14 @@ from agathodaimon._seat import ForeignSeat, dump_intent_projection, read_intent_
 
 bridge_legacy_scratch_root()
 
-_stamp_target = None
-_stamp_seat = None
-_front_args = []
-_front_dry_run = False
+class _RequestState(NamedTuple):
+    args: tuple[str, ...] = ()
+    stamp_target: str | None = None
+    seat: dict | None = None
+    dry_run: bool = False
+
+
+_request_state = ContextVar("staff_request_state", default=_RequestState())
 _front_intents = ContextVar("staff_front_intents", default=None)
 _crossing_peer = ContextVar("staff_crossing_peer", default=None)
 _output_limit = ContextVar("staff_output_limit", default=None)
@@ -64,8 +72,9 @@ def _stamp_receipt(receipt, target):
     receipt.setdefault("attempt", None)
     signal = receipt.get("firstMissingSignal", receipt.get("first_missing_signal"))
     receipt.setdefault("final_receipt", {"ok": receipt["ok"], "firstMissingSignal": signal})
-    if _stamp_seat is not None:
-        receipt.setdefault("seat", _stamp_seat)
+    seat = _request_state.get().seat
+    if seat is not None:
+        receipt.setdefault("seat", seat)
     return receipt
 
 ALIASES = {"cert": ("network", "cert"), "vault": ("storage", "vault"), "upload": ("storage", "upload"), "nas": ("storage", "nas"), "backup": ("storage", "backup"), "forgejo": ("storage", "backup", "forgejo"), "time": ("settings", "datetime")}
@@ -353,13 +362,13 @@ def _walk_chord(path: Path, envelope: dict) -> int:
 
 
 def _dry_run_admits(path: Path, envelope: dict | None, argv: list[str] | None = None) -> bool:
-    global _front_dry_run
     payload = envelope.get("payload") if isinstance(envelope, dict) else None
     args = payload.get("args") if isinstance(payload, dict) else None
     candidates = (args if isinstance(args, list) else []) + (argv if isinstance(argv, list) else [])
-    _front_dry_run = _front_dry_run or (isinstance(payload, dict) and payload.get("dry-run") is True) or any(
+    if (isinstance(payload, dict) and payload.get("dry-run") is True) or any(
         arg in ("--dry-run", "--dry-run=true") for arg in candidates if isinstance(arg, str)
-    )
+    ):
+        _request_state.set(_request_state.get()._replace(dry_run=True))
     if not isinstance(payload, dict) or "dry-run" not in payload:
         args = payload.get("args") if isinstance(payload, dict) else None
         candidates = (args if isinstance(args, list) else []) + (argv if isinstance(argv, list) else [])
@@ -982,59 +991,6 @@ def _transmission_keys_json_argv(args: list[str]) -> bool:
     ) or named and any(argument == "--username" or argument.startswith("--username=") for argument in args[1:] if isinstance(argument, str))
 
 
-def _administrative_target(target: str, publication) -> bool:
-    if publication is None:
-        return False
-    _bands, _verbs, admin_bands, admin_verbs, _routes = publication
-    targets = {
-        resolved
-        for pair in admin_verbs
-        if (resolved := _crossing_resolved_target(list(pair))) is not None
-    }
-    return any(
-        target == published or target.startswith(published + "/")
-        for published in admin_bands | targets
-    )
-
-
-def _declares_administrative_band(target: str) -> bool:
-    try:
-        declaration = _index(ROOT / target)
-    except (OSError, UnicodeError, ValueError, RecursionError):
-        return False
-    sclerite = declaration.get("sclerite") if isinstance(declaration, dict) else None
-    features = sclerite.get("features") if isinstance(sclerite, dict) else None
-    if not isinstance(features, dict):
-        return False
-    for feature in features.values():
-        administrative = feature.get("administrative") if isinstance(feature, dict) else None
-        if isinstance(administrative, dict) and administrative.get("band") is True:
-            return True
-    return False
-
-
-def _administrative_candidate(target: str | None) -> bool:
-    if target is None:
-        return False
-    candidates = {
-            "local-ai/slot",
-            "appliance/sudo-passwordless",
-            "storage/nas/attach",
-            "storage/nas/detach",
-            "storage/nas/setup",
-            "storage/vault/open",
-            "storage/vault/policy",
-            "transmission/keys",
-        }
-    return (
-        target in candidates
-        or any(target.startswith(candidate + "/") for candidate in candidates)
-        or target.startswith("settings/")
-        or target in {"exousia/change", "exousia/reset-default"}
-        or _declares_administrative_band(target)
-    )
-
-
 def _envelope_operation(envelope: dict | None, remainder: list[str]) -> str | None:
     if remainder:
         if remainder[0] == "whitelist" and len(remainder) > 1:
@@ -1194,6 +1150,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
                   word: str | None = None, observed_extra=None,
                   sensitive: bool = False, **extra) -> None:
     """Answer a front-door miss without copying payload or option values."""
+    request = _request_state.get()
     walked = []
     cursor = ROOT
     stopped = word
@@ -1201,10 +1158,10 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
         if path is not None:
             cursor = path.parent if path.is_file() else path
             walked = list(cursor.relative_to(ROOT).parts)
-        elif _front_args:
-            first = _front_args[0]
+        elif request.args:
+            first = request.args[0]
             parts = (first.split("/") if "/" in first else
-                     list(ALIASES.get(first, (first,))) + _front_args[1:])
+                     [*ALIASES.get(first, (first,)), *request.args[1:]])
             for part in parts:
                 if part not in _children(cursor):
                     stopped = part
@@ -1221,7 +1178,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
     depth = 0
     aligned = True
     option_value = False
-    for index, item in enumerate(_front_args):
+    for index, item in enumerate(request.args):
         if not isinstance(item, str):
             words.append("<not-a-word>")
             aligned = False
@@ -1266,8 +1223,8 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
     ] or [" ".join([command, *(shlex.quote(part) for part in walked), "--help"])
           if resolved else command + " --help"]
     result.update(extra)
-    if _stamp_seat is not None:
-        result["seat"] = _stamp_seat
+    if request.seat is not None:
+        result["seat"] = request.seat
     encode = dump_intent_projection if "exousia" in help_result else json.dumps
     print(encode(result, separators=(",", ":")))
 
@@ -1380,6 +1337,7 @@ def main(argv=None):
     from agathodaimon._envelope import echo_scope
 
     process_argv = sys.argv
+    original_stdin = sys.stdin
     args = list(process_argv[1:] if argv is None else argv)
     debug = argv is None and bool(args and args[0] == "--debug")
     if debug:
@@ -1391,6 +1349,7 @@ def main(argv=None):
         try:
             return _scoped_main(args)
         finally:
+            sys.stdin = original_stdin
             if debug:
                 sys.argv = process_argv
 
@@ -1428,13 +1387,17 @@ def execute_crossing(band: str, raw_envelope: str | bytes, peer_identity: str,
 
 
 def _scoped_main(argv=None, *, warm_crossing=False):
-    global _stamp_target, _stamp_seat, _front_args, _front_dry_run
+    args = list(sys.argv[1:] if argv is None else argv)
+    token = _request_state.set(_RequestState(args=tuple(args)))
+    try:
+        return _run_request(args, warm_crossing=warm_crossing)
+    finally:
+        _request_state.reset(token)
+
+
+def _run_request(args, *, warm_crossing):
     started = time.monotonic()
-    _front_dry_run = False
-    _front_args = list(sys.argv[1:] if argv is None else argv)
-    _stamp_target = None
-    _stamp_seat = None
-    if warm_crossing and _crossing_peer.get() == "caduceus" and not _admit_caduceus_crossing(_front_args):
+    if warm_crossing and _crossing_peer.get() == "caduceus" and not _admit_caduceus_crossing(args):
         raise _CrossingNotAdmitted()
     try:
         folder = appliance_runtime_path("seats")
@@ -1447,12 +1410,12 @@ def _scoped_main(argv=None, *, warm_crossing=False):
         _front_answer("agathodaimon-seat-read-failed", "seat-read")
         return 2
     intents = read_intent_seats(folder)
-    _stamp_target = None
     absent = [seat_id for seat_id, seat in seats.items() if seat["state"] == "absent"]
-    _stamp_seat = {"folder": str(folder), "absent": absent} if absent else None
+    if absent:
+        _request_state.set(_request_state.get()._replace(seat={"folder": str(folder), "absent": absent}))
     token = _front_intents.set((intents,))
     try:
-        return _dispatch_scoped(_front_args, folder, seats, intents, warm_crossing, started)
+        return _dispatch_scoped(args, folder, seats, intents, warm_crossing, started)
     finally:
         _front_intents.reset(token)
 
@@ -1484,42 +1447,44 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
         raw = captured.decode("utf-8")
     except UnicodeDecodeError:
         raw = ""
+    request = _request_state.get()
+    stamp_target = request.stamp_target
     answer = None
-    if _stamp_target:
+    if stamp_target:
         try:
             answer = json.loads(raw)
         except (ValueError, TypeError):
             pass
     if (isinstance(answer, dict) and isinstance(answer.get("ok"), bool)
             and answer.get("schema") != "caduceus.chord.receipt.v1"
-            and not _front_dry_run and isinstance(_stamp_target, str)
-            and any(_stamp_target.startswith(prefix) for prefix in
+            and not request.dry_run and isinstance(stamp_target, str)
+            and any(stamp_target.startswith(prefix) for prefix in
                     ("network/dhcp/", "network/dns/", "network/identity/",
                      "network/kea-dhcp/", "network/unbound-dns-device-name/",
                      "network/unbound-dns-alias/", "network/unbound-dns-records/",
                      "network/unbound-resolver/", "network/unbound-dns-blocklist/",
                      "network/unbound-dns-drop-in/", "network/lan-device-identity/"))):
         try:
-            target = _slash_target(_stamp_target)
+            target = _slash_target(stamp_target)
             if target is not None and target.is_file() and (answer["ok"] is False or _stage_changed(answer) is True):
                 from agathodaimon._deed import send
                 changed = _stage_changed(answer)
                 word = ("refused" if not answer["ok"] else "completed" if changed is None
                         else "changed" if changed else "kept")
-                noun, leaf = _stamp_target.rsplit("/", 1)
-                old_path = _stamp_target.startswith(("network/dhcp/", "network/dns/", "network/identity/"))
+                noun, leaf = stamp_target.rsplit("/", 1)
+                old_path = stamp_target.startswith(("network/dhcp/", "network/dns/", "network/identity/"))
                 send("sbin", leaf if old_path else leaf.split("-", 1)[0], answer["ok"],
-                     target=(_stamp_target if old_path else noun).replace("/", "."), outcome=word,
+                     target=(stamp_target if old_path else noun).replace("/", "."), outcome=word,
                      signal=answer.get("firstMissingSignal") or "operation-failed",
                      duration_ms=int((time.monotonic() - started) * 1000))
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)
     if isinstance(answer, dict) and isinstance(answer.get("ok"), bool) and answer.get("schema") != "caduceus.chord.receipt.v1":
-        stamped = json.dumps(_stamp_receipt(answer, _stamp_target)) + "\n"
+        stamped = json.dumps(_stamp_receipt(answer, stamp_target)) + "\n"
     elif (isinstance(answer, dict) and answer.get("schema") == "caduceus.chord.receipt.v1"
-          and _stamp_seat is not None and "seat" not in answer):
+          and request.seat is not None and "seat" not in answer):
         compact = raw == json.dumps(answer, separators=(",", ":")) + "\n"
-        answer.setdefault("seat", _stamp_seat)
+        answer.setdefault("seat", request.seat)
         stamped = json.dumps(answer, separators=(",", ":") if compact else None) + "\n"
     else:
         _emit_stamp_bytes(destination, captured)
@@ -1552,7 +1517,6 @@ def _intent_boolean_declaration(declaration: dict, name: str) -> bool | str | No
 
 
 def _main(argv, folder, seats, intents, *, warm_crossing=False):
-    global _stamp_target
     args=list(sys.argv[1:] if argv is None else argv)
     if args and args[-1] == "-h":
         args[-1] = "--help"
@@ -1718,7 +1682,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         pin = None
         if not admitted:
             return 1
-        _stamp_target = cli_target
+        _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(
             envelope, _trace_operation(cli_target, remainder),
             lambda: _invoke_envelope(target, envelope, raw_envelope),
@@ -1749,7 +1713,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             False, None, publication,
         ):
             return 1
-        _stamp_target = cli_target
+        _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(
             envelope, _trace_operation(cli_target, remainder),
             lambda: _invoke_envelope(target, envelope, raw_envelope),
@@ -1842,7 +1806,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         pin = None
         if not admitted:
             return 1
-        _stamp_target = cli_target
+        _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(envelope, _trace_operation(cli_target, remainder), lambda: _invoke_envelope(target, envelope, argv=remainder or None))
     if not _dry_run_admits(path / "index.py", envelope, remainder):
         return 2
@@ -1854,7 +1818,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             envelope = _fresh_envelope(cli_target)
         if not _administrative_pin_admits(cli_target, [], envelope, pin_required, caduceus_root, pin_present, pin, publication):
             return 1
-        _stamp_target = cli_target
+        _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(envelope, _trace_operation(cli_target, remainder), lambda: _invoke_envelope(path / "index.py", envelope))
     remainder = _dry_run_argv(envelope, remainder) or []
     trace_present, _ = _load_trace.extract_load_context(envelope)
@@ -1866,10 +1830,10 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             mod = _load(path / "index.py")
             fn = getattr(mod, "main", None)
         except Exception as exc:
-            _stamp_target = cli_target
+            _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
             return _stop_raised(exc)
         if fn is None:
-            _stamp_target = cli_target
+            _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
             return _stop_has_no_act(path)
     admitted = _administrative_pin_admits(
         cli_target, remainder, envelope, pin_required, caduceus_root,
@@ -1897,7 +1861,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         except Exception as exc:
             return _stop_raised(exc)
 
-    _stamp_target = cli_target
+    _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
     return _load_trace.run_cli(envelope, _trace_operation(cli_target, remainder), invoke_module)
 
 if __name__ == "__main__": raise SystemExit(main())

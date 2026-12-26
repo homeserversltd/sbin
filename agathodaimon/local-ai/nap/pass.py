@@ -16,9 +16,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 
 def normalize_filter(spec):

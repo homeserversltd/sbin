@@ -23,9 +23,6 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-
 from agathodaimon import _deed, _envelope, _seat
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
@@ -744,7 +741,8 @@ def launch():
         # the worker time to finish that step and carry out its own unwind.
         args = ["/usr/bin/systemd-run", "--quiet", "--unit=" + unit,
                 "--property=Type=exec", "--property=KillMode=mixed",
-                "--property=TimeoutStopSec=1h"]
+                "--property=TimeoutStopSec=1h",
+                "--working-directory=" + str(Path(__file__).resolve().parents[5])]
         if cfg["proof"]:
             for name in ("AGATHODAIMON_SCRATCH_ROOT", *("FORGEJO_NAS_RESTORE_PROOF_" + key for key in PROOF_KEYS)):
                 args.append("--setenv=" + name + "=" + os.environ[name])
@@ -756,7 +754,8 @@ def launch():
                 name = "FORGEJO_NAS_RESTORE_PROOF_" + key
                 if name in os.environ:
                     args.append("--setenv=" + name + "=" + os.environ[name])
-        args += ["--", sys.executable, os.path.abspath(__file__), "--worker"]
+        args += ["--", sys.executable, "-E", "-s", "-B", "-m",
+                 "agathodaimon.storage.backup.forgejo.nas-restore._worker", "--worker"]
         try:
             _run(args, "launch-failed")
         except Failure as error:

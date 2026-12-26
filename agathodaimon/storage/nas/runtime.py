@@ -9,7 +9,6 @@ mapped path must still exist.  This metadata is never consulted live.
 """
 from __future__ import annotations
 
-import fcntl
 import functools
 import json
 import os
@@ -23,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, NoReturn, Sequence, cast
 
-from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd, acquire_range_fd
 from agathodaimon._nidus.run import popen as nidus_popen
 from agathodaimon._nidus.unit import systemctl as nidus_systemctl
 from agathodaimon.lib.keyman_export.index import (
@@ -194,7 +193,7 @@ def drive_guard():
             except LockUnavailable:
                 raise Refusal("sync-hold-refused-running", "sync-lock") from None
             try:
-                fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 0, os.SEEK_SET)
+                acquire_range_fd(fd, length=1, blocking=False)
             except BlockingIOError:
                 raise Refusal("agathodaimon-nas-drive-operation-running", "sync-lock") from None
         except (OSError, Refusal) as error:

@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.write import rename
 
 ROOT_PREFIX = "/mnt/nas"
 # Caduceus sends this at the top level, not as a hand option.
@@ -122,7 +123,7 @@ def main(_argv=None):
                     if target.is_symlink():
                         raise ValueError("target must not be a symlink")
                     replaced = os.path.lexists(target)
-                    os.replace(temp, target)
+                    rename(temp, target)
                     installed = True
                 else:
                     for candidate in candidates(target):

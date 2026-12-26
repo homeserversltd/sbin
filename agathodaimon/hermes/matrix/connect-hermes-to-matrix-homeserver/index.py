@@ -10,10 +10,8 @@ from agathodaimon._nidus.receipt import emit
 
 def _uses_argv_payload() -> bool:
     # The shared CLI otherwise converts JSON argv and hand options to stdin.
-    # The carrier belongs to the active CLI, whether run as a script or imported
-    # by the daemon; importing the CLI here could read a second module instance.
-    frontend = sys.modules.get(type(sys.stdin).__module__)
-    words = getattr(frontend, "_front_args", ())
+    # Read the active invocation from its stdin carrier, not a second CLI module.
+    words = getattr(sys.stdin, "staff_args", ())
     return bool(words and len(words) > (1 if "/" in words[0] else 3))
 
 

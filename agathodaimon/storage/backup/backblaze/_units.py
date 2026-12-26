@@ -1,11 +1,10 @@
 from __future__ import annotations
 from ._store import hashlib, os, subprocess, time, socket, struct, sys, Path, select, signal, json, re, Refusal, fail, scratch_root, row_for, load, valid_items, manager, deed
 from ._restic import restic_environment, ensure_repository, backup_files, add_counts
-from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.run import popen as nidus_popen, run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 
-# The unchanged worker bodies resolve paths relative to the facade entrypoint.
-__file__ = str(Path(__file__).with_name('shared.py'))
+_PACKAGE_PARENT = Path(__file__).resolve().parents[4]
 
 def scratch_unit_prefix():
     root = scratch_root()
@@ -75,11 +74,12 @@ def launch(bucket, scheduled=False):
             fail('run', 'bucket-run-active')
         release_result(bucket)
         cmd = ['/usr/bin/systemd-run', '--quiet', '--unit=' + run_unit(bucket),
-               '--property=Type=exec', '--property=RemainAfterExit=yes']
+               '--property=Type=exec', '--property=RemainAfterExit=yes',
+               '--working-directory=' + str(_PACKAGE_PARENT)]
         root = scratch_root()
         if root:
             cmd.extend(['--setenv=BACKBLAZE_SCRATCH_ROOT=' + str(root), '--setenv=TMPDIR=' + str(root)])
-        cmd += ['--', sys.executable, str(Path(__file__).resolve())]
+        cmd += ['--', sys.executable, '-E', '-s', '-B', '-m', 'agathodaimon.storage.backup.backblaze.shared']
         if scheduled:
             address = 'backblaze-run-' + os.urandom(16).hex()
             listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -174,10 +174,10 @@ def run_files(bucket, result_socket=None):
         if forgejo.get('backblazeBackup', False):
             if scratch_root():
                 fail('forgejo', 'scratch-live-forgejo-refused')
-            child = Path(__file__).resolve().parents[1] / 'forgejo/backup-b2/_backup.py'
-            with subprocess.Popen([sys.executable, str(child), '--worker', bucket],
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL) as process:
+            child = [sys.executable, '-E', '-s', '-B', '-m',
+                     'agathodaimon.storage.backup.forgejo.backup-b2._backup', '--worker', bucket]
+            with nidus_popen(child, cwd=_PACKAGE_PARENT, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
                 assert process.stdout is not None
                 line = process.stdout.readline(65536)
                 while process.stdout.read(65536):

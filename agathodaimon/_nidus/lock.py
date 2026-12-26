@@ -31,6 +31,16 @@ def acquire_fd(fd: int, *, shared: bool = False, blocking: bool = True) -> None:
         raise LockUnavailable("lock-unavailable:fd") from exc
 
 
+def acquire_range_fd(fd: int, *, length: int, start: int = 0, blocking: bool = True) -> None:
+    """Acquire an exclusive POSIX byte-range lock from the beginning of a file.
+
+    This is independent of flock; the caller owns the descriptor and must
+    keep it open for as long as the process needs the record lock.
+    """
+    operation = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
+    fcntl.lockf(fd, operation, length, start, os.SEEK_SET)
+
+
 def release_fd(fd: int) -> None:
     """Release a lock acquired on a borrowed descriptor."""
     fcntl.flock(fd, fcntl.LOCK_UN)

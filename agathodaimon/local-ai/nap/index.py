@@ -59,7 +59,8 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
         gist_every = settings.get("gist_every", 0)
         if type(gist_every) is not int or gist_every < 0:
             raise ValueError("nap-arguments-invalid")
-        command = [str(python), str(HERE / "pass.py"), str(config), str(settings["similarity_floor"]),
+        command = [str(python), "-E", "-s", "-B", "-m", "agathodaimon.local-ai.nap.pass",
+                   str(config), str(settings["similarity_floor"]),
                    user_id or "", "dry" if dry_run else "write", str(gist_every), filter_arg]
         if os.geteuid() != identity.pw_uid:
             if os.geteuid() != 0:
@@ -67,7 +68,8 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
             command = ["/usr/sbin/runuser", "-u", account, "--", *command]
 
         env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "MEM0_TELEMETRY": "false", "NO_PROXY": "*", "no_proxy": "*", "PYTHONDONTWRITEBYTECODE": "1"}
-        result = nidus_run(command, env=env, stdin=subprocess.DEVNULL, discard_stderr=True, timeout=None)
+        result = nidus_run(command, cwd=HERE.parents[2], env=env, stdin=subprocess.DEVNULL,
+                           discard_stderr=True, timeout=None)
         reply = json.loads(result.stdout)
         if not isinstance(reply, dict) or result.returncode and reply.get("ok") is not False:
             raise ValueError("account-pass-failed")

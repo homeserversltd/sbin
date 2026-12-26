@@ -11,12 +11,8 @@ import json
 import os
 import re
 import stat
-import sys
 from pathlib import Path
 from typing import Any
-
-if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.json_splice import insert_member as _insert_member

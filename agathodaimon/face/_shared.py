@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import fcntl
 import json
 import os
 import pwd
@@ -22,6 +21,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from agathodaimon import _load_trace
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
+from agathodaimon._nidus.lock import LockUnavailable, acquire_fd, release_fd
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.receipt import emit
@@ -1402,7 +1402,7 @@ def _screenshot_prepare_capture(
         ):
             raise FaceError("face-screenshot-capture-file-unsafe")
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_fd(fd, blocking=False)
         except OSError:
             raise FaceError("face-screenshot-capture-busy")
         reset = owner_run([python, "-c", _SCREENSHOT_TRUNCATE_CAPTURE, str(path)], environment)
@@ -1928,8 +1928,8 @@ def dictate(_payload: dict[str, Any]) -> Mapping[str, Any]:
     fd = _dictate_file(pid_path, account)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            acquire_fd(fd, blocking=False)
+        except LockUnavailable:
             raise FaceError("face-dictate-busy")
         record = os.pread(fd, 128, 0).decode("ascii").strip()
         pid, started = 0, ""
@@ -2186,44 +2186,39 @@ def _runtime_lock(name: str):
     if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != account.pw_uid:
         os.close(directory_fd)
         raise FaceError("owner-runtime-directory-unsafe")
-    created = False
     try:
         try:
             fd = os.open(name, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=directory_fd)
-            created = True
         except OSError:
             raise FaceError("face-runtime-lock-open-failed")
-        metadata = os.fstat(fd)
-        if not stat.S_ISREG(metadata.st_mode):
-            os.close(fd)
-            raise FaceError("face-runtime-lock-unsafe")
-        if created and os.geteuid() == 0:
-            try:
-                os.fchown(fd, account.pw_uid, account.pw_gid)
-                os.fchmod(fd, 0o600)
-            except OSError:
-                os.close(fd)
+        try:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise FaceError("face-runtime-lock-unsafe")
+            if os.geteuid() == 0:
                 try:
-                    os.unlink(name, dir_fd=directory_fd)
+                    os.fchown(fd, account.pw_uid, account.pw_gid)
+                    os.fchmod(fd, 0o600)
                 except OSError:
-                    pass
-                raise FaceError("face-runtime-lock-custody-failed")
-        elif metadata.st_uid != account.pw_uid:
-            os.close(fd)
-            raise FaceError("face-runtime-lock-owner-invalid")
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        except OSError:
-            os.close(fd)
-            raise FaceError("face-runtime-lock-acquire-failed")
-        yield fd, runtime / name
-    finally:
-        try:
-            if 'fd' in locals():
-                fcntl.flock(fd, fcntl.LOCK_UN)
-                os.close(fd)
+                    try:
+                        os.unlink(name, dir_fd=directory_fd)
+                    except OSError:
+                        pass
+                    raise FaceError("face-runtime-lock-custody-failed")
+            elif metadata.st_uid != account.pw_uid:
+                raise FaceError("face-runtime-lock-owner-invalid")
+            try:
+                acquire_fd(fd)
+            except OSError:
+                raise FaceError("face-runtime-lock-acquire-failed")
+            try:
+                yield fd, runtime / name
+            finally:
+                release_fd(fd)
         finally:
-            os.close(directory_fd)
+            os.close(fd)
+    finally:
+        os.close(directory_fd)
 
 
 def _lock_state(fd: int) -> bool:

@@ -19,9 +19,6 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-
 from agathodaimon import _deed
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
@@ -130,7 +127,8 @@ def launch(wait=False):
         finally:
             os.close(fd)
         unit = PREFIX + uuid.uuid4().hex
-        cmd = ["/usr/bin/systemd-run", "--quiet", "--unit=" + unit, "--property=Type=exec"]
+        cmd = ["/usr/bin/systemd-run", "--quiet", "--unit=" + unit, "--property=Type=exec",
+               "--working-directory=" + str(Path(__file__).resolve().parents[5])]
         if wait:
             # systemd-run holds the unit reference while it waits and prints
             # Result before releasing it; a later systemctl show can race GC.
@@ -139,7 +137,8 @@ def launch(wait=False):
         if cfg["proof"]:
             for key in ("AGATHODAIMON_SCRATCH_ROOT", "CADUCEUS_NAS_LOCK", *("FORGEJO_NAS_EXPORT_PROOF_" + k for k in PROOF)):
                 cmd.append("--setenv=" + key + "=" + os.environ[key])
-        cmd += ["--", sys.executable, str(Path(__file__).resolve()), "--worker"]
+        cmd += ["--", sys.executable, "-E", "-s", "-B", "-m",
+                "agathodaimon.storage.backup.forgejo.nas-export._worker", "--worker"]
         if wait:
             try:
                 completed = nidus_run.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

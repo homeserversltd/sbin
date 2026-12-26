@@ -17,10 +17,6 @@ import threading
 import time
 from urllib.parse import urlsplit, unquote
 
-# Direct execution by the transient service and dynamic staff loading share a root.
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.run import popen as nidus_popen, run as nidus_run
@@ -258,7 +254,9 @@ def launch(bucket):
                 refuse("launch", "backup-already-active")
             unit = UNIT_PREFIX + str(int(time.time()))
             command = ["/usr/bin/systemd-run", "--quiet", "--unit=" + unit, "--property=Type=exec",
-                       "--", sys.executable, str(Path(__file__).resolve()), "--worker", bucket]
+                       "--working-directory=" + str(Path(__file__).resolve().parents[5]),
+                       "--", sys.executable, "-E", "-s", "-B", "-m",
+                       "agathodaimon.storage.backup.forgejo.backup-b2._backup", "--worker", bucket]
             launched = run_short(command, timeout=8)
             if launched.returncode:
                 refuse("launch", "backup-launch-refused")

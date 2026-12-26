@@ -3,10 +3,6 @@ from __future__ import annotations
 
 import sys
 import copy
-from pathlib import Path
-
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd

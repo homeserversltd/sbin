@@ -2,10 +2,6 @@
 import json
 import re
 import sys
-from pathlib import Path
-
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).parents[3]))
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon.exousia._common import invoke_library

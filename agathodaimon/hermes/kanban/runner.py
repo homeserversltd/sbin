@@ -10,9 +10,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-
 from agathodaimon.hermes.kanban import decision
 from agathodaimon._deed import send
 from agathodaimon._nidus import run as nidus_run
@@ -336,9 +333,11 @@ def _events(payload):
 def _launch(payload):
     failed = {'ok': False, 'boards': [], 'beats': 0, 'event_through': None,
               'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'}
-    proc = nidus_run.popen([sys.executable, '-B', str(Path(__file__).resolve()), '--background'],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            text=True, start_new_session=True)
+    proc = nidus_run.popen(
+        [sys.executable, '-E', '-s', '-B', '-m', 'agathodaimon.hermes.kanban.runner', '--background'],
+        cwd=Path(__file__).resolve().parents[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True, start_new_session=True,
+    )
     try:
         proc.stdin.write(json.dumps(payload))
         proc.stdin.close()

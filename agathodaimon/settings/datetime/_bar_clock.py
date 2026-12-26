@@ -9,10 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-# The writer can be run as owner from a privileged settings stop.
-if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import WriteError, write
@@ -219,9 +215,9 @@ def set_format(home: Path, name: str) -> dict:
     if os.geteuid() != 0:
         return _write_format(home, name)
     # nidus must not traverse a writable home directory with root privileges.
-    argv = ["/usr/sbin/runuser", "-u", "owner", "--", sys.executable, "-I", "-B",
-            str(Path(__file__).resolve()), str(home), name]
-    child = nidus_run(argv, timeout=8)
+    argv = ["/usr/sbin/runuser", "-u", "owner", "--", sys.executable, "-E", "-s", "-B", "-m",
+            "agathodaimon.settings.datetime._bar_clock", str(home), name]
+    child = nidus_run(argv, cwd=Path(__file__).resolve().parents[3], timeout=8)
     try:
         result = json.loads(child.stdout)
     except ValueError as error:

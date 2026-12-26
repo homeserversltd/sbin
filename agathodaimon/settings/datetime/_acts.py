@@ -23,9 +23,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
     signal.setitimer(signal.ITIMER_REAL, _HOUSE_FETCH_SECONDS)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from agathodaimon._nidus.path import runtime_root
+from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import WriteError
 from agathodaimon.settings import _shared
 from agathodaimon.settings.datetime import _bar_clock, _zone_mode
@@ -106,10 +106,10 @@ def _read_house_state() -> bytes:
 def _fresh_house_zone() -> tuple[str, datetime] | None:
     # One timeout covers DNS, connect, headers and the body. run() kills
     # and reaps the direct child even if name resolution never returns.
-    argv = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--read-house-state"]
+    argv = [sys.executable, "-E", "-s", "-B", "-m", "agathodaimon.settings.datetime._acts", "--read-house-state"]
     try:
-        body = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=_HOUSE_FETCH_SECONDS, check=True).stdout
+        body = nidus_run(argv, cwd=Path(__file__).resolve().parents[3], stdin=subprocess.DEVNULL,
+                         discard_stderr=True, timeout=_HOUSE_FETCH_SECONDS, check=True, text=False).stdout
         if not body:
             return None
         document = json.loads(body)
