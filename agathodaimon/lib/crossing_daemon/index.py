@@ -400,7 +400,8 @@ class CrossingDaemon:
                 if self._stopping:
                     break
                 if key.fileobj is server:
-                    self._accept(server)
+                    if self._overflow is None:
+                        self._accept(server)
                     continue
                 session, lane = key.data
                 # The clock or an earlier ready lane can close this FD.
@@ -437,9 +438,13 @@ class CrossingDaemon:
                 # One refusal-only slot. Leave further connections in the
                 # kernel backlog until the whole small refusal has been sent.
                 session.outcome = 'busy'
-                self._queue_reply(session, reply(1, err='crossing-busy'))
-                self._overflow = session
                 self._selector.unregister(server)
+                try:
+                    self._queue_reply(session, reply(1, err='crossing-busy'))
+                except OSError:
+                    self._selector.register(server, selectors.EVENT_READ)
+                    raise
+                self._overflow = session
             else:
                 self._selector.register(conn, selectors.EVENT_READ, (session, 'request'))
                 self._sessions.add(session)
