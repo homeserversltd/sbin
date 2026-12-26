@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from agathodaimon._nidus import harmonia_band
-from agathodaimon._nidus.harmonia_band import _HARMONIA
+from agathodaimon.lib import harmonia_band
+from agathodaimon.lib.harmonia_band import _HARMONIA
 
 
 def _allowed_argv(command: list[str]) -> bool:

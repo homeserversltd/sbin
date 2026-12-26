@@ -39,7 +39,9 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
 # The installed command is invoked by file path, not as a package module.
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace
 

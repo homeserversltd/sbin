@@ -12,7 +12,6 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-sys.path.insert(0, str(Path(__file__).parents[3]))
 
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings import _shared

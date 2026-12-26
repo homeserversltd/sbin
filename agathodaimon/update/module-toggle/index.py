@@ -17,9 +17,9 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, Sequence
 
-from agathodaimon._nidus.json_splice import (
-    ToggleError, insert_member as _insert_member, load as _load,
-    object_members as _object_members,
+from agathodaimon._nidus.json_splice import insert_member as _insert_member
+from agathodaimon.lib.harmonia_band._module_toggle import (
+    ToggleError, load as _load, object_members as _object_members,
 )
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path

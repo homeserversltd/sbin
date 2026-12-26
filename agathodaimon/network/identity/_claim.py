@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from agathodaimon import _load_trace
-from agathodaimon._nidus.lock import IDENTITY_LOCK, held, identity_lock_path
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.lib.kea_dhcp.index import DhcpError, DhcpManager, normalize_mac
 from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
 from agathodaimon._nidus.receipt import emit
+from agathodaimon.network.identity._lock import identity_held, identity_lock_path
 
 
 class IdentityError(RuntimeError):
@@ -93,7 +93,7 @@ class IdentityClaimCoordinator:
         except (DhcpError, DnsError) as exc:
             return {"actuator": "network.identity.claim", "state": "blocked", "first_failing_boundary": str(exc), "mutationPerformed": False}
         request_key = hashlib.sha256(f"{mac}|{ip or 'auto'}|{canonical}".encode()).hexdigest()
-        with held(IDENTITY_LOCK, path=self.lock_path):
+        with identity_held(self.lock_path):
             mutated = False
             dhcp_preimage: dict[str, Any] | None = None
             dns_preimage: bytes | None = None

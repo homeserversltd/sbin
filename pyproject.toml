@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agathodaimon"
+dynamic = ["version"]
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+
+[tool.setuptools.packages.find]
+include = ["agathodaimon", "agathodaimon.*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json"]
+agathodaimon = ["data/amdgpu.ids"]

@@ -6,7 +6,7 @@ import re
 import stat
 
 from agathodaimon import _deed, _envelope
-from agathodaimon._nidus.json_splice import ToggleError, insert_member, load, object_members
+from agathodaimon._nidus.json_splice import JsonSpliceError, insert_member, load, object_members
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.unit import systemctl
@@ -150,8 +150,8 @@ def main(argv=None):
             _observe(path, result)
         else:
             _set(path, calendar, result)
-    except ToggleError as error:
-        suffix = "config-not-object" if str(error).endswith("config-not-object") else "config-invalid"
+    except JsonSpliceError as error:
+        suffix = "config-not-object" if str(error) == "json-splice-not-object" else "config-invalid"
         signal = _PREFIX + suffix
     except RecursionError:
         signal = _PREFIX + "config-invalid"

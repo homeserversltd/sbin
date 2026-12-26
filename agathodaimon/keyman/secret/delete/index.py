@@ -9,7 +9,8 @@ import time
 
 from agathodaimon._deed import send
 from agathodaimon._nidus.json_splice import _skip_ws, object_members
-from agathodaimon._nidus.lock import held, household_config_held, identity_lock_path
+from agathodaimon._nidus.lock import held, household_config_held
+from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon.keyman.secret.list.index import (
     answer, config_directory, keyman_scratch_root, read_register, request_payload, user_entry,
 )

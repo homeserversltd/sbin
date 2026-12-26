@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from agathodaimon._nidus import unit
-from agathodaimon._nidus.lock import identity_locked
+from agathodaimon.network.identity._lock import identity_locked
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.lib.unbound_dns.index import CommandRunner, DnsError, DnsManager
 

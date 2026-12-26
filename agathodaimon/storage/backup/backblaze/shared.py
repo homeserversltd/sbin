@@ -5,7 +5,9 @@ import sys
 import copy
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+
 from agathodaimon import _envelope
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon.storage.backup.backblaze._store import base64, datetime, timezone, errno, hashlib, json, os, re, select, signal, socket, stat, struct, subprocess, tempfile, time, NoReturn, urllib, KeymanExportError, export_credential, NAME, SKIP, SKELETON, KEYMAN, Refusal, fail

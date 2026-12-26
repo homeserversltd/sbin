@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 from agathodaimon import _load_trace
 from agathodaimon._nidus.path import appliance_runtime_path
 SCHEMA = "caduceus.staff.v1"
+SECRET_FIELD_INVALID = "agathodaimon-envelope-secret-field-invalid"
 _PIN_FIELDS = ("pin", "oldPin", "newPin")
 _REDACTED_PIN = "[REDACTED]"
 _gate_pin = ContextVar("staff_gate_pin_present", default=False)
@@ -265,7 +266,7 @@ def read(
             missing = [k for k in _envelope_kernel() if k not in value]
             if missing: raise EnvelopeError("missing envelope kernel keys: " + ",".join(missing))
         if invalid_secret:
-            raise EnvelopeError("agathodaimon-vault-open-request-invalid")
+            raise EnvelopeError(SECRET_FIELD_INVALID)
         if byte_fields:
             raw = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
 

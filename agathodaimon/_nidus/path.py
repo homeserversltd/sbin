@@ -8,7 +8,6 @@ _PRODUCTION_ROOT = Path("/")
 _RUNTIME_PATHS = {
     "config": (Path("/etc/appliance/config.json"), ("etc", "appliance", "config.json")),
     "factory": (Path("/etc/appliance/config.factory"), ("etc", "appliance", "config.factory")),
-    "identity-lock": (Path("/var/lib/caduceus/network-identity-claim.lock"), ("var", "lib", "caduceus", "network-identity-claim.lock")),
     "profile": (Path("/etc/appliance/profile.json"), ("etc", "appliance", "profile.json")),
     "ruyi": (Path("/etc/appliance/ruyi.json"), ("etc", "appliance", "ruyi.json")),
     "seats": (Path("/opt/caduceus/source/schema"), ("opt", "caduceus", "source", "schema")),
@@ -57,7 +56,8 @@ def appliance_runtime_path(coordinate: str) -> Path:
     return root.joinpath(*relative)
 
 
-def _bridge_legacy_scratch_root() -> None:
+def bridge_legacy_scratch_root() -> None:
+    """Export the legacy alias at the front door for unconverted readers."""
     primary = os.environ.get("CADUCEUS_ROOT")
     if primary is None or "AGATHODAIMON_SCRATCH_ROOT" in os.environ:
         return
@@ -68,7 +68,3 @@ def _bridge_legacy_scratch_root() -> None:
         return
     if root != _PRODUCTION_ROOT:
         os.environ["AGATHODAIMON_SCRATCH_ROOT"] = primary
-
-
-# Remove this import-time bridge when the last old-variable reader has moved.
-_bridge_legacy_scratch_root()

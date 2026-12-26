@@ -30,7 +30,7 @@ def _token():
         signal = str(error)
         if signal == "agathodaimon-envelope-input-too-large":
             raise Refusal("woodpecker-request-too-large") from None
-        if signal == "agathodaimon-vault-open-request-invalid":
+        if signal == _envelope.SECRET_FIELD_INVALID:
             raise Refusal("woodpecker-token-invalid") from None
         raise Refusal("woodpecker-request-invalid") from None
     token = request.secret_bytes.get("token")

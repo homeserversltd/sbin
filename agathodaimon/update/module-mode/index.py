@@ -1,16 +1,16 @@
 """Set or observe the household Harmonia safe-module list."""
-from importlib import import_module
 import json
 import os
 import re
 import stat
 
 from agathodaimon import _deed, _envelope
+from agathodaimon._nidus.json_splice import insert_member
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon.lib.harmonia_band import _module_toggle as _writer
 
-_writer = import_module("agathodaimon.update.module-toggle.index")
 _MODULE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 _PREFIX = "agathodaimon-update-module-mode-"
 
@@ -27,7 +27,7 @@ def _receipt(module=None, mode=None, modules=None, *, ok=True, changed=False, si
 
 def _load(raw):
     try:
-        document = _writer._load(raw)
+        document = _writer.load(raw)
     except _writer.ToggleError as error:
         suffix = "config-not-object" if str(error).endswith("config-not-object") else "config-invalid"
         raise Refusal(_PREFIX + suffix) from error
@@ -58,16 +58,16 @@ def _syzygy_bundle(document):
 
 
 def _splice(raw, document, modules):
-    start, end, members = _writer._object_members(raw)
+    start, end, members = _writer.object_members(raw)
     rendered = json.dumps(modules, indent=2, ensure_ascii=False)
     if "harmonia" not in document:
-        return _writer._insert_member(raw, start, end, "harmonia", json.dumps({"safe_modules": modules}, ensure_ascii=False))
+        return insert_member(raw, start, end, "harmonia", json.dumps({"safe_modules": modules}, ensure_ascii=False))
     section_start, _ = members["harmonia"]
-    section_start, section_end, section_members = _writer._object_members(raw, section_start)
+    section_start, section_end, section_members = _writer.object_members(raw, section_start)
     if "safe_modules" in section_members:
         a, b = section_members["safe_modules"]
         return raw[:a] + rendered + raw[b:]
-    return _writer._insert_member(raw, section_start, section_end, "safe_modules", rendered)
+    return insert_member(raw, section_start, section_end, "safe_modules", rendered)
 
 
 def _atomic_write(path, payload, metadata):

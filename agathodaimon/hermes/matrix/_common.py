@@ -16,7 +16,8 @@ from typing import TypeGuard
 from urllib.parse import urlsplit
 
 from agathodaimon._envelope import wipe_bytes
-from agathodaimon._nidus.lock import HOUSEHOLD_CONFIG_LOCK, held, held_dir, identity_lock_path
+from agathodaimon._nidus.lock import HOUSEHOLD_CONFIG_LOCK, held, held_dir
+from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import atomic_replace_at

@@ -11,7 +11,7 @@ from importlib import import_module
 from pathlib import Path
 
 from agathodaimon import _envelope
-from agathodaimon._local_ai import _optional_request
+from agathodaimon.lib.local_ai import _optional_request
 from agathodaimon._nidus.run import run as nidus_run
 
 HERE = Path(__file__).resolve().parent

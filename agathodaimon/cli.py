@@ -36,9 +36,13 @@ if STAFF_SITE_PACKAGES.is_dir() and str(STAFF_SITE_PACKAGES) not in sys.path:
 from agathodaimon import _envelope
 sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
+from agathodaimon._nidus.path import bridge_legacy_scratch_root
 from agathodaimon.carapace import _load_feature_tree, _resolve_profile, normalize_profile
 from agathodaimon import _load_trace
 from agathodaimon._seat import ForeignSeat, dump_intent_projection, read_intent_seats, read_seats
+
+bridge_legacy_scratch_root()
+
 _stamp_target = None
 _stamp_seat = None
 _front_args = []

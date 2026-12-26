@@ -8,7 +8,8 @@ import sys
 from urllib.parse import quote_from_bytes
 
 from agathodaimon._envelope import wipe_bytes
-from agathodaimon._nidus.lock import held, identity_lock_path
+from agathodaimon._nidus.lock import held
+from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon.keyman.secret.list.index import (
     config_directory, keyman_scratch_root, read_register, user_entry,
 )

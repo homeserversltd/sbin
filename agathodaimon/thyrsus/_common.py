@@ -696,7 +696,7 @@ def main_for(verb, arguments=None):
                 message = str(error)
                 if message == "agathodaimon-envelope-input-too-large":
                     raise Refusal("thyrsus-request-too-large") from None
-                if verb == "forge-token" and message == "agathodaimon-vault-open-request-invalid":
+                if verb == "forge-token" and message == _envelope.SECRET_FIELD_INVALID:
                     # A non-string token retains the setter's missing-token and
                     # vault precedence without accepting it as an ordinary field.
                     receipt["could-change"] = ["store-credential"]

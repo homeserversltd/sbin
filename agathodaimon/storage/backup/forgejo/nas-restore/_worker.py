@@ -23,7 +23,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+
 from agathodaimon import _deed, _envelope, _seat
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd

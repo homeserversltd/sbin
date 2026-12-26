@@ -691,7 +691,7 @@ def _amdgpu_marketing_name(device: int, revision: int | None) -> str | None:
     if revision is None:
         return None
     for path in (Path("/usr/share/libdrm/amdgpu.ids"),
-                 Path(__file__).resolve().parent / "data" / "amdgpu.ids"):
+                 Path(__file__).resolve().parents[2] / "data" / "amdgpu.ids"):
         try:
             with path.open(encoding="utf-8") as source:
                 for line in source:

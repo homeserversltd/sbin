@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 from typing import Sequence
 
-sys.path.insert(0, str(Path(__file__).parents[3]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).parents[3]))
 
 from agathodaimon.console.session import runtime as session_runtime
 

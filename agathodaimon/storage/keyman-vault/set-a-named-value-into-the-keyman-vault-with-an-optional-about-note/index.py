@@ -13,8 +13,9 @@ import sys
 import time
 import unicodedata
 
-from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
-from agathodaimon._nidus.lock import held, household_config_held, identity_lock_path
+from agathodaimon._envelope import EnvelopeError, SECRET_FIELD_INVALID, read, wipe_bytes
+from agathodaimon._nidus.lock import held, household_config_held
+from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.lib.keyman_custody.common import _scrub
@@ -37,7 +38,7 @@ def _request():
                     secret_bytes=("value",), max_input_bytes=_MAX_INPUT,
                     quiet_on_tty=True)
     except EnvelopeError as error:
-        signal = "value-invalid" if str(error) == "agathodaimon-vault-open-request-invalid" else "request-invalid"
+        signal = "value-invalid" if str(error) == SECRET_FIELD_INVALID else "request-invalid"
         raise Refusal(signal) from None
 
 

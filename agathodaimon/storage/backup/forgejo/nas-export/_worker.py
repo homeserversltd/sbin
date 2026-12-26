@@ -19,7 +19,9 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+
 from agathodaimon import _deed
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd

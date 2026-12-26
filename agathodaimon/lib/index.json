@@ -8,7 +8,11 @@
     "firewall_held",
     "kea_dhcp",
     "unbound_dns",
-    "house_ca"
+    "house_ca",
+    "crossing_daemon",
+    "keyman_custody",
+    "harmonia_band",
+    "local_ai"
   ],
   "sclerite": {
     "name": "all",

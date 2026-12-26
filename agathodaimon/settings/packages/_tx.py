@@ -14,9 +14,9 @@ import tempfile
 from contextlib import contextmanager
 
 # The transient worker runs under the system Python rather than the staff venv.
-_ROOT = Path(__file__).resolve().parents[3]
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
 from agathodaimon._nidus.lock import held, LockUnavailable
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.settings.packages._spine import validate_package

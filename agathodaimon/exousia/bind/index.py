@@ -2,8 +2,10 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parents[1]))
-from _common import run
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).parents[3]))
+
+from agathodaimon.exousia._common import run
 
 
 def main(argv=None):

@@ -18,7 +18,9 @@ import time
 from urllib.parse import urlsplit, unquote
 
 # Direct execution by the transient service and dynamic staff loading share a root.
-sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.run import popen as nidus_popen, run as nidus_run

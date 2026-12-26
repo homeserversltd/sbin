@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import fcntl
-from functools import wraps
 import os
 from pathlib import Path
 import threading
@@ -16,12 +15,7 @@ _locks: dict[str, threading.RLock] = {}
 _depth: dict[str, int] = {}
 _paths: dict[str, tuple[Path, bool]] = {}
 _fds: dict[str, tuple[int, bool]] = {}
-IDENTITY_LOCK = "network-identity-claim"
 HOUSEHOLD_CONFIG_LOCK = "household-config"
-
-
-def identity_lock_path(path: str | Path | None = None) -> Path:
-    return Path(path or os.environ.get("CADUCEUS_IDENTITY_LOCK") or appliance_runtime_path("identity-lock")).resolve()
 
 
 class LockUnavailable(OSError):
@@ -59,10 +53,6 @@ def flock_fd(fd: int, *, blocking: bool = True, shared: bool = False) -> Iterato
             pass
 
 
-class IdentityLockUnavailable(LockUnavailable):
-    """The named household lock could not be acquired or released."""
-
-
 class HouseholdConfigLockUnavailable(LockUnavailable):
     """The household config directory lock could not be acquired or released."""
 
@@ -80,15 +70,6 @@ def household_config_held(*, blocking: bool = True) -> Iterator[None]:
         unavailable=HouseholdConfigLockUnavailable("household-config-lock-unavailable"),
     ):
         yield
-
-
-def identity_locked(method):
-    """Serialize the complete manager operation, including its reads."""
-    @wraps(method)
-    def wrapped(*args, **kwargs):
-        with held(IDENTITY_LOCK, path=identity_lock_path()):
-            return method(*args, **kwargs)
-    return wrapped
 
 
 def _after_fork() -> None:
@@ -110,7 +91,7 @@ def held(
     """Hold a lock file, exclusive by default; re-enter without upgrading."""
     with _held(
         name, lambda: Path(path).resolve(), directory=False, blocking=blocking,
-        shared=shared, unavailable=IdentityLockUnavailable(f"identity-lock-unavailable:{name}"),
+        shared=shared, unavailable=LockUnavailable(f"lock-unavailable:{name}"),
     ):
         yield
 

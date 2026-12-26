@@ -13,7 +13,8 @@ import sys
 from importlib import import_module
 
 from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
-from agathodaimon._nidus.lock import held, identity_lock_path
+from agathodaimon._nidus.lock import held
+from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon.lib.keyman_custody.custody import call as custody_call
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.keyman_export.index import (
