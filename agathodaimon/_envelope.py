@@ -5,17 +5,13 @@ from datetime import datetime, timezone
 import copy, json, os, re, sys
 from contextvars import ContextVar
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
-from threading import Lock
 from typing import Any, Mapping, Sequence
 
 from agathodaimon import _load_trace
 from agathodaimon._nidus.path import appliance_runtime_path
 SCHEMA = "caduceus.staff.v1"
-_seat_lock = Lock()
-_seat_loaded = False
-_seat_required: tuple[str, ...] = ()
-_seat_foreign: Any = None
 _PIN_FIELDS = ("pin", "oldPin", "newPin")
 _REDACTED_PIN = "[REDACTED]"
 _gate_pin = ContextVar("staff_gate_pin_present", default=False)
@@ -49,27 +45,31 @@ class EnvelopeError(ValueError): pass
 
 
 def _envelope_kernel() -> tuple[str, ...]:
-    """Read the local seat once; an unavailable or malformed seat is primitive."""
-    global _seat_loaded, _seat_required, _seat_foreign
-    with _seat_lock:
-        if not _seat_loaded:
-            path = appliance_runtime_path("seats") / (SCHEMA + ".json")
-            try:
-                seat = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, ValueError, RecursionError):
-                seat = None
-            if isinstance(seat, dict):
-                if isinstance(seat.get("schema"), str) and seat["schema"] != SCHEMA:
-                    _seat_foreign = repr(seat["schema"])
-                elif seat.get("schema") == SCHEMA:
-                    kernel = seat.get("kernel")
-                    required = kernel.get("required") if isinstance(kernel, dict) else None
-                    if isinstance(required, list) and all(isinstance(k, str) for k in required):
-                        _seat_required = tuple(required)
-            _seat_loaded = True
-        if _seat_foreign is not None:
-            raise EnvelopeError(f"foreign seat {SCHEMA}: {_seat_foreign}")
-        return _seat_required
+    """Read the current local seat; an unavailable or malformed seat is primitive."""
+    path = appliance_runtime_path("seats") / (SCHEMA + ".json")
+    try:
+        info = path.stat()
+        return _read_envelope_kernel(path, (info.st_mtime_ns, info.st_ino))
+    except OSError:
+        return ()
+
+
+@lru_cache(maxsize=1)
+def _read_envelope_kernel(path: Path, fingerprint: tuple[int, int]) -> tuple[str, ...]:
+    try:
+        seat = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        return ()
+    if isinstance(seat, dict):
+        schema = seat.get("schema")
+        if isinstance(schema, str) and schema != SCHEMA:
+            raise EnvelopeError(f"foreign seat {SCHEMA}: {schema!r}")
+        kernel = seat.get("kernel")
+        if schema == SCHEMA and isinstance(kernel, dict):
+            required = kernel.get("required")
+            if isinstance(required, list) and all(isinstance(k, str) for k in required):
+                return tuple(required)
+    return ()
 
 
 @dataclass(frozen=True)

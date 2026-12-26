@@ -6,6 +6,7 @@ import difflib
 import importlib.util
 import getpass
 import contextlib
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import time
 import json
@@ -18,6 +19,7 @@ import sys
 import warnings
 from pathlib import Path
 from io import BytesIO, StringIO, TextIOWrapper
+from typing import NamedTuple
 
 class _EnvelopeStdin(StringIO):
     @property
@@ -41,6 +43,9 @@ _stamp_target = None
 _stamp_seat = None
 _front_args = []
 _front_dry_run = False
+_front_intents = ContextVar("staff_front_intents", default=None)
+_crossing_peer = ContextVar("staff_crossing_peer", default=None)
+_output_limit = ContextVar("staff_output_limit", default=None)
 
 def _stamp_receipt(receipt, target):
     if (not target or not isinstance(receipt, dict)
@@ -75,7 +80,8 @@ def _index(path: Path) -> dict:
 def _intent_seat(path: Path) -> dict | None:
     try:
         intent = path.relative_to(ROOT).as_posix()
-        catalogue = read_intent_seats(appliance_runtime_path("seats"))
+        snapshot = _front_intents.get()
+        catalogue = snapshot[0] if snapshot is not None else read_intent_seats(appliance_runtime_path("seats"))
     except ValueError:
         return None
     return catalogue[0].get(intent) if catalogue is not None else None
@@ -613,7 +619,7 @@ def _walk_chord_inner(path: Path, envelope: dict, interrupted: list[bool]) -> in
                 stage_envelope["payload"] = {**(payload if isinstance(payload, dict) else {}), **arguments}
                 stage_envelope["routine"] = {"request": _redact_declared(envelope, _HAND_SECRET_NAMES), "routine_id": routine_id,
                                              "stage": {"stage_id": sid, "arguments": _redact_declared(arguments, _HAND_SECRET_NAMES)}}
-                stdout = StringIO()
+                stdout = _capture_output()
                 before = time.monotonic()
                 stage_target = _slash_target(band)
                 if stage_target is None:
@@ -813,7 +819,7 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
         return _walk_chord(path, envelope)
     if _index(path.parent).get("hand") == "envelope":
         original_stdin = sys.stdin
-        output = StringIO()
+        output = _capture_output()
         try:
             sys.stdin = _EnvelopeStdin(raw_envelope if raw_envelope is not None else json.dumps(envelope))
             with contextlib.redirect_stdout(output):
@@ -1125,7 +1131,7 @@ def _refuse_crossing(profile: str, requested: str) -> int:
 
 
 def _admit_caduceus_crossing(args: list[str]) -> bool:
-    # The warm crossing daemon also enters here before calling main().
+    # Both warm and cold crossings enter here exactly once.
     if _refuse_unlit_gateway_stop(args):
         return False
     profile, profile_ok = _profile_for_crossing()
@@ -1554,8 +1560,7 @@ def _administrative_pin_admits(
             try:
                 tty_fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
             except OSError:
-                if (os.geteuid() == 0 and
-                        getattr(sys.modules[__name__], "_crossing_peer_identity", None) is None):
+                if os.geteuid() == 0 and _crossing_peer.get() is None:
                     return True
             else:
                 os.close(tty_fd)
@@ -1677,24 +1682,58 @@ def _unwrap_receipt(value):
     return value, False
 
 
-class _StampBytes(BytesIO):
-    def __init__(self):
+class CrossingOutputLimit(BaseException):
+    """A stop exceeded the crossing's byte budget, not a stop exception."""
+
+
+class _BoundedText(StringIO):
+    def __init__(self, limit):
         super().__init__()
-        # The crossing daemon replaces StringIO with its bounded capture.
-        guard = StringIO()
-        self._guard = guard if hasattr(guard, "limit") else None
+        self._limit = limit
+        self._size = 0
+
+    def write(self, text):
+        size = len(text.encode("utf-8"))
+        if self._size + size > self._limit:
+            raise CrossingOutputLimit()
+        self._size += size
+        return super().write(text)
+
+    @property
+    def buffer(self):
+        return _TextBuffer(self)
+
+
+class _TextBuffer:
+    def __init__(self, text):
+        self._text = text
 
     def write(self, data):
-        if self._guard is not None:
-            remaining = max(0, getattr(self._guard, "limit") - getattr(self._guard, "size"))
-            self._guard.write("x" * min(memoryview(data).nbytes, remaining + 1))
-        return super().write(data)
+        self._text.write(bytes(data).decode("utf-8"))
+        return len(data)
+
+    def flush(self):
+        self._text.flush()
+
+
+class _StampBytes(BytesIO):
+    def __init__(self, limit):
+        super().__init__()
+        self._limit = limit
+        self._size = 0
+
+    def write(self, data):
+        if self._limit is not None and self._size + memoryview(data).nbytes > self._limit:
+            raise CrossingOutputLimit()
+        written = super().write(data)
+        self._size += written
+        return written
 
 
 class _StampOutput:
-    def __init__(self, destination):
+    def __init__(self, destination, limit=None):
         self._destination = destination
-        self.buffer = _StampBytes()
+        self.buffer = _StampBytes(limit)
         self._text = TextIOWrapper(self.buffer, encoding=getattr(destination, "encoding", None) or "utf-8",
                                    errors=getattr(destination, "errors", None) or "strict", write_through=True)
 
@@ -1721,6 +1760,10 @@ class _StampOutput:
     def bytes(self):
         self.flush()
         return self.buffer.getvalue()
+
+def _capture_output():
+    limit = _output_limit.get()
+    return StringIO() if limit is None else _BoundedText(limit)
 
 
 def _emit_stamp_bytes(destination, data):
@@ -1753,13 +1796,47 @@ def main(argv=None):
                 sys.argv = process_argv
 
 
-def _scoped_main(argv=None):
+class CrossingResult(NamedTuple):
+    exit_code: int
+    admitted: bool
+
+
+class _CrossingNotAdmitted(Exception):
+    pass
+
+
+def execute_crossing(band: str, raw_envelope: str | bytes, peer_identity: str,
+                     output_limit: int | None = None) -> CrossingResult:
+    """Run a warm crossing for the daemon's already authenticated socket peer."""
+    from agathodaimon._deed import debug_scope
+
+    if peer_identity not in ("root", "owner", "caduceus"):
+        raise PermissionError("crossing-peer-refused")
+    stdin = _EnvelopeStdin(raw_envelope.decode("utf-8") if isinstance(raw_envelope, bytes) else raw_envelope)
+    original_stdin = sys.stdin
+    peer_token = _crossing_peer.set(peer_identity)
+    limit_token = _output_limit.set(output_limit)
+    try:
+        with _envelope.echo_scope(), debug_scope(False):
+            sys.stdin = stdin
+            return CrossingResult(_scoped_main([band], warm_crossing=True), True)
+    except _CrossingNotAdmitted:
+        return CrossingResult(1, False)
+    finally:
+        sys.stdin = original_stdin
+        _output_limit.reset(limit_token)
+        _crossing_peer.reset(peer_token)
+
+
+def _scoped_main(argv=None, *, warm_crossing=False):
     global _stamp_target, _stamp_seat, _front_args, _front_dry_run
     started = time.monotonic()
     _front_dry_run = False
     _front_args = list(sys.argv[1:] if argv is None else argv)
     _stamp_target = None
     _stamp_seat = None
+    if warm_crossing and _crossing_peer.get() == "caduceus" and not _admit_caduceus_crossing(_front_args):
+        raise _CrossingNotAdmitted()
     try:
         folder = appliance_runtime_path("seats")
         seats = read_seats(folder)
@@ -1774,7 +1851,14 @@ def _scoped_main(argv=None):
     _stamp_target = None
     absent = [seat_id for seat_id, seat in seats.items() if seat["state"] == "absent"]
     _stamp_seat = {"folder": str(folder), "absent": absent} if absent else None
-    args = list(sys.argv[1:] if argv is None else argv)
+    token = _front_intents.set((intents,))
+    try:
+        return _dispatch_scoped(_front_args, folder, seats, intents, warm_crossing, started)
+    finally:
+        _front_intents.reset(token)
+
+
+def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
     try:
         stream_target = _slash_target(args[0]) if len(args) == 1 and "/" in args[0] else None
         stream = (stream_target is not None and stream_target.is_file()
@@ -1786,12 +1870,13 @@ def _scoped_main(argv=None):
         stream = False
         raw_stdout = False
     if stream or raw_stdout:
-        return _main(argv, folder, seats, intents)
+        return _main(args, folder, seats, intents, warm_crossing=warm_crossing)
     destination = sys.stdout
-    output = _StampOutput(destination)
+    limit = _output_limit.get()
+    output = _StampOutput(destination, limit)
     try:
         with contextlib.redirect_stdout(output):
-            result = _main(argv, folder, seats, intents)
+            result = _main(args, folder, seats, intents, warm_crossing=warm_crossing)
     except BaseException:
         _emit_stamp_bytes(destination, output.bytes())
         raise
@@ -1831,14 +1916,18 @@ def _scoped_main(argv=None):
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)
     if isinstance(answer, dict) and isinstance(answer.get("ok"), bool) and answer.get("schema") != "caduceus.chord.receipt.v1":
-        sys.stdout.write(json.dumps(_stamp_receipt(answer, _stamp_target)) + "\n")
+        stamped = json.dumps(_stamp_receipt(answer, _stamp_target)) + "\n"
     elif (isinstance(answer, dict) and answer.get("schema") == "caduceus.chord.receipt.v1"
           and _stamp_seat is not None and "seat" not in answer):
         compact = raw == json.dumps(answer, separators=(",", ":")) + "\n"
         answer.setdefault("seat", _stamp_seat)
-        sys.stdout.write(json.dumps(answer, separators=(",", ":") if compact else None) + "\n")
+        stamped = json.dumps(answer, separators=(",", ":") if compact else None) + "\n"
     else:
         _emit_stamp_bytes(destination, captured)
+        return result
+    if limit is not None and len(stamped.encode("utf-8")) > limit:
+        raise CrossingOutputLimit()
+    destination.write(stamped)
     return result
 
 
@@ -1929,7 +2018,7 @@ def _intent_declaration_drift(intents: dict) -> dict:
     return drift
 
 
-def _main(argv, folder, seats, intents):
+def _main(argv, folder, seats, intents, *, warm_crossing=False):
     global _stamp_target
     args=list(sys.argv[1:] if argv is None else argv)
     if args and args[-1] == "-h":
@@ -1972,7 +2061,8 @@ def _main(argv, folder, seats, intents):
                 except RecursionError:
                     _front_answer("invalid-envelope-json", "parse-envelope")
                     return 2
-    caduceus_root = os.environ.get("SUDO_USER") == "caduceus" and os.geteuid() == 0
+    cold_crossing = not warm_crossing and os.geteuid() == 0 and os.environ.get("SUDO_USER") == "caduceus"
+    caduceus_root = cold_crossing or (warm_crossing and _crossing_peer.get() == "caduceus")
     if (args and args[0] in {
             "network/transmission-service-keys/read-which-transmission-service-keys-are-present-without-their-values",
             "network/transmission-service-keys/set-the-username-and-password-of-a-transmission-service-other-than-the-daemon",
@@ -1984,12 +2074,12 @@ def _main(argv, folder, seats, intents):
         if not caduceus_root and _refuse_undeclared_hand_option_before_argv_guard(args):
             return 2
         return _refuse_administrative("transmission-keys-stdin-required")
-    if caduceus_root:
+    if cold_crossing:
         if not _admit_caduceus_crossing(args):
             return 1
         for name in ("SUDO_USER", "SUDO_UID", "SUDO_GID", "SUDO_COMMAND"):
             os.environ.pop(name, None)
-    elif _refuse_unlit_gateway_stop(args):
+    elif not caduceus_root and _refuse_unlit_gateway_stop(args):
         return 1
     # A JSON-argv request may carry a forbidden PIN and a dry-run field. Give
     # the target's dry-run refusal precedence without exposing either value.

@@ -1,4 +1,4 @@
-"""Read the shared Caduceus seats from the body at launch."""
+"""Read the shared Caduceus seats from the body."""
 from __future__ import annotations
 
 import json
@@ -130,9 +130,8 @@ def read_intent_seat(folder: Path, intent: str) -> dict[str, Any] | None:
             os.close(fd)
 
 
-@lru_cache(maxsize=1)
 def read_intent_seats(folder: Path) -> tuple[dict[str, dict[str, Any]], list[str]] | None:
-    """Load one process snapshot; None means there is no real intents directory."""
+    """Reuse the catalogue until a directory or regular seat changes."""
     root = folder / "intents"
     try:
         if not stat.S_ISDIR(root.lstat().st_mode):
@@ -140,6 +139,32 @@ def read_intent_seats(folder: Path) -> tuple[dict[str, dict[str, Any]], list[str
     except OSError:
         return None
 
+    fingerprint = []
+    try:
+        for directory, _, names, fd in os.fwalk(root, follow_symlinks=False):
+            directory_stat = os.fstat(fd)
+            fingerprint.append((directory, "", directory_stat.st_mtime_ns, directory_stat.st_ino))
+            for name in names:
+                if not name.endswith(".json"):
+                    continue
+                try:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    fingerprint.append((directory, name, info.st_mtime_ns, info.st_ino))
+    except OSError:
+        # Preserve the census's best-effort read without caching a partial scan.
+        return _load_intent_seats(root)
+    return _cached_intent_seats(root, tuple(sorted(fingerprint)))
+
+
+@lru_cache(maxsize=1)
+def _cached_intent_seats(root: Path, fingerprint: tuple):
+    return _load_intent_seats(root)
+
+
+def _load_intent_seats(root: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
     seats = {}
     invalid = []
     try:
