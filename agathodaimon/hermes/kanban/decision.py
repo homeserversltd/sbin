@@ -1,7 +1,4 @@
-"""Hermes Kanban decision logic, lifted from Fulcrum.
-
-The body's seats and read-only connection replace lab paths.
-"""
+"""Decision logic for the appliance's Hermes Kanban beat."""
 from __future__ import annotations
 import datetime as dt
 import os
@@ -88,7 +85,7 @@ FOUR_D_BOUNDARY_LABELS = tuple(
             "canonical paths",
             "likely files",
             "receipts to return",
-            "cibation membrane",
+            "publication requirements",
             "proof commands",
             "constraints",
             "recommended tender",
@@ -201,48 +198,19 @@ def is_ready_one_parent(value: str | None) -> bool:
 
 def recommended_tender_for_task(title: str | None, body: str | None, status: str | None = None) -> str:
     # Tender selection is a board assignment, not a Hermes profile router.
-    # The estate has one worker profile regardless of task size or lane.
+    # The appliance has one worker profile regardless of task size or lane.
     return DEFAULT_HERMES_PROFILE
 
 
 def text_mentions_repo_membrane(*parts: str | None) -> bool:
-    """Return true when a card appears to cross a repo/publication membrane.
-
-    Fulcrum beat is the rail motor, not the publisher. Repo-backed work may be
-    dispatched, but completion is only trusted when the worker result/comment
-    carries Cibation review/publication evidence. This lightweight classifier is
-    intentionally conservative and deterministic; the orchestrator may sharpen edge
-    cases, but the state machine can still identify obvious publication work.
-    """
+    """Identify cards that appear to involve repository publication."""
     text = "\n".join(p or "" for p in parts).lower()
     needles = (
-        "cibation",
-        "sibation",
         "publish",
         "proposal",
         "review_id",
-        "paligenesis",
-        "palagenesis",
-        "/fulcrum/attachments/",
         "work start",
         "work publish",
-    )
-    return any(n in text for n in needles)
-
-
-def text_has_publication_receipt(*parts: str | None) -> bool:
-    text = "\n".join(p or "" for p in parts).lower()
-    needles = (
-        "review_id",
-        "publish_receipt_id",
-        "board_upsert_receipt_id",
-        "proposal_ref",
-        "proposal_kind",
-        "review_visible",
-        "rcpt_cibation",
-        "cibation_work_publish",
-        "cibation-publish",
-        "compare:",
     )
     return any(n in text for n in needles)
 
@@ -281,22 +249,6 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
             order by t.created_at asc
             """,
             params,
-        ).fetchall()
-        completed_where = "where t.id = ?" if task_id else "where t.status = 'done'"
-        completed_rows = conn.execute(
-            f"""
-            select t.id, t.status, t.assignee, t.title, t.body, t.result, t.completed_at,
-                   coalesce(group_concat(c.body, '\n'), '') as comments_text,
-                   coalesce(group_concat(e.payload, '\n'), '') as events_text
-            from tasks t
-            left join task_comments c on c.task_id = t.id
-            left join task_events e on e.task_id = t.id
-            {completed_where}
-            group by t.id, t.status, t.assignee, t.title, t.body, t.result, t.completed_at
-            order by coalesce(t.completed_at, t.created_at) desc
-            limit 25
-            """,
-            params if task_id else [],
         ).fetchall()
     finally:
         conn.close()
@@ -408,22 +360,6 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
     launchable = [t for t in tasks if t["recommended_action"] == "launch-ready"]
     reclaimable = [t for t in tasks if t["recommended_action"] == "reclaim-stale-running"]
     held = [t for t in tasks if t["recommended_action"] == "hold-record-state"]
-    unreceipted_done: list[dict[str, Any]] = []
-    for row in completed_rows if Path("/etc/cibation/cibation.json").is_file() else []:
-        if row["status"] != "done":
-            continue
-        repo_membrane = text_mentions_repo_membrane(row["title"], row["body"], row["result"])
-        has_receipt = text_has_publication_receipt(row["result"], row["comments_text"], row["events_text"])
-        if repo_membrane and not has_receipt:
-            unreceipted_done.append({
-                "id": row["id"],
-                "status": row["status"],
-                "assignee": row["assignee"],
-                "title": row["title"],
-                "completed_at": row["completed_at"],
-                "defect": "repo-backed-done-without-cibation-receipt",
-                "recommended_action": "receipt-gap-review",
-            })
     if summonable:
         decision = "summon-orchestrator"
         reason = "governance defects present"
@@ -435,13 +371,10 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
         reason = "ready-one parent released assigned Four-D child"
     elif releasable:
         decision = "native-recompute"
-        reason = "dependency children are releasable by Fulcrum beat"
+        reason = "dependency children are releasable by the appliance beat"
     elif launchable:
         decision = "launch-ready"
-        reason = "assigned ready work is eligible for Fulcrum Kanban beat-gated worker launch"
-    elif unreceipted_done:
-        decision = "receipt-gap-review"
-        reason = "done repo-backed work lacks Cibation receipt evidence"
+        reason = "the appliance beat can launch workers for assigned ready cards"
     else:
         decision = "skip"
         reason = "no summonable governance defects"
@@ -458,7 +391,6 @@ def fetch_assignment_snapshot(board: str, task_id: str | None = None) -> dict[st
         "launchable_tasks": launchable,
         "reclaimable_tasks": reclaimable,
         "held_tasks": held,
-        "unreceipted_done_tasks": unreceipted_done,
         "running_by_assignee": running_by_assignee,
         "max_in_progress_per_profile": max_in_progress,
         "decision": decision,
@@ -515,7 +447,7 @@ def decide_next_management_beat(snapshot: dict[str, Any], revisit_blocked: bool 
             "action": "run-native-recompute",
             "target_task_id": release.get("id"),
             "target_assignee": release.get("assignee"),
-            "reason": "dependency child is Four-D complete, assigned, and has no unfinished parent; Fulcrum beat may release it",
+            "reason": "dependency child is Four-D complete, assigned, and has no unfinished parent; the appliance beat may release it",
         }
     summon = choose_first(tasks, "summon-orchestrator")
     if summon:
@@ -526,15 +458,6 @@ def decide_next_management_beat(snapshot: dict[str, Any], revisit_blocked: bool 
             "target_assignee": DEFAULT_HERMES_PROFILE,
             "suggested_tender": summon.get("suggested_tender"),
             "reason": f"assignment/triage governance needed: {summon.get('defect')}",
-        }
-    receipt_gap = choose_first(snapshot.get("unreceipted_done_tasks", []), "receipt-gap-review")
-    if receipt_gap:
-        return {
-            "decision": "receipt-gap-review",
-            "action": "hold-receipt-gap",
-            "target_task_id": receipt_gap.get("id"),
-            "target_assignee": receipt_gap.get("assignee"),
-            "reason": "repo-backed done card lacks Cibation publication/review receipt evidence",
         }
     if revisit_blocked and blocked:
         target = next((t for t in blocked if t.get("assignee")), blocked[0])

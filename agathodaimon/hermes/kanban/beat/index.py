@@ -26,7 +26,12 @@ def main(arguments=None):
         else:
             env_names = ('CADUCEUS_HERMES_USER', 'CADUCEUS_HERMES_HOME', 'CADUCEUS_HERMES_CLI', 'CADUCEUS_HERMES_KANBAN_HOME')
             assignments = [f'{key}={os.environ[key]}' for key in env_names if key in os.environ]
-            cmd = ['sudo', '-n', '-u', user, 'env', *assignments, sys.executable, '-B', str(Path(runner.__file__).resolve())]
+            runner_path = Path(runner.__file__).resolve()
+            pythonpath = os.pathsep.join(
+                part for part in (str(runner_path.parents[3]), os.environ.get('PYTHONPATH')) if part
+            )
+            assignments.append(f'PYTHONPATH={pythonpath}')
+            cmd = ['sudo', '-n', '-u', user, 'env', *assignments, sys.executable, '-B', str(runner_path)]
             proc = subprocess.run(cmd, input=json.dumps(request.payload), text=True, capture_output=True)
             receipt = json.loads(proc.stdout)
         return emit(_envelope.attach(receipt, request))
