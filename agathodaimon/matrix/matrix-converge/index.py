@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 from typing import Sequence
 
-from agathodaimon.reload import FingerprintGate, reload_services
+from agathodaimon.lib.reload import FingerprintGate, reload_services
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import atomic_replace
 

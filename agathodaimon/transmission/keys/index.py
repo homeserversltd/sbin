@@ -624,7 +624,7 @@ def _restart_native_if_active(receipt: dict[str, Any], unit_state: str,
         return _fail(receipt, "transmission-onness-readback-failed")
 
 
-def main(argv: Any = None, *, action=None, service=None) -> int:
+def main(argv: Any = None, *, action=None, service=None, band: str = "transmission/keys") -> int:
     del argv
     request = None
     request_sanitized = False
@@ -677,7 +677,8 @@ def main(argv: Any = None, *, action=None, service=None) -> int:
         service_value = None
         username_value = None
         password_value = None
-    return rt.print_receipt(rt.finish(receipt, request, successful_read=successful_read), "transmission/keys")
+    return rt.print_receipt(rt.finish(receipt, request, successful_read=successful_read),
+                            band, stamp_band=band != "transmission/keys")
 
 
 if __name__ == "__main__":

@@ -1,16 +1,9 @@
 """Schedule the restart of one currently listed name after two seconds."""
-import json
 
-from agathodaimon import _envelope
-from agathodaimon.appliance._restartable import schedule_restart
+from agathodaimon._nidus.alias import forward
 
 
-def main(argv=None):
-    try:
-        request = _envelope.read_fields("name")
-    except _envelope.EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "appliance-restart-request-invalid"}
-    else:
-        receipt = _envelope.attach(schedule_restart(request.payload.get("name")), request)
-    print(json.dumps(receipt, separators=(",", ":")))
-    return 0 if receipt["ok"] else 1
+main = forward(
+    "agathodaimon.appliance.restart.index",
+    band="appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
+)

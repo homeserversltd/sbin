@@ -8,6 +8,7 @@
     "firewall_held",
     "kea_dhcp",
     "unbound_dns",
+    "reload",
     "house_ca",
     "crossing_daemon",
     "keyman_custody",

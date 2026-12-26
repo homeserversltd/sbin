@@ -133,7 +133,7 @@ def dispatch(request: Any) -> dict[str, Any]:
         return rt.finish(result, request)
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, band: str = "transmission/down") -> int:
     del argv
     request = None
     try:
@@ -141,7 +141,7 @@ def main(argv=None) -> int:
         result = dispatch(request)
     except Exception as failure:
         result = rt.finish(rt.failure_receipt(failure), request)
-    return rt.print_receipt(result, "transmission/down")
+    return rt.print_receipt(result, band, stamp_band=band != "transmission/down")
 
 
 if __name__ == "__main__":

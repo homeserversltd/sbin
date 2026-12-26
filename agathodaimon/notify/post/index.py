@@ -10,13 +10,17 @@ from agathodaimon._load_trace import _caduceus_base_url
 
 
 
-def _emit(value):
+def _emit(value, band):
+    if band is not None:
+        from agathodaimon.cli import _stamp_receipt
+
+        value = _stamp_receipt(value, band)
     print(json.dumps(value))
     return 0 if value.get("ok") is True else 1
 
 
-def _failure(signal):
-    return _emit({"ok": False, "firstMissingSignal": signal})
+def _failure(signal, band):
+    return _emit({"ok": False, "firstMissingSignal": signal}, band)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -31,7 +35,7 @@ def _post(url, body):
         return json.load(response)
 
 
-def main(argv=None):
+def main(argv=None, *, band: str | None = None):
     try:
         request = _envelope.read()
         # The legacy package caller sends the notice row itself, including its
@@ -39,9 +43,9 @@ def main(argv=None):
         value = request.value.get("payload") if request.envelope else request.value
         row = value.get("notification", value) if isinstance(value, dict) else None
         if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k].strip() for k in ("id", "kind", "title")) or row.get("color") not in ("red", "amber", "blue", "none"):
-            return _failure("notify-row-invalid")
+            return _failure("notify-row-invalid", band)
     except ValueError:
-        return _failure("notify-row-invalid")
+        return _failure("notify-row-invalid", band)
     try:
         root = Path(os.environ.get("CADUCEUS_ROOT", "/"))
         previous = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
@@ -60,15 +64,15 @@ def main(argv=None):
             result = _post(base + "/api/v1/notifications", {"schema": "caduceus.notifications.v1", "notification": row})
         except HTTPError as error:
             if error.code in (404, 405, 501):
-                return _failure("notify-door-absent")
+                return _failure("notify-door-absent", band)
             try:
                 result = json.load(error)
             except (ValueError, OSError, UnicodeError):
-                return _failure("notify-door-unavailable")
+                return _failure("notify-door-unavailable", band)
             if not isinstance(result, dict) or result.get("ok") is not False:
-                return _failure("notify-door-unavailable")
+                return _failure("notify-door-unavailable", band)
         if not isinstance(result, dict):
-            return _failure("notify-door-unavailable")
-        return _emit(result)
+            return _failure("notify-door-unavailable", band)
+        return _emit(result, band)
     except (OSError, KeyError, TypeError, ValueError, URLError):
-        return _failure("notify-post-unavailable")
+        return _failure("notify-post-unavailable", band)

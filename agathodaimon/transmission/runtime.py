@@ -772,9 +772,12 @@ def _log_token(value: Any, maximum: int = 80) -> str | None:
     return clean or None
 
 
-def print_receipt(value: dict[str, Any], band: str) -> int:
+def print_receipt(value: dict[str, Any], band: str, *, stamp_band: bool = False) -> int:
     if _journal_stdout():
-        if band in {"transmission/status", "transmission/vpn"}:
+        if band in {
+            "transmission/status", "transmission/vpn",
+            "network/transmission-vpn-tunnel/status-the-five-onness-conditions-of-the-transmission-vpn-tunnel",
+        }:
             return 0 if value.get("ok") is True else 1
         steps = value.get("steps")
         latest = steps[-1] if isinstance(steps, list) and steps else {}
@@ -817,6 +820,10 @@ def print_receipt(value: dict[str, Any], band: str) -> int:
             encoded = json.dumps(compact, sort_keys=True, separators=(",", ":"))
         print(encoded, flush=True)
     else:
+        if stamp_band:
+            from agathodaimon.cli import _stamp_receipt
+
+            value = _stamp_receipt(value, band)
         print(json.dumps(value, sort_keys=True, separators=(",", ":")), flush=True)
     return 0 if value.get("ok") is True else 1
 

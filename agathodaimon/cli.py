@@ -139,6 +139,22 @@ def _intent_payload_fields(seat: dict) -> list[dict]:
     return rows
 
 
+def _help_source(tree: ast.Module) -> ast.Module:
+    """Read the same canonical source a legacy forwarder binds, without importing it."""
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "main"
+                and isinstance(call := node.value, ast.Call)
+                and isinstance(call.func, ast.Name) and call.func.id == "forward"
+                and len(call.args) == 1 and isinstance(call.args[0], ast.Constant)
+                and isinstance(module := call.args[0].value, str)):
+            parts = module.split(".")
+            if (len(parts) >= 3 and parts[0] == "agathodaimon" and parts[-1] == "index"
+                    and all(part.isidentifier() for part in parts[1:-1])):
+                return ast.parse(ROOT.joinpath(*parts[1:-1], "index.py").read_text(encoding="utf-8"))
+    return tree
+
+
 def _help_result(path: Path) -> dict:
     declaration = _index(path)
     seat = _intent_seat(path)
@@ -149,7 +165,7 @@ def _help_result(path: Path) -> dict:
     if source.is_file():
         tree = ast.parse(source.read_text(encoding="utf-8"))
         doc = (ast.get_docstring(tree) or "").split("\n\n", 1)[0]
-        for node in (ast.walk(tree) if seat is None else ()):
+        for node in (ast.walk(_help_source(tree)) if seat is None else ()):
             if not isinstance(node, ast.Call):
                 continue
             callee = node.func.id if isinstance(node.func, ast.Name) else (

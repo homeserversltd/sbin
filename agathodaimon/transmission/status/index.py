@@ -43,7 +43,7 @@ def dispatch(request: Any) -> dict[str, Any]:
     return value
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, band: str = "transmission/status") -> int:
     del argv
     request = None
     try:
@@ -63,7 +63,7 @@ def main(argv=None) -> int:
             result["firstMissingSignal"] = failure.signal_name
             result["failedStep"] = failure.step
         result = rt.finish(result, request)
-    return rt.print_receipt(result, "transmission/status")
+    return rt.print_receipt(result, band, stamp_band=band != "transmission/status")
 
 
 if __name__ == "__main__":

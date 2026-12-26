@@ -16,23 +16,34 @@ def _receipt(first_missing_signal: str) -> dict[str, object]:
     return {"ok": False, "firstMissingSignal": first_missing_signal}
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _emit(result: dict, band: str | None) -> int:
+    if band is not None:
+        from agathodaimon.cli import _stamp_receipt
+
+        result = _stamp_receipt(result, band)
+    print(json.dumps(result, separators=(",", ":"), sort_keys=True))
+    return 0
+
+
+def main(argv: Sequence[str] | None = None, *, band: str | None = None) -> int:
     del argv
     try:
         request = read_fields("id", "band")
     except EnvelopeError as exc:
+        if band is not None:
+            return _emit(_receipt(str(exc)), band)
         print(json.dumps(_receipt(str(exc)), separators=(",", ":")))
         return 0
     xenos_id = request.payload.get("id")
-    band = request.payload.get("band")
+    guest_band = request.payload.get("band")
     if not isinstance(xenos_id, str) or not xenos_id:
         result = _receipt("xenos-id-missing")
-    elif not isinstance(band, str) or not band:
+    elif not isinstance(guest_band, str) or not guest_band:
         result = _receipt("xenos-band-missing")
     else:
         try:
             completed = nidus_run(
-                [str(LAUNCHER), xenos_id, "band", band],
+                [str(LAUNCHER), xenos_id, "band", guest_band],
                 input=request.raw_envelope,
                 timeout=None,
             )
@@ -49,8 +60,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 result = _receipt("xenos-run-launcher-response-invalid")
             if completed.returncode != 0 and result.get("ok") is not False:
                 result = _receipt("xenos-run-launcher-exit-nonzero")
-    print(json.dumps(attach(result, request), separators=(",", ":"), sort_keys=True))
-    return 0
+    return _emit(attach(result, request), band)
 
 
 if __name__ == "__main__":
