@@ -316,6 +316,7 @@ class CrossingDaemon:
         self.path = os.path.join(os.path.realpath(os.path.dirname(absolute)), os.path.basename(absolute))
         self._stopping = False
         self._sessions = set()
+        self._overflow = None
 
     def stop(self, *_signal):
         self._stopping = True
@@ -337,6 +338,7 @@ class CrossingDaemon:
                 _load_trace.warm_schema_seats()
                 server.listen(SESSION_LIMIT)
                 server.setblocking(False)
+                self._listener = server
                 self._selector.register(server, selectors.EVENT_READ)
                 previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
                 try:
@@ -344,7 +346,7 @@ class CrossingDaemon:
                         signal.signal(sig, self.stop)
                     self._run(server)
                 finally:
-                    self._selector.unregister(server)
+                    self._unregister(server)
                     try:
                         self._shutdown()
                     finally:
@@ -402,7 +404,7 @@ class CrossingDaemon:
                     continue
                 session, lane = key.data
                 # The clock or an earlier ready lane can close this FD.
-                if session not in self._sessions:
+                if session not in self._sessions and session is not self._overflow:
                     continue
                 try:
                     if lane == 'request' and session.state is _State.READING_REQ:
@@ -430,21 +432,20 @@ class CrossingDaemon:
         try:
             conn.setblocking(False)
             uid, identity = peer_identity(conn)
+            session = _Session(conn, uid, identity, started, started + REQUEST_TIMEOUT)
             if busy:
-                # A fresh socket's tiny refusal does not earn another slot.
-                conn.send(reply(1, err='crossing-busy'))
+                # One refusal-only slot. Leave further connections in the
+                # kernel backlog until the whole small refusal has been sent.
+                session.outcome = 'busy'
+                self._queue_reply(session, reply(1, err='crossing-busy'))
+                self._overflow = session
+                self._selector.unregister(server)
             else:
-                session = _Session(conn, uid, identity, started, started + REQUEST_TIMEOUT)
                 self._selector.register(conn, selectors.EVENT_READ, (session, 'request'))
                 self._sessions.add(session)
-                return
         except OSError:
-            if not busy:
-                audit(uid, '', 'failed', started, 'request-io-failed')
-        finally:
-            if busy:
-                audit(uid, '', 'busy', started)
-        conn.close()
+            conn.close()
+            audit(uid, '', 'busy' if busy else 'failed', started, 'request-io-failed')
 
     def _read_request(self, session):
         data = session.request
@@ -610,6 +611,12 @@ class CrossingDaemon:
     def _tick(self):
         now = time.monotonic()
         wait = 1.0  # Also bound the latency of a stop signal on an idle listener.
+        if self._overflow is not None:
+            remaining = self._overflow.deadline - now
+            if remaining <= 0:
+                self._finish(self._overflow)
+            else:
+                wait = min(wait, remaining)
         for session in tuple(self._sessions):
             state = session.state
             if state is _State.REAPING and self._reap(session):
@@ -672,13 +679,20 @@ class CrossingDaemon:
     def _finish(self, session):
         self._unregister(session.conn)
         session.conn.close()
-        self._sessions.remove(session)
+        if session is self._overflow:
+            self._overflow = None
+            if not self._stopping:
+                self._selector.register(self._listener, selectors.EVENT_READ)
+        else:
+            self._sessions.remove(session)
         if session.outcome != 'ok' or session.changed or session.receipt_failed:
             audit(session.uid, session.band, session.outcome, session.started,
                   session.signal_name, session.missing_field)
 
     def _shutdown(self):
         self._stopping = True
+        if self._overflow is not None:
+            self._finish(self._overflow)
         for session in tuple(self._sessions):
             if session.pid is None:
                 self._finish(session)
