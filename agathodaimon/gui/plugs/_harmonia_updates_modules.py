@@ -31,7 +31,7 @@ class UpdatesModules:
         if enabled is None:
             summary = "Could not read Safe mode settings." if read_error else "Reading Safe mode settings…"
         elif enabled:
-            summary = "On — holds core updates to the signed Fire Seal with automatic rollback."
+            summary = "On — holds core appliance updates to verified releases with automatic rollback."
         else:
             summary = "Off — new releases install right away, with no automatic rollback."
         if enabled:

@@ -59,9 +59,9 @@ class UpdatesView:
         for edge in ("bottom", "start", "end"):
             getattr(hero_details, f"set_margin_{edge}")(18)
         status_card.append(hero_details)
-        caption = self.Gtk.Label(label="Last 10 runs", xalign=0)
-        caption.add_css_class("dim-label")
-        hero_details.append(caption)
+        self.outcomes_caption = self.Gtk.Label(label="Last 10 runs", xalign=0)
+        self.outcomes_caption.add_css_class("dim-label")
+        hero_details.append(self.outcomes_caption)
         self.outcomes_box = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, spacing=2)
         hero_details.append(self.outcomes_box)
         self.outcomes_message = self.Gtk.Label(xalign=0, wrap=True)
@@ -202,7 +202,7 @@ class UpdatesView:
         self.comparison_dialog.set_close_response("close")
         comparison_columns = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, homogeneous=True, spacing=20)
         for title, explanation in (
-            ("Safe mode", "The core system follows the signed Fire Seal.\n\n"
+            ("Safe mode", "Core updates follow a verified, tested set of releases.\n\n"
                           "Failed updates roll back automatically.\n\n"
                           "External packages wait 7 days after release."),
             ("Developer mode", "Modules take their newest release right away.\n\n"

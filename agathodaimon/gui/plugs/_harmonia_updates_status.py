@@ -43,9 +43,17 @@ class UpdateWatch:
 
 class UpdatesStatus:
     def render_update_buttons(self) -> None:
+        pending = [item for item in self.state.interactables if not item["silenced"]]
+        if self.state.interactables_ready and not pending:
+            self.check_button.add_css_class("suggested-action")
+            self.check_button.add_css_class("pill")
+            self.update_button.remove_css_class("suggested-action")
+        else:
+            self.check_button.remove_css_class("suggested-action")
+            self.check_button.remove_css_class("pill")
+            self.update_button.add_css_class("suggested-action")
         self.check_button.set_sensitive(not self.state.check_busy and not self.state.update_busy)
         if not self.state.update_busy:
-            pending = [item for item in self.state.interactables if not item["silenced"]]
             count_text = str(len(pending)) if self.state.interactables_ready else "?"
             self.update_button.set_label(f"Update Now ({count_text})")
             self.update_button.set_sensitive(self.state.status_ready and not self.state.check_busy)
@@ -88,9 +96,14 @@ class UpdatesStatus:
 
     def render_status(self) -> None:
         self.render_update_buttons()
-        latest_failed = self._latest_run_failed(self.state.history) if self.state.history_ready else None
+        history_ready = self.state.history_ready
+        history = self.state.history if history_ready else []
+        empty_history = history_ready and not history
+        latest_failed = self._latest_run_failed(history) if history_ready else None
         answer = self.state.headline
         headline = answer["headline"] if answer is not None else "Update status unavailable"
+        if empty_history and headline == "No update runs recorded yet":
+            headline = "No updates checked yet"
         state = answer["state"] if answer is not None else "unavailable"
         style = "error" if state in ("failed", "unavailable") else "success" if state == "current" else ""
         self.headline_label.set_text(headline)
@@ -109,20 +122,26 @@ class UpdatesStatus:
             self.status_icon.remove_css_class(css_class)
         self.status_icon.add_css_class(icon_style)
 
-        history = self.state.history if self.state.history_ready else []
-        if history and isinstance(history[0].get("finished_at"), str):
-            self.last_update_label.set_text(f"Last update: {_local_time(history[0]['finished_at'])}")
-            self.history_button.set_subtitle(f"Last run {_local_time(history[0]['finished_at'])}")
+        if history:
+            finished_at = history[0].get("finished_at")
+            last_update = _local_time(finished_at)
+            self.last_update_label.set_text(f"Last update: {last_update}")
+            self.history_button.set_subtitle(
+                f"Last run {last_update}" if isinstance(finished_at, str) else "Last run time unavailable"
+            )
+        elif empty_history:
+            self.last_update_label.set_text("Check for updates to see if newer releases are available.")
+            self.history_button.set_subtitle("No runs recorded")
         else:
             self.last_update_label.set_text("Last update time unavailable")
-            self.history_button.set_subtitle("No runs recorded" if self.state.history_ready else "History unavailable")
+            self.history_button.set_subtitle("History unavailable")
 
-        self.outcomes_message.set_visible(not history)
-        if not history:
-            ready = self.state.history_ready
-            self.outcomes_message.set_text("No update runs recorded" if ready else "History unavailable")
-            self.outcomes_message.remove_css_class("error" if ready else "dim-label")
-            self.outcomes_message.add_css_class("dim-label" if ready else "error")
+        self.outcomes_caption.set_visible(not empty_history)
+        self.outcomes_box.set_visible(not empty_history)
+        self.outcomes_message.set_visible(not history_ready)
+        if not history_ready:
+            self.outcomes_message.set_text("History unavailable")
+            self.outcomes_message.add_css_class("error")
         # Keep the buttons in place so a status redraw doesn't remove the focused mark.
         for index, button in enumerate(self.outcome_buttons):
             if index >= len(history):

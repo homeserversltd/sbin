@@ -120,10 +120,7 @@ class UpdatesHistory:
     def render_schedule(self) -> None:
         calendar = self.state.schedule
         label = _calendar_label(calendar) if isinstance(calendar, str) else (self.state.schedule_error or "Reading schedule…")
-        if isinstance(calendar, str) and label and self.state.timer_known and not self.state.timer_enabled:
-            if label.startswith(("Every ", "Monthly ")):
-                label = label[0].lower() + label[1:]
-            label = "Off · would run " + label
+        self.schedule_row.set_visible(self.state.timer_known and self.state.timer_enabled)
         self.schedule_row.set_subtitle(self.GLib.markup_escape_text(label))
         self.schedule_row.set_sensitive(isinstance(calendar, str) and not self.state.schedule_busy)
 
