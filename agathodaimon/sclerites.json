@@ -105,6 +105,9 @@
     },
     "tailscale": {},
     "pid2-unit": {},
+    "homeserver-continuity": {
+      "requires": ["gateway"]
+    },
     "console-restart": {
       "requires_any": [
         "sunshine",

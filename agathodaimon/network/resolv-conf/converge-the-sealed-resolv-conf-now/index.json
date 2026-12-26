@@ -1,0 +1,17 @@
+{
+  "children": [],
+  "hand": "envelope",
+  "sclerite": {
+    "name": "homeserver-continuity",
+    "features": {
+      "homeserver-continuity": {
+        "band": true,
+        "routes": ["/api/v1/network/resolv-conf/converge-the-sealed-resolv-conf-now"],
+        "administrative": {
+          "band": true,
+          "routes": ["POST /api/v1/network/resolv-conf/converge-the-sealed-resolv-conf-now"]
+        }
+      }
+    }
+  }
+}

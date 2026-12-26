@@ -26,7 +26,8 @@
     "kea-dhcp",
     "lan-device-identity",
     "house-ca",
-    "default-gateway"
+    "default-gateway",
+    "resolv-conf"
   ],
   "sclerite": {
     "name": "all",

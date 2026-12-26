@@ -15,6 +15,7 @@
     "harmonia-module-profile",
     "appliance-config",
     "appliance-docs",
-    "appliance-system-summary"
+    "appliance-system-summary",
+    "pid2-continuity"
   ]
 }

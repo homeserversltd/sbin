@@ -1,0 +1,17 @@
+{
+  "children": [],
+  "hand": "envelope",
+  "sclerite": {
+    "name": "homeserver-continuity",
+    "features": {
+      "homeserver-continuity": {
+        "band": true,
+        "routes": ["/api/v1/appliance/pid2-continuity/converge-one-declared-pid2-routine-now"],
+        "administrative": {
+          "band": true,
+          "routes": ["POST /api/v1/appliance/pid2-continuity/converge-one-declared-pid2-routine-now"]
+        }
+      }
+    }
+  }
+}

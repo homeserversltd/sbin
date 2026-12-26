@@ -9,6 +9,7 @@
     "keyman",
     "nas",
     "pid2-unit",
+    "homeserver-continuity",
     "linker",
     "transmission",
     "tailscale"

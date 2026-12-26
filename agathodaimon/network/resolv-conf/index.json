@@ -1,0 +1,6 @@
+{
+  "children": [
+    "verify-the-sealed-resolv-conf-currentness",
+    "converge-the-sealed-resolv-conf-now"
+  ]
+}
