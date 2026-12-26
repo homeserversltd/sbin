@@ -22,11 +22,11 @@ def _post(verb: str, pin: str | None = None) -> dict[str, Any]:
             method="POST", body=data, headers={"Content-Type": "application/json", **GATE.headers()}, timeout=30)
         receipt = json.loads(raw)
     except (OSError, HTTPException, ValueError, UnicodeDecodeError) as error:
-        raise RuntimeError("Caduceus is unavailable or returned an unreadable response") from error
+        raise RuntimeError("Could not get a readable response from the system service") from error
     if not isinstance(receipt, dict):
-        raise RuntimeError("Caduceus returned an invalid receipt")
+        raise RuntimeError("The system service returned an invalid response")
     if not 200 <= status < 300 and _receipt_ok(receipt):
-        raise RuntimeError(f"Caduceus refused with HTTP {status}")
+        raise RuntimeError(f"The system service declined the request (HTTP {status})")
     return receipt
 
 
@@ -77,8 +77,9 @@ def build_indicator() -> Any:
             if error:
                 show_refusal(error)
             elif receipt is not None and not _receipt_ok(receipt):
-                signal = _refusal_signal(receipt) or "Caduceus did not accept the request."
-                show_refusal("The device refused the request: " + signal)
+                signal = _refusal_signal(receipt)
+                show_refusal(f"The device refused the request: {signal}" if signal else
+                             "This device did not accept the power request.")
             return False
 
         _background(GLib, work, finished)

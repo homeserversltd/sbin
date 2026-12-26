@@ -19,7 +19,7 @@ SPECS = [
         "field": "color_scheme",
         "title": "Color scheme",
         "kind": "combo",
-        "options": ["light", "dark"],
+        "options": [{"value": "light", "label": "Light"}, {"value": "dark", "label": "Dark"}],
         "info": "Switches apps between light and dark. Most apps follow it at once; a few older apps may not.",
     },
     {
@@ -32,6 +32,7 @@ SPECS = [
         "field": "wallpaper",
         "title": "Wallpaper",
         "kind": "choice",
+        "absent": "Default",
         "info": "The picture behind your windows. Choose an installed image or add one to the folder below.",
     },
     {

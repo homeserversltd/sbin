@@ -318,7 +318,7 @@ def _link_refusal(signal: str) -> str:
 
 
 def _link_home(pin: str) -> str:
-    """Send the PIN once to local Caduceus, with no proxy or redirect."""
+    """Send the PIN once to the local system service, with no proxy or redirect."""
     try:
         connection = _common._local_connection(timeout=40)
         try:
@@ -345,7 +345,7 @@ def _link_home(pin: str) -> str:
 
 
 def _unlock_drive(device: str, password: str | None, prompt_pin: Callable[[], str | None]) -> tuple[bool, str]:
-    """Send the secret only to local Caduceus, without redirects or proxying."""
+    """Send the secret only to the local system service, without redirects or proxying."""
     try:
         for attempt in range(2):
             connection = _common._local_connection(timeout=240)
@@ -726,7 +726,7 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
             group.set_description("")
         else:
             selected, linked, destination = selection
-            group.set_description(f"Saved on HomeServer: {destination}" if destination else "")
+            group.set_description("Saved on your HomeServer" if destination else "")
         clear_rows(folders_list)
         if selected:
             for path in selected.values():
@@ -965,25 +965,7 @@ def build_widget() -> Any:
         return result[0]
 
     def prompt_pin() -> str | None:
-        def present(finish: Callable[[Any], None]) -> None:
-            dialog = Adw.AlertDialog(heading="Appliance PIN", body="Enter your PIN to enter Admin Mode.")
-            entry = Gtk.PasswordEntry()
-            entry.set_show_peek_icon(False)
-            dialog.set_extra_child(entry)
-            dialog.add_response("cancel", "Cancel")
-            dialog.add_response("continue", "Continue")
-            dialog.set_default_response("continue")
-            dialog.set_close_response("cancel")
-            def response(_dialog: Any, answer: str) -> None:
-                value = entry.get_text() if answer == "continue" else None
-                entry.set_text("")
-                finish(value)
-            dialog.connect("response", response)
-            entry.connect("activate", lambda _entry: (dialog.emit("response", "continue"), dialog.close()))
-            state["dialog"] = dialog
-            dialog.present(page)
-            entry.grab_focus()
-        return dialog_wait(present)
+        return GATE.prompt_pin(page, "Enter your PIN to enter Admin Mode.")
 
     def choose(candidates: list[dict[str, Any]]) -> str | None:
         return choose_drive(page, candidates, _size)

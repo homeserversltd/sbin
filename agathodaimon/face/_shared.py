@@ -2989,7 +2989,8 @@ def badge(payload: dict[str, Any]) -> Mapping[str, Any]:
         tooltip = "Last update failed"
     elif pending:
         state = "medium"
-        tooltip = f"{len(pending)} updates waiting\n" + "\n".join(f"• {path}" for path in pending)
+        waiting = "1 update waiting" if len(pending) == 1 else f"{len(pending)} updates waiting"
+        tooltip = waiting + "\n" + "\n".join(f"• {path}" for path in pending)
     else:
         state = "good"
         tooltip = "Up to date"

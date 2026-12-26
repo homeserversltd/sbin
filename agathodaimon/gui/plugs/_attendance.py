@@ -1,4 +1,4 @@
-"""The settings window's shared Caduceus document and attendance."""
+"""The settings window's shared service document and attendance."""
 from __future__ import annotations
 
 import json
@@ -36,9 +36,9 @@ class _Attendance:
                                                headers={"Content-Type": "application/json", **self.headers()}, timeout=30)
             receipt = json.loads(raw)
         except (OSError, HTTPException, ValueError, UnicodeDecodeError) as error:
-            raise RuntimeError("Caduceus is unavailable or returned an unreadable response") from error
+            raise RuntimeError("Could not get a readable response from the system service") from error
         if not isinstance(receipt, dict):
-            raise RuntimeError("Caduceus returned an invalid response")
+            raise RuntimeError("The system service returned an invalid response")
         return receipt
 
     def check(self, pin: str) -> bool:
@@ -58,81 +58,29 @@ class _Attendance:
         """Reopen the window's attendance from a worker, never from GTK's thread."""
         if threading.current_thread() is threading.main_thread():
             return False
-        try:
-            import gi
-            gi.require_version("Gtk", "4.0")
-            gi.require_version("Adw", "1")
-            from gi.repository import Adw, GLib, Gtk
-        except Exception:
-            return False
-
         with self.lock:
             # Another in-flight request may already have renewed this document.
             if stale_attendance is not None and self.attendance and self.attendance != stale_attendance:
                 return True
             self.attendance = ""
-            done = threading.Event()
-            answer: list[str | None] = [None]
-
-            def show() -> bool:
-                try:
-                    window = widget.get_root() if widget is not None else None
-                    if not isinstance(window, Gtk.Window) or not widget.get_mapped():
-                        done.set()
-                        return False
-                    dialog = Adw.AlertDialog(heading=title, body=body)
-                    entry = Gtk.PasswordEntry(show_peek_icon=False, enable_undo=False)
-                    dialog.set_extra_child(entry)
-                    dialog.add_response("cancel", "Cancel")
-                    dialog.add_response("continue", "Continue")
-                    dialog.set_default_response("continue")
-                    dialog.set_close_response("cancel")
-                    def responded(_dialog: Any, response: str) -> None:
-                        if done.is_set():
-                            return
-                        try:
-                            if response == "continue":
-                                answer[0] = entry.get_text()
-                        finally:
-                            try:
-                                entry.set_text("")
-                                widget.disconnect(unmap)
-                            finally:
-                                done.set()
-
-                    def unmapped(_widget: Any) -> None:
-                        responded(dialog, "cancel")
-                        dialog.close()
-
-                    unmap = widget.connect("unmap", unmapped)
-                    dialog.connect("response", responded)
-                    entry.connect("activate", lambda _entry: (dialog.emit("response", "continue"), dialog.close()))
-                    dialog.present(window)
-                    entry.grab_focus()
-                except Exception:
-                    done.set()
+            pin = self.prompt_pin(widget, body, title=title)
+            if not pin:
                 return False
-
             try:
-                GLib.idle_add(show)
-                done.wait()
-                pin = answer.pop()
-                if not pin:
-                    return False
-                try:
-                    self.open(pin)
-                    return True
-                finally:
-                    pin = ""
+                self.open(pin)
+                return True
             except Exception:
                 return False
+            finally:
+                pin = ""
 
-    def pin_confirm(self, parent: Any, body: str = "Enter your PIN to confirm.") -> str | None:
+    def prompt_pin(self, widget: Any, body: str, *, title: str = "Appliance PIN",
+                   current: Callable[[], bool] | None = None) -> str | None:
+        """Collect a PIN for a worker-owned flow; never verify or open attendance here."""
         if threading.current_thread() is threading.main_thread():
             return None
         try:
             import gi
-
             gi.require_version("Gtk", "4.0")
             gi.require_version("Adw", "1")
             from gi.repository import Adw, GLib, Gtk
@@ -143,14 +91,16 @@ class _Attendance:
         answer: list[str | None] = [None]
 
         def show() -> bool:
+            unmap = None
             try:
-                window = parent.get_root() if parent is not None else None
-                if not isinstance(window, Gtk.Window):
+                window = widget.get_root() if widget is not None else None
+                if (not isinstance(window, Gtk.Window) or not widget.get_mapped()
+                        or (current is not None and not current())):
                     done.set()
-                    return False
-                dialog = Adw.AlertDialog(heading="Appliance PIN", body=body)
-                entry = Gtk.PasswordEntry()
-                entry.set_show_peek_icon(False)
+                    return GLib.SOURCE_REMOVE
+                dialog = Adw.AlertDialog(heading=title, body=body)
+                entry = Gtk.PasswordEntry(show_peek_icon=False, enable_undo=False)
+                entry.set_property("placeholder-text", "PIN")
                 dialog.set_extra_child(entry)
                 dialog.add_response("cancel", "Cancel")
                 dialog.add_response("continue", "Continue")
@@ -158,23 +108,36 @@ class _Attendance:
                 dialog.set_close_response("cancel")
 
                 def responded(_dialog: Any, response: str) -> None:
+                    if done.is_set():
+                        return
                     try:
-                        if response == "continue":
+                        if response == "continue" and (current is None or current()):
                             answer[0] = entry.get_text()
                     finally:
                         try:
                             entry.set_text("")
+                            widget.disconnect(unmap)
                         finally:
                             done.set()
 
+                def unmapped(_widget: Any) -> None:
+                    responded(dialog, "cancel")
+                    dialog.force_close()
+
+                def submit(_entry: Any) -> None:
+                    dialog.emit("response", "continue")
+                    dialog.close()
+
+                unmap = widget.connect("unmap", unmapped)
                 dialog.connect("response", responded)
-                entry.connect("activate", lambda _entry: (dialog.emit("response", "continue"), dialog.close()))
+                entry.connect("activate", submit)
                 dialog.present(window)
                 entry.grab_focus()
             except Exception:
-                answer[0] = None
+                if unmap is not None and widget.handler_is_connected(unmap):
+                    widget.disconnect(unmap)
                 done.set()
-            return False
+            return GLib.SOURCE_REMOVE
 
         try:
             GLib.idle_add(show)
@@ -182,6 +145,10 @@ class _Attendance:
             return None
         done.wait()
         pin = answer.pop()
+        return pin if current is None or current() else None
+
+    def pin_confirm(self, parent: Any, body: str = "Enter your PIN to confirm.") -> str | None:
+        pin = self.prompt_pin(parent, body)
         if pin is None:
             return None
         try:

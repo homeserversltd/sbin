@@ -1,4 +1,4 @@
-"""Caduceus-backed keyboard shortcuts with a read-only fallback."""
+"""Keyboard shortcuts with a read-only fallback."""
 from __future__ import annotations
 
 import glob
@@ -482,12 +482,14 @@ def build_widget():
                                 action_title=title, selected_activity=activity):
                     if selected_activity["busy"]:
                         return
-                    dialog_parent = selected_row.get_root()
-                    dialog_kwargs = {"title": action_title, "modal": True}
-                    if isinstance(dialog_parent, Gtk.Window):
-                        dialog_kwargs["transient_for"] = dialog_parent
-                    dialog = Gtk.Dialog(**dialog_kwargs)
-                    content = dialog.get_content_area()
+                    dialog = Adw.Dialog(title=action_title, content_width=420)
+                    toolbar = Adw.ToolbarView()
+                    header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
+                    toolbar.add_top_bar(header)
+                    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                                      margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+                    toolbar.set_content(content)
+                    dialog.set_child(toolbar)
                     chooser = None
                     if len(selected_members) > 1:
                         chooser = Gtk.DropDown.new_from_strings([
@@ -498,11 +500,14 @@ def build_widget():
                     capture_entry = Gtk.Entry()
                     capture_entry.set_editable(False)
                     content.append(capture_entry)
-                    reset_button = dialog.add_button("Reset to default", Gtk.ResponseType.APPLY)
-                    dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-                    save_button = dialog.add_button("Save", Gtk.ResponseType.OK)
+                    reset_button = Gtk.Button(label="Reset to default", halign=Gtk.Align.START)
+                    content.append(reset_button)
+                    cancel_button = Gtk.Button(label="Cancel")
+                    save_button = Gtk.Button(label="Save", css_classes=["suggested-action"])
+                    header.pack_start(cancel_button)
+                    header.pack_end(save_button)
                     save_button.set_sensitive(False)
-                    dialog.set_default_response(Gtk.ResponseType.OK)
+                    dialog.set_default_widget(save_button)
                     captured: dict[str, str | None] = {"keys": None}
                     unsupported_keys: set[str] = set()
                     unsupported_names = {"Hyper_L", "Hyper_R", "ISO_Level3_Shift", "Mode_switch"}
@@ -528,7 +533,7 @@ def build_widget():
                     def on_key(_controller, keyval, _keycode, state):
                         key_name = Gdk.keyval_name(keyval) or ""
                         if key_name in {"Escape", "Esc"}:
-                            dialog.response(Gtk.ResponseType.CANCEL)
+                            dialog.close()
                             return True
                         if key_name in {"Tab", "ISO_Left_Tab"}:
                             return False
@@ -599,17 +604,26 @@ def build_widget():
                             daemon=True,
                         ).start()
 
-                    def on_response(_dialog, response_id):
-                        if response_id == Gtk.ResponseType.OK and captured["keys"]:
+                    def save(_button):
+                        if captured["keys"] and chosen().get("editable") is True:
                             submit(captured["keys"])
-                        elif response_id == Gtk.ResponseType.APPLY:
-                            submit(None)
-                        dialog.destroy()
-                        selected_row.grab_focus()
+                            dialog.close()
 
-                    dialog.connect("response", on_response)
-                    dialog.present()
-                    capture_entry.grab_focus()
+                    def reset(_button):
+                        if chosen().get("editable") is True:
+                            submit(None)
+                            dialog.close()
+
+                    def closed(_dialog):
+                        if selected_row.get_mapped():
+                            selected_row.grab_focus()
+
+                    save_button.connect("clicked", save)
+                    reset_button.connect("clicked", reset)
+                    cancel_button.connect("clicked", lambda _button: dialog.close())
+                    dialog.connect("closed", closed)
+                    dialog.set_focus(capture_entry)
+                    dialog.present(selected_row)
 
                 row.connect("activated", open_editor)
             groups[kind].add(row)

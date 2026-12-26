@@ -19,7 +19,7 @@ def _is_hometv():
     return isinstance(profile, dict) and normalize_profile(profile.get("profile")) == "hometv"
 
 
-PLUG = ({"id": "rebis", "title": "Decorum", "icon": "security-high-symbolic", "order": 45, "parent": None}
+PLUG = ({"id": "rebis", "title": "Decorum", "icon": "security-high-symbolic", "order": 46, "parent": None}
         if _is_hometv() else None)
 
 _STATUS = "/api/v1/network/rebis/status"

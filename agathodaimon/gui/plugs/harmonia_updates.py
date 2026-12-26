@@ -1,4 +1,4 @@
-"""Harmonia Updates plug using Caduceus HTTP doors."""
+"""Harmonia Updates plug using the local system service."""
 from __future__ import annotations
 
 import re
@@ -341,8 +341,6 @@ def build_widget() -> Any:
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     from gi.repository import Adw, Gdk, GLib, Gtk, Pango
-
-    active_dialog: dict[str, Any] = {}
 
     reads = {name: 0 for name in (
         "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "schedule", "ledger",
@@ -882,44 +880,7 @@ def build_widget() -> Any:
             post_to_ui(callback, None, str(error), *args)
 
     def prompt_pin(current: Callable[[], bool] | None = None) -> str | None:
-        done = threading.Event()
-        answer: list[str | None] = [None]
-
-        def show() -> bool:
-            if not data["alive"] or (current is not None and not current()):
-                done.set()
-                return False
-            dialog = Adw.AlertDialog(heading="Appliance PIN", body="Enter your PIN to continue.")
-            entry = Gtk.PasswordEntry()
-            entry.set_show_peek_icon(False)
-            dialog.set_extra_child(entry)
-            dialog.add_response("cancel", "Cancel")
-            dialog.add_response("continue", "Continue")
-            dialog.set_default_response("continue")
-            dialog.set_close_response("cancel")
-            active_dialog["dialog"] = dialog
-
-            def responded(_dialog: Any, response: str) -> None:
-                if response == "continue":
-                    answer[0] = entry.get_text()
-                entry.set_text("")
-                active_dialog.clear()
-                done.set()
-
-            dialog.connect("response", responded)
-            def activate(_entry: Any) -> None:
-                dialog.emit("response", "continue")
-                dialog.close()
-
-            entry.connect("activate", activate)
-            dialog.present(stack)
-            entry.grab_focus()
-            return False
-
-        GLib.idle_add(show)
-        done.wait()
-        pin = answer.pop()
-        return pin if current is None or current() else None
+        return GATE.prompt_pin(stack, "Enter your PIN to continue.", current=current)
 
     def mutate_interactable(action: str, identifier: str, callback: Callable[..., bool]) -> None:
         try:
@@ -2262,9 +2223,6 @@ def build_widget() -> Any:
         if data["update_busy"]:
             release_update_button()
             show_update_message("")
-        dialog = active_dialog.get("dialog")
-        if dialog is not None:
-            dialog.close()
         for popup in (comparison_dialog, modules_dialog, history_dialog, silenced_dialog, schedule_dialog):
             if popup.get_parent() is not None:
                 popup.force_close()

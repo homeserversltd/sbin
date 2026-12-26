@@ -1,4 +1,4 @@
-"""Household inbox and notification settings, through this device's Caduceus."""
+"""Household inbox and notification settings, through this device's system service."""
 from __future__ import annotations
 
 import json
@@ -394,7 +394,7 @@ def _profile() -> str:
 
 
 def _is_gateway() -> bool:
-    """Notification actions are answered only by the HomeServer's own Caduceus."""
+    """Notification actions are answered only by the HomeServer's own system service."""
     return _profile() == "homeserver"
 
 
@@ -427,9 +427,9 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
         try:
             value = json.loads(raw)
         except (UnicodeDecodeError, ValueError) as error:
-            raise RuntimeError("Caduceus returned an unreadable receipt") from error
+            raise RuntimeError("Could not read the system service’s response") from error
         if not isinstance(value, dict):
-            raise RuntimeError("Caduceus returned an invalid receipt")
+            raise RuntimeError("The system service returned an invalid response")
         return status, value
 
     try:
@@ -437,7 +437,7 @@ def _run_action(ident: str, verb: str, prompt: Callable[[], str | None]) -> dict
     except RuntimeError:
         raise
     except Exception as error:
-        raise RuntimeError("Caduceus is unavailable") from error
+        raise RuntimeError("The system service is unavailable") from error
     return receipt
 
 
@@ -539,63 +539,9 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
     group.add(listing)
     gateway = _is_gateway()
     trust_action = {"busy": False, "message": ""}
-    alive = {"value": False}
-    active_dialog: dict[str, Any] = {}
-    stack.connect("map", lambda _widget: alive.update(value=True))
-
-    def unmapped(_widget: Any) -> None:
-        alive["value"] = False
-        dialog = active_dialog.get("dialog")
-        if dialog is not None:
-            dialog.close()
-
-    stack.connect("unmap", unmapped)
 
     def prompt_pin() -> str | None:
-        done = threading.Event()
-        answer: list[str | None] = [None]
-
-        def show() -> bool:
-            try:
-                return present()
-            except Exception:
-                done.set()
-                return False
-
-        def present() -> bool:
-            if not alive["value"]:
-                done.set()
-                return False
-            dialog = Adw.AlertDialog(heading="Appliance PIN", body="Enter your PIN to enter Admin Mode.")
-            entry = Gtk.PasswordEntry()
-            entry.set_show_peek_icon(False)
-            dialog.set_extra_child(entry)
-            dialog.add_response("cancel", "Cancel")
-            dialog.add_response("continue", "Continue")
-            dialog.set_default_response("continue")
-            dialog.set_close_response("cancel")
-            active_dialog["dialog"] = dialog
-
-            def responded(_dialog: Any, response: str) -> None:
-                if response == "continue":
-                    answer[0] = entry.get_text()
-                entry.set_text("")
-                active_dialog.clear()
-                done.set()
-
-            dialog.connect("response", responded)
-            def activate(_entry: Any) -> None:
-                dialog.emit("response", "continue")
-                dialog.close()
-
-            entry.connect("activate", activate)
-            dialog.present(stack)
-            entry.grab_focus()
-            return False
-
-        GLib.idle_add(show)
-        done.wait()
-        return answer.pop()
+        return GATE.prompt_pin(stack, "Enter your PIN to enter Admin Mode.")
 
     def action_column(item: dict[str, Any]) -> Any:
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
@@ -632,7 +578,7 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
                         return
                     GLib.idle_add(finish, _run_action(item["id"], verb, prompt_pin), "")
                 except Exception as error:  # every failure re-enables the card
-                    GLib.idle_add(finish, None, str(error) or "Caduceus is unavailable")
+                    GLib.idle_add(finish, None, str(error) or "The system service is unavailable")
 
             threading.Thread(target=run, daemon=True).start()
 

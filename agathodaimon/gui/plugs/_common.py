@@ -87,7 +87,7 @@ def _group(Adw: Any, page: Any, title: str) -> Any:
 
 def _disabled(Gtk: Any, Adw: Any, group: Any, title: str) -> None:
     """Retain the read-only plug fallback for panes without an admitted door."""
-    row = Adw.ActionRow(title=title, subtitle="Awaiting Caduceus door")
+    row = Adw.ActionRow(title=title, subtitle="Settings are not available yet")
     control = Gtk.Entry()
     control.set_editable(False)
     control.set_sensitive(False)
@@ -123,15 +123,15 @@ def _request(path: str, method: str = 'GET', payload: dict[str, Any] | None = No
         request_headers = {'Content-Type': 'application/json', **GATE.headers(), **(headers or {})}
         status, _, raw = _local_request(path, method=method, body=data, headers=request_headers, timeout=30)
         if 400 <= status < 500:
-            refused = f'Caduceus refused with HTTP {status}'
+            refused = f'The system service declined the request (HTTP {status})'
         try:
             value = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise RuntimeError('Caduceus returned an unreadable receipt') from error
+            raise RuntimeError('Could not read the system service’s response') from error
         if not isinstance(value, dict):
-            raise RuntimeError('Caduceus returned an invalid receipt')
+            raise RuntimeError('The system service returned an invalid response')
         if not 200 <= status < 300 and _receipt_ok(value):
-            raise _HTTPRefusal(f'Caduceus refused with HTTP {status}')
+            raise _HTTPRefusal(f'The system service declined the request (HTTP {status})')
         if refused is not None and (_receipt_ok(value) or not _refusal_signal(value)):
             raise RuntimeError(refused)
         return value
@@ -139,15 +139,15 @@ def _request(path: str, method: str = 'GET', payload: dict[str, Any] | None = No
         if refused is not None:
             raise _HTTPRefusal(refused) from error
         if isinstance(error, (OSError, HTTPException)):
-            raise RuntimeError('Caduceus is unavailable') from error
+            raise RuntimeError('The system service is unavailable') from error
         if isinstance(error, RuntimeError):
             raise
-        raise RuntimeError('Caduceus request failed') from error
+        raise RuntimeError('Could not complete the system request') from error
 
 
 def _direct_request(path: str, method: str = "GET", payload: dict[str, Any] | None = None,
                     timeout: int = 30) -> dict[str, Any]:
-    """Call a native Caduceus door without a staff envelope."""
+    """Call a native service route without a staff envelope."""
     from ._attendance import GATE
 
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -155,12 +155,12 @@ def _direct_request(path: str, method: str = "GET", payload: dict[str, Any] | No
     try:
         status, _, raw = _local_request(path, method=method, body=data, headers=headers, timeout=timeout)
         if status >= 300 and method == "GET":
-            raise RuntimeError("Caduceus read refused")
+            raise RuntimeError("The system service could not read these settings")
         value = json.loads(raw)
     except (OSError, HTTPException, ValueError, UnicodeDecodeError) as error:
-        raise RuntimeError("Caduceus is unavailable or returned an unreadable response") from error
+        raise RuntimeError("Could not get a readable response from the system service") from error
     if not isinstance(value, dict):
-        raise RuntimeError("Caduceus returned an invalid response")
+        raise RuntimeError("The system service returned an invalid response")
     return value
 
 
@@ -194,20 +194,17 @@ def _settings_request(path: str, payload: dict[str, Any], timeout: float = 30) -
     try:
         data = json.dumps(payload).encode('utf-8')
         request_headers = {'Content-Type': 'application/json', **GATE.headers()}
-        status, response_headers, raw = _local_request(path, method='POST', body=data,
-                                                        headers=request_headers, timeout=timeout)
-        refusal_header = response_headers.get('x-caduceus-refusal', '')
+        status, _, raw = _local_request(path, method='POST', body=data, headers=request_headers, timeout=timeout)
         if 400 <= status < 500:
-            refused = f'Caduceus refused with HTTP {status}'
+            refused = f'The system service declined the request (HTTP {status})'
         try:
             value = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise RuntimeError('Caduceus returned an unreadable receipt') from error
+            raise RuntimeError('Could not read the system service’s response') from error
         if not isinstance(value, dict):
-            raise RuntimeError('Caduceus returned an invalid receipt')
+            raise RuntimeError('The system service returned an invalid response')
         if not 200 <= status < 300 and value.get('ok') is True:
-            word = refusal_header or value.get('doorSignal') or ''
-            raise _HTTPRefusal(f'Caduceus refused with HTTP {status}: {word}')
+            raise _HTTPRefusal(f'The system service declined the request (HTTP {status})')
         if refused is not None and (_receipt_ok(value) or not _refusal_signal(value)):
             raise RuntimeError(refused)
         return value
@@ -217,10 +214,10 @@ def _settings_request(path: str, payload: dict[str, Any], timeout: float = 30) -
         if refused is not None:
             raise _HTTPRefusal(refused) from error
         if isinstance(error, (OSError, HTTPException)):
-            raise RuntimeError('Caduceus is unavailable') from error
+            raise RuntimeError('The system service is unavailable') from error
         if isinstance(error, RuntimeError):
             raise
-        raise RuntimeError('Caduceus request failed') from error
+        raise RuntimeError('Could not complete the system request') from error
 
 
 def _read_settings(family: str, required_route: str | None = None) -> dict[str, Any]:
@@ -229,10 +226,10 @@ def _read_settings(family: str, required_route: str | None = None) -> dict[str, 
         try:
             doors = _settings_request(_DOOR_LIST, {})
         except RuntimeError as error:
-            raise RuntimeError(f'missing door: {required_route} (discovery failed: {error})') from error
+            raise RuntimeError("Could not check which settings this device supports") from error
         routes = doors.get('routes')
         if not isinstance(routes, list) or required_route not in routes:
-            raise RuntimeError(f'missing door: {required_route}')
+            raise RuntimeError("These settings are not available on this device")
     return _settings_request(f'{path}/read', {}, timeout=_SETTINGS_TIMEOUTS.get(family, 30))
 
 
@@ -757,7 +754,7 @@ class _LiveSlider:
 
 
 def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, specs: list[dict[str, Any]], *, required_route: str | None = None, mutation_method: str = "PATCH", page: Any = None, on_read: Callable[[dict[str, Any]], None] | None = None, advanced_title: str = "Advanced", advanced_subtitle: str = "", group_description: Callable[[dict[str, Any]], str] | None = None) -> Any:
-    """Build one receipt-backed settings pane over its admitted Caduceus door."""
+    """Build one receipt-backed settings pane over its admitted service route."""
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -1123,7 +1120,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
             show_status(field, "Can't be changed from Settings yet", signal)
         else:
             row.set_visible(False)
-            unavailable.set_subtitle("Reading Caduceus…")
+            unavailable.set_subtitle("Loading settings…")
             unavailable.set_visible(True)
 
         def on_changed(_row: Any, _param: Any = None, selected: str = field) -> None:
@@ -1494,7 +1491,7 @@ def build_settings_widget(plug: dict[str, Any], family: str, group_title: str, s
                 desc = group_description(receipt) or ""
                 group.set_description(GLib.markup_escape_text(desc))
         except Exception:
-            return fail_read("Caduceus returned an invalid receipt", settled)
+            return fail_read("The system service returned an invalid response", settled)
         awaiting_read.clear()
         returned_fields.clear()
         state["hydrated"] = True

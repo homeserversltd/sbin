@@ -134,8 +134,6 @@ def _pack_header_buttons(header: Any, widget: Any) -> bool:
     buttons = tuple(getattr(widget, "header_buttons", ()) or ())
     for button in reversed(buttons):
         header.pack_end(button)
-    if buttons:
-        header.add_css_class("plug-header-buttons")
     return bool(buttons)
 
 
@@ -162,6 +160,12 @@ def self_check() -> int:
         ordered = ordered_plugs(registry)
         if len(ordered) != len(registry):
             raise ValueError("plug hierarchy is incomplete")
+        slots: dict[tuple[str | None, int], str] = {}
+        for plug, _depth in ordered:
+            slot = (plug.parent, plug.order)
+            if slot in slots:
+                raise ValueError(f"{plug.ident} and {slots[slot]} share order {plug.order}")
+            slots[slot] = plug.ident
     except Exception as error:
         print(f"plug receipt ok=false error={error}")
         return 1
@@ -170,12 +174,14 @@ def self_check() -> int:
     gtk_error = ""
     try:
         Adw, _Gio, _GLib, Gtk = _gtk()
-        Adw.init()
+        from gi.repository import Gdk
         initialized = Gtk.init_check()
         if isinstance(initialized, tuple):
             initialized = initialized[0]
-        gtk_available = bool(initialized)
-        if not gtk_available:
+        gtk_available = bool(initialized) and Gdk.Display.get_default() is not None
+        if gtk_available:
+            Adw.init()
+        else:
             gtk_error = "display-unavailable"
     except Exception as error:
         gtk_available = False
@@ -198,7 +204,7 @@ def self_check() -> int:
         parent = plug.parent if plug.parent is not None else "root"
         print(
             f"plug receipt id={plug.ident} title={plug.title!r} parent={parent} "
-            f"depth={depth} contract=ok widget={widget_state}"
+            f"order={plug.order} depth={depth} contract=ok widget={widget_state}"
         )
     if not ordered:
         print("plug receipt ok=false error=no-plugs")
@@ -312,6 +318,8 @@ def _install_page_keyboard(window: Any, Gtk: Any, Gdk: Any, Adw: Any,
         return bool(row is not None and row.grab_focus())
 
     def capture(_controller: Any, keyval: int, _keycode: int, _state: Any) -> bool:
+        if window.get_visible_dialog() is not None:
+            return False
         root = get_content()
         if keyval in page_keys:
             scroller = _find_visible_scroller(root, Gtk) if root is not None else None
@@ -348,7 +356,7 @@ def _install_page_keyboard(window: Any, Gtk: Any, Gdk: Any, Adw: Any,
         return False
 
     def bubble(_controller: Any, keyval: int, _keycode: int, _state: Any) -> bool:
-        if listing is None:
+        if listing is None or window.get_visible_dialog() is not None:
             return False
         focus = window.get_focus()
         if keyval in right_keys and _is_descendant(focus, listing):
@@ -492,7 +500,6 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             css = (
                 "windowcontrols > button.close {"
                 " background-color: @destructive_bg_color; color: @destructive_fg_color; }"
-                " headerbar.plug-header-buttons { border-bottom: 2px solid black; box-shadow: none; }"
             )
             if hasattr(provider, "load_from_string"):
                 provider.load_from_string(css)
@@ -506,7 +513,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             if self.window is not None:
                 self.window.present()
                 return
-            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.DEFAULT)
             self.window = Adw.ApplicationWindow(application=self)
             self.window.set_title(_app_title())
             self.window.set_default_size(1040, 720)
@@ -574,7 +581,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 entry.set_text("")
                 entry.set_sensitive(False)
                 button.set_sensitive(False)
-                status.set_text("Waiting for Caduceus…")
+                status.set_text("Waiting for system service…")
 
                 def unlock(secret: str) -> None:
                     from agathodaimon.gui.plugs._common import _direct_request
@@ -625,7 +632,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 entry.set_text("")
                 entry.set_sensitive(False)
                 button.set_sensitive(False)
-                status.set_text("Waiting for Caduceus…")
+                status.set_text("Waiting for system service…")
 
                 def open_attendance(secret: str) -> None:
                     try:
@@ -670,12 +677,13 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
             listing.set_activate_on_single_click(True)
             listing.add_css_class("navigation-sidebar")
-            sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            sidebar_box.append(listing)
+            sidebar_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                vscrollbar_policy=Gtk.PolicyType.AUTOMATIC, vexpand=True)
+            sidebar_scroll.set_child(listing)
             app_title = _app_title()
             sidebar_bar = Adw.HeaderBar(show_end_title_buttons=False)
             sidebar_bar.set_title_widget(Gtk.Box())
-            sidebar_page = Adw.NavigationPage.new(_toolbar(Adw, sidebar_bar, sidebar_box), app_title)
+            sidebar_page = Adw.NavigationPage.new(_toolbar(Adw, sidebar_bar, sidebar_scroll), app_title)
             split.set_sidebar(sidebar_page)
             rows: dict[Any, Plug] = {}
 
@@ -684,6 +692,14 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             notifications_row = None
             notification_model_changed = None
             active = {"row": None, "content": None}
+            pages: dict[str, tuple[Any, Any]] = {}
+            # Keep inactive pages rooted but unmapped so one-shot reads (such as
+            # Fonts) can finish while their page is away.
+            parked = Gtk.Box(visible=False)
+            settings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            split.set_vexpand(True)
+            settings.append(split)
+            settings.append(parked)
             for plug, depth in ordered_plugs(self.registry):
                 row = Gtk.ListBoxRow()
                 row.set_activatable(True)
@@ -710,14 +726,23 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 plug = rows.get(row)
                 if plug is None:
                     return
-                widget = (plug.module.build_widget(on_model=notification_model_changed)
-                          if plug.ident == NOTIFICATIONS_PLUG else plug.build_widget())
-                page, _scroller = _ensure_page_scroller(Gtk, widget)
-                content_bar = Adw.HeaderBar(show_start_title_buttons=False, decoration_layout=":close")
-                content_bar.set_title_widget(Gtk.Box())
-                _pack_header_buttons(content_bar, widget)
-                content_view = _toolbar(Adw, content_bar, page)
-                split.set_content(Adw.NavigationPage.new(content_view, plug.title))
+                if plug.ident not in pages:
+                    widget = (plug.module.build_widget(on_model=notification_model_changed)
+                              if plug.ident == NOTIFICATIONS_PLUG else plug.build_widget())
+                    page, _scroller = _ensure_page_scroller(Gtk, widget)
+                    content_bar = Adw.HeaderBar(show_start_title_buttons=False, decoration_layout=":close")
+                    content_bar.set_title_widget(Gtk.Box())
+                    _pack_header_buttons(content_bar, widget)
+                    content_view = _toolbar(Adw, content_bar, page)
+                    pages[plug.ident] = Adw.NavigationPage.new(content_view, plug.title), page
+                nav_page, page = pages[plug.ident]
+                previous = split.get_content()
+                if previous is not nav_page:
+                    if nav_page.get_parent() is parked:
+                        parked.remove(nav_page)
+                    split.set_content(nav_page)
+                    if previous is not None:
+                        parked.append(previous)
                 split.set_show_content(True)
                 active["content"] = page
                 active["row"] = row
@@ -740,7 +765,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             listing.connect("row-activated", activate_row)
             self.window.set_title(app_title)
             self.window.set_default_size(1040, 720)
-            self.set_settings_content(split, warning)
+            self.set_settings_content(settings, warning)
             _install_page_keyboard(
                 self.window, Gtk, Gdk, Adw, lambda: active["content"], listing,
                 lambda: active["row"],
