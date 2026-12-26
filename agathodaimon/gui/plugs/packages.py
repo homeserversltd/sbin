@@ -32,10 +32,19 @@ def _size(kb):
 
 
 def _reason(receipt, fallback):
-    if isinstance(receipt, dict):
-        return str(receipt.get("blocked_reason") or receipt.get("error") or
-                   _refusal_signal(receipt) or fallback)
-    return fallback
+    signal = _refusal_signal(receipt) if isinstance(receipt, dict) else ""
+    return {
+        "protected-os-spine-refused": "This change would remove or downgrade protected system software.",
+        "harmonia-conflict-wall-refused": "This change would delete settings managed by the system.",
+        "apt-simulation-broken": "This change would leave some packages without software they need.",
+        "package-transaction-busy": "Another package task is already running.",
+    }.get(signal, fallback)
+
+
+def _task_status(receipt):
+    return {"running": "Task in progress…", "succeeded": "Task completed.",
+            "failed": "The package task failed.", "idle": "No package task is running."}.get(
+        receipt.get("state"), "Task status is unavailable.")
 
 
 def build_widget():
@@ -90,7 +99,7 @@ def build_widget():
                 finish(result, error)
             elif mutation:
                 if error or not _receipt_ok(result or {}) or result.get("status") != "started":
-                    state["deferred_error"] = error or _reason(result, "The package transaction did not start.")
+                    state["deferred_error"] = _reason(result, "The package task did not start.")
                 if state["alive"]:
                     if state["deferred_error"]:
                         set_error(state.pop("deferred_error"))
@@ -144,9 +153,9 @@ def build_widget():
             if sheet not in state["dialogs"]:
                 return
             if error or not _receipt_ok(result or {}):
-                label.set_text(state["error"] or error or _reason(result, "Task status unavailable."))
+                label.set_text(state["error"] or "Task status is unavailable.")
             else:
-                label.set_text(state["error"] or result.get("detail") or result.get("state") or "Task status")
+                label.set_text(state["error"] or _task_status(result))
                 log.set_text("\n".join(str(line) for line in result.get("log_tail", [])))
         request(_STATUS, {"include_log": True, "log_lines": 200}, update)
         sheet.present(root)
@@ -157,7 +166,7 @@ def build_widget():
         lines = [str(message)]
         for hit in hits:
             if isinstance(hit, dict):
-                lines.append(f"{hit.get('name', '')}: {hit.get('reason') or hit.get('layer') or 'Protected'}")
+                lines.append(f"{hit.get('name', '')}: {hit.get('reason') or 'Protected.'}")
         state["error"] = "\n".join(lines)
         status_banner()
 
@@ -243,6 +252,9 @@ def build_widget():
 
     available = make_list()
     installed = make_list()
+    available[5].add_named(Adw.StatusPage(
+        title="Search Debian packages",
+        description="Type a package, app, or tool name above to search."), "prompt")
     paned.set_start_child(available[5])
     bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
     tierbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -392,26 +404,35 @@ def build_widget():
         state["search_gen"] += 1
         if state["search_timer"]:
             GLib.source_remove(state["search_timer"])
+            state["search_timer"] = 0
         if state["alive"]:
-            state["search_timer"] = GLib.timeout_add(80, read_search)
+            if search.get_text().strip():
+                state["search_timer"] = GLib.timeout_add(80, read_search)
+            else:
+                read_search()
         return False
 
     def read_search():
         state["search_timer"] = 0
+        query = search.get_text().strip()
+        if not query:
+            available[0].remove_all()
+            available[5].set_visible_child_name("prompt")
+            return False
         generation = state["search_gen"]
         available[5].set_visible_child_name("loading")
         def done(result, error):
             if generation != state["search_gen"]:
                 return
             if error or not _receipt_ok(result or {}):
-                available[6].set_description(error or _reason(result, "Caduceus did not return the package list."))
+                available[6].set_description("Could not load the package list.")
                 available[5].set_visible_child_name("error")
                 return
             if result.get("interrupted_dpkg") is True:
                 state["interrupted"] = True
                 status_banner()
             update_store(available, result.get("items") or [])
-        request(_SEARCH, {"query": search.get_text(), "scope": state["scope"], "limit": 80}, done)
+        request(_SEARCH, {"query": query, "scope": state["scope"], "limit": 80}, done)
         return False
 
     def read_installed():
@@ -425,7 +446,7 @@ def build_widget():
             if generation != state["list_gen"]:
                 return
             if error or not _receipt_ok(result or {}):
-                installed[6].set_description(error or _reason(result, "Caduceus did not return installed packages."))
+                installed[6].set_description("Could not load installed packages.")
                 installed[5].set_visible_child_name("error")
                 return
             counts = result.get("counts") or {}
@@ -437,7 +458,10 @@ def build_widget():
             if result.get("interrupted_dpkg") is True:
                 state["interrupted"] = True
                 status_banner()
-            update_store(installed, result.get("items") or [])
+            items = result.get("items") or []
+            if tier == "user":
+                items = [item for item in items if isinstance(item, dict) and item.get("protected") is not True]
+            update_store(installed, items)
             show = tier in ("orphans", "configs") and bool(counts.get(tier))
             bulk.set_visible(show)
             bulk.set_label(f"Clean Up ({_size(counts.get('orphans_reclaim_kb'))})" if tier == "orphans" else "Purge All")
@@ -467,7 +491,7 @@ def build_widget():
         def done(result, error):
             state["busy"] = False
             if error or not _receipt_ok(result or {}) or result.get("status") != "started":
-                set_error(error or _reason(result, "The package transaction did not start."), result)
+                set_error(_reason(result, "The package task did not start."), result)
                 rerender()
                 return
             state["error"] = ""
@@ -504,7 +528,7 @@ def build_widget():
             state["busy"] = False
             rerender()
             if error or not _receipt_ok(result or {}):
-                set_error(error or _reason(result, "The transaction could not be simulated."), result)
+                set_error(_reason(result, "Could not prepare the package plan; no changes were made."), result)
                 return
             if result.get("blocked") is True:
                 set_error(_reason(result, "This transaction would affect protected packages."), result)
@@ -516,7 +540,7 @@ def build_widget():
                     or not isinstance(plan.get("broken_count"), int)
                     or not isinstance(plan.get("download_bytes"), (int, float))
                     or not isinstance(plan.get("disk_delta_bytes"), (int, float))):
-                set_error("Caduceus returned an incomplete transaction plan; no changes were made.")
+                set_error("Could not prepare the package plan; no changes were made.")
                 return
             safe_leaf = (action == "install" and result.get("clean_leaf") is True and
                          not any(plan.get(k) for k in ("upgrade", "downgrade", "remove", "purge", "broken_count")))
@@ -569,7 +593,7 @@ def build_widget():
             state["busy"] = False
             refresh.set_sensitive(True)
             if error or not _receipt_ok(result or {}) or result.get("status") != "started":
-                set_error(error or _reason(result, "The catalog refresh did not start."), result)
+                set_error(_reason(result, "The package catalog refresh did not start."), result)
                 return
             state["tx"] = {"active": True, "state": "running", "action": "refresh", "packages": [], "tx_id": result.get("tx_id")}
             poll_status()
@@ -592,7 +616,7 @@ def build_widget():
             state["polling"] = False
             if error or not _receipt_ok(result or {}):
                 if state["tx"].get("active"):
-                    set_error(error or _reason(result, "Task status could not be read."))
+                    set_error("Could not read the package task status.")
                     schedule_poll()
                 return
             old = state["tx"]
@@ -611,7 +635,7 @@ def build_widget():
                 schedule_poll()
             elif result.get("state") == "failed" and result.get("tx_id") != state["last_tx"]:
                 state["last_tx"] = result.get("tx_id")
-                set_error(result.get("error") or result.get("detail") or "The package transaction failed.", result)
+                set_error(_reason(result, "The package task failed."), result)
                 queue_search()
                 read_installed()
             elif result.get("state") == "succeeded" and old.get("active"):
@@ -624,7 +648,7 @@ def build_widget():
                 read_installed()
             task_sheet = state.get("task_sheet")
             if task_sheet and task_sheet[0] in state["dialogs"]:
-                task_sheet[1].set_text(state["error"] or result.get("detail") or result.get("state") or "Task status")
+                task_sheet[1].set_text(state["error"] or _task_status(result))
                 task_sheet[2].set_text("\n".join(str(x) for x in result.get("log_tail", [])))
             rerender()
         request(_STATUS, {"include_log": True, "log_lines": 200}, done)
@@ -643,7 +667,7 @@ def build_widget():
                 return
             box.remove(loading)
             if error or not _receipt_ok(result or {}) or not result.get("found"):
-                box.append(text_label(error or _reason(result, "Package details could not be read."), selectable=True))
+                box.append(text_label("Could not load the package details.", selectable=True))
                 return
             pkg = result.get("package") or {}
             top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)

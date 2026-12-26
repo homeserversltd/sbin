@@ -11,6 +11,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9+.-]+\Z")
+_DEPENDENCY = re.compile(r"\s*([a-z0-9][a-z0-9+.-]+)(?::[a-z0-9-]+)?\s*(?:\([^()]+\)\s*)?")
 _SPINE = frozenset("""
 sway swaybg swayidle waybar dunst wofi fuzzel sddm sddm-theme-maldives
 xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
@@ -521,6 +522,54 @@ def _yes(value):
     return value is True or (isinstance(value, str) and value.lower() == "yes")
 
 
+def _direct_protection(name, record, spine, kernel):
+    if _yes(record.get("Essential", record.get("essential"))):
+        return "essential", "Debian marks this package Essential."
+    if (_yes(record.get("Protected", record.get("protected")))
+            or _yes(record.get("Important", record.get("important")))
+            or str(record.get("Priority", record.get("priority", ""))).lower() == "required"):
+        return "protected", "Debian marks this package protected or required."
+    if name == kernel or name in spine:
+        return "os-spine", "This package is part of the active OS or desktop spine."
+    return None
+
+
+def _dependency_names(record):
+    for field, normalized in (("Pre-Depends", "pre_depends"), ("Depends", "depends")):
+        values = record.get(field, record.get(normalized, ()))
+        if isinstance(values, str):
+            values = re.split(r"[,|]", values) if values.strip() else ()
+        if not isinstance(values, (list, tuple)):
+            raise ValueError("package-metadata-unavailable")
+        for value in values:
+            match = _DEPENDENCY.fullmatch(value) if isinstance(value, str) else None
+            if match is None:
+                raise ValueError("package-metadata-unavailable")
+            yield match.group(1)
+
+
+def _protected_closure(metadata, providers, roots):
+    protected = set(roots)
+    pending = list(roots)
+    while pending:
+        record = metadata[pending.pop()]
+        if not isinstance(record, dict):
+            raise ValueError("package-metadata-unavailable")
+        for dependency in _dependency_names(record):
+            # The metadata producers flatten alternatives and strip versions.
+            # Protect every installed match, including providers, rather than
+            # guessing which match the protected package currently relies on.
+            provided_by = providers.get(dependency, ())
+            if not isinstance(provided_by, (list, tuple)):
+                raise ValueError("package-metadata-unavailable")
+            for name in (dependency, *provided_by):
+                validate_package(name)
+                if name in metadata and name not in protected:
+                    protected.add(name)
+                    pending.append(name)
+    return protected
+
+
 def evaluate_plan(action, remove_pkgs, downgrade_pkgs, purge_pkgs, dpkg_meta):
     """Evaluate the solver's complete removal and downgrade result, not input alone."""
     del action
@@ -533,29 +582,31 @@ def evaluate_plan(action, remove_pkgs, downgrade_pkgs, purge_pkgs, dpkg_meta):
         profile = _profile()
     except (OSError, ValueError, UnicodeError):
         return True, "The appliance profile could not be read safely.", [], "appliance-profile-unavailable"
+    affected = set(remove_pkgs) | set(downgrade_pkgs) | set(purge_pkgs)
     metadata = dpkg_meta.get("packages", dpkg_meta) if isinstance(dpkg_meta, dict) else {}
-    if not isinstance(metadata, dict):
+    providers = dpkg_meta.get("providers", {}) if isinstance(dpkg_meta, dict) and "packages" in dpkg_meta else {}
+    if (not isinstance(metadata, dict) or not isinstance(providers, dict)
+            or any(not isinstance(metadata.get(name), dict) for name in affected)):
         return True, "Package metadata could not be read safely.", [], "package-metadata-unavailable"
-    spine = _SPINE | (_HOMESI if profile == "homesi" else frozenset())
-    kernel = "linux-image-" + os.uname().release
-    hits = []
-    for name in sorted(set(remove_pkgs) | set(downgrade_pkgs) | set(purge_pkgs)):
-        record = metadata.get(name)
-        if not isinstance(record, dict):
+    if affected:
+        spine = _SPINE | (_HOMESI if profile == "homesi" else frozenset())
+        kernel = "linux-image-" + os.uname().release
+        direct = {}
+        for name, record in metadata.items():
+            if isinstance(record, dict):
+                protection = _direct_protection(name, record, spine, kernel)
+                if protection is not None:
+                    direct[name] = protection
+        try:
+            protected = _protected_closure(metadata, providers, direct)
+        except ValueError:
             return True, "Package metadata could not be read safely.", [], "package-metadata-unavailable"
-        if _yes(record.get("Essential", record.get("essential"))):
-            layer, reason = "essential", "Debian marks this package Essential."
-        elif (_yes(record.get("Protected", record.get("protected")))
-              or _yes(record.get("Important", record.get("important")))
-              or str(record.get("Priority", record.get("priority", ""))).lower() == "required"):
-            layer, reason = "protected", "Debian marks this package protected or required."
-        elif name == kernel or name in spine:
-            layer, reason = "os-spine", "This package is part of the active OS or desktop spine."
-        else:
-            continue
-        hits.append({"name": name, "layer": layer, "reason": reason})
-    if hits:
-        return True, "The transaction would remove or downgrade protected OS packages.", hits, "protected-os-spine-refused"
+        hits = []
+        for name in sorted(affected & protected):
+            layer, reason = direct.get(name, ("os-spine-dependency", "Protected system software depends on this package."))
+            hits.append({"name": name, "layer": layer, "reason": reason})
+        if hits:
+            return True, "The transaction would remove or downgrade protected OS packages.", hits, "protected-os-spine-refused"
     if purge_pkgs:
         try:
             managed = _managed_paths(profile)
