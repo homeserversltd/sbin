@@ -1,0 +1,209 @@
+"""Basic preference widgets and keyboard navigation."""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+def _row(Adw: Any, title: str, subtitle: str = "") -> Any:
+    return Adw.ActionRow(title=title, subtitle=subtitle)
+
+
+def _missing(Adw: Any, group: Any) -> None:
+    group.add(_row(Adw, "not configured"))
+
+
+def _page(Adw: Any, plug: dict[str, Any]) -> Any:
+    return Adw.PreferencesPage(title=plug["title"], icon_name=plug["icon"])
+
+
+def _group(Adw: Any, page: Any, title: str) -> Any:
+    group = Adw.PreferencesGroup(title=title)
+    page.add(group)
+    return group
+
+
+def _disabled(Gtk: Any, Adw: Any, group: Any, title: str) -> None:
+    """Retain the read-only plug fallback for panes without an admitted door."""
+    row = Adw.ActionRow(title=title, subtitle="Settings are not available yet")
+    control = Gtk.Entry()
+    control.set_editable(False)
+    control.set_sensitive(False)
+    control.set_placeholder_text("Unavailable")
+    row.add_suffix(control)
+    row.set_sensitive(False)
+    group.add(row)
+
+
+def _inside(widget: Any, ancestor: Any) -> bool:
+    return widget is not None and (widget == ancestor or widget.is_ancestor(ancestor))
+
+
+def _focus(widget: Any) -> Any:
+    root = widget.get_root()
+    return root.get_focus() if root is not None else None
+
+
+def _move_setting_row(box: Any, step: Any, count: int, extend: bool, modify: bool,
+                      Gtk: Any, Adw: Any, GObject: Any) -> None:
+    if step != Gtk.MovementStep.DISPLAY_LINES or count not in (-1, 1) or extend or modify:
+        return
+    row = _focus(box)
+    while row is not None and row.get_parent() != box:
+        if isinstance(row, Gtk.Popover):
+            return
+        row = row.get_parent()
+    if not isinstance(row, Gtk.ListBoxRow):
+        return
+
+    def advance(widget: Any) -> Any:
+        return widget.get_next_sibling() if count > 0 else widget.get_prev_sibling()
+
+    def focus_usable(candidate: Any) -> bool:
+        while candidate is not None:
+            if (isinstance(candidate, Gtk.ListBoxRow) and candidate.get_mapped()
+                    and candidate.get_focusable() and candidate.is_sensitive()
+                    and not getattr(candidate, "_settings_status_line", False)
+                    and candidate.grab_focus()):
+                return True
+            candidate = advance(candidate)
+        return False
+
+    # The list cursor can trail focus in a help button or status line.
+    GObject.signal_stop_emission_by_name(box, "move-cursor")
+    if focus_usable(advance(row)):
+        return
+
+    # Follow the PreferencesPage's group order, not the current row's Tab
+    # order (which could reenter its help button or land on an inert row).
+    group = box.get_ancestor(Adw.PreferencesGroup)
+    while group is not None and (group := advance(group)) is not None:
+        if isinstance(group, Adw.PreferencesGroup) and group.get_mapped():
+            sibling_box = next(_children_of_type(group, Gtk.ListBox), None)
+            if sibling_box is not None:
+                edge = sibling_box.get_first_child() if count > 0 else sibling_box.get_last_child()
+                if focus_usable(edge):
+                    return
+    box.error_bell()
+
+
+def _connect_row_navigation(row: Any, Gtk: Any, Adw: Any, GObject: Any) -> None:
+    listbox = row.get_parent()
+    if isinstance(listbox, Gtk.ListBox):
+        listbox.connect("move-cursor", _move_setting_row, Gtk, Adw, GObject)
+
+
+def _children_of_type(widget: Any, kind: Any) -> Any:
+    child = widget.get_first_child()
+    while child is not None:
+        if isinstance(child, kind):
+            yield child
+        yield from _children_of_type(child, kind)
+        child = child.get_next_sibling()
+
+
+def _spin_keyboard(Gtk: Any, Gdk: Any, row: Any) -> Callable[[bool], None]:
+    """Keep the spin row's native focus stop; Enter grants editing at that stop."""
+    spin = row.get_delegate()
+    text = spin.get_delegate()
+    editing = locked = False
+    row.set_editable(False)
+
+    def set_editing(active: bool) -> None:
+        nonlocal editing
+        editing = active
+        row.set_editable(editing and not locked)
+        if editing:
+            # Use Adwaita's stock accent even after a step clears selection.
+            text.add_css_class("accent")
+        else:
+            text.remove_css_class("accent")
+            row.select_region(0, 0)
+
+    def lock_editing(busy: bool) -> None:
+        nonlocal locked
+        locked = busy
+        row.set_editable(editing and not locked)
+
+    def leave(_controller: Any) -> None:
+        if row.get_editable():
+            spin.update()  # Settle typed text the same way as a native focus-out.
+        set_editing(False)
+
+    def press(keys: Any, key: int, _code: int, mods: Any) -> bool:
+        if not editing and key in (Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_KP_Up, Gdk.KEY_KP_Down):
+            # Run the ListBox binding (move-cursor), not the spin binding.
+            box = row.get_parent()
+            return isinstance(box, Gtk.ListBox) and keys.forward(box)
+        if mods & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK |
+                   Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK |
+                   Gdk.ModifierType.META_MASK | Gdk.ModifierType.HYPER_MASK):
+            return False
+        if key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+            if editing:
+                leave(keys)
+            elif not locked:
+                set_editing(True)
+                row.select_region(0, -1)
+        elif key == Gdk.KEY_Escape and editing:
+            spin.set_value(spin.get_value())  # Redraw the settled value, not the draft.
+            set_editing(False)
+        else:
+            return False
+        return True
+
+    keys = Gtk.EventControllerKey.new()
+    keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    keys.connect("key-pressed", press)
+    spin.add_controller(keys)
+
+    focus = Gtk.EventControllerFocus.new()
+    focus.connect("leave", leave)
+    spin.add_controller(focus)
+    # A direct click on the number or its +/- controls still works natively.
+    click = Gtk.GestureClick.new()
+    click.set_button(0)
+    click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    click.connect("pressed", lambda *_args: set_editing(True) if not locked else None)
+    spin.add_controller(click)
+    return lock_editing
+
+
+def _combo_search(Gtk: Any, Gdk: Any, row: Any) -> None:
+    if not hasattr(row, "set_enable_search"):
+        return
+    row.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject.__gtype__, None, "string"))
+    if hasattr(row, "set_search_match_mode"):
+        row.set_search_match_mode(Gtk.StringFilterMatchMode.SUBSTRING)
+    # Use the stock list, its selection and its activation path. GTK's string
+    # filter ignores case (and defaults to substring before Adwaita 1.6).
+    # The info button also owns a popover, but it has neither of these.
+    for popover in _children_of_type(row, Gtk.Popover):
+        search = next(_children_of_type(popover, Gtk.SearchEntry), None)
+        results = next(_children_of_type(popover, Gtk.ListView), None)
+        if search is not None and results is not None:
+            break
+    else:
+        return
+
+    def enter(entry: Any) -> None:
+        entry.emit("search-changed")  # Apply even the last, still debounced key.
+        selection = results.get_model()
+        if selection is not None and selection.get_selected_item() is not None:
+            results.emit("activate", selection.get_selected())
+
+    def escape(_keys: Any, key: int, _code: int, _mods: Any) -> bool:
+        if key != Gdk.KEY_Escape or not row.get_enable_search():
+            return False
+        if search.get_text():
+            search.set_text("")
+            search.emit("search-changed")
+            search.grab_focus()
+        else:
+            popover.popdown()
+        return True
+
+    keys = Gtk.EventControllerKey.new()
+    keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    keys.connect("key-pressed", escape)
+    popover.add_controller(keys)
+    popover.connect("map", lambda _popover: search.grab_focus() if row.get_enable_search() else None)
+    search.connect("activate", enter)
