@@ -194,8 +194,10 @@ def main_for(*, converge):
         signal = str(exc) if str(exc) in _ENVELOPE_SIGNALS else "agathodaimon-stop-raised"
     except ContinuityFailure as exc:
         signal = str(exc)
-    ok = signal == "none"
-    outcome = "current" if ok else "drifted" if signal == "pid2-routine-drifted" else "failed"
+    current = signal == "none"
+    drifted = not converge and signal == "pid2-routine-drifted"
+    ok = current or drifted
+    outcome = "current" if current else "drifted" if drifted else "failed"
     answer.update(ok=ok, outcome=outcome, firstMissingSignal=signal,
                   final_receipt={"ok": ok, "firstMissingSignal": signal})
     return emit(_envelope.attach(answer, request) if request is not None else answer)

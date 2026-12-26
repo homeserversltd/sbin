@@ -162,8 +162,10 @@ def main_for(*, converge):
         signal = str(exc)
     except (OSError, ValueError):
         signal = "resolv-conf-read-failed"
-    ok = signal == "none"
-    outcome = "current" if ok else "drifted" if signal == "resolv-conf-drifted" else "failed"
+    current = signal == "none"
+    drifted = not converge and signal == "resolv-conf-drifted"
+    ok = current or drifted
+    outcome = "current" if current else "drifted" if drifted else "failed"
     answer.update(ok=ok, outcome=outcome, firstMissingSignal=signal,
                   final_receipt={"ok": ok, "firstMissingSignal": signal})
     return emit(_envelope.attach(answer, request) if request is not None else answer)
