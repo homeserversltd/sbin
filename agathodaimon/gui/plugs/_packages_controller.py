@@ -130,6 +130,25 @@ class PackagesController(PackageLists, PackageTransactions):
         window = self.state.window
         focus = window.get_focus() if window else None
         in_search = self.inside(focus, self.search)
+        alt = mods & self.Gdk.ModifierType.ALT_MASK
+        if alt and key in (self.Gdk.KEY_Down, self.Gdk.KEY_KP_Down):
+            if not self.bottom.get_visible() or not self.installed[0].get_n_items():
+                return False
+            view = self.installed[3]
+            view.grab_focus()
+            self.installed[1].set_selected(0)
+            view.scroll_to(0, self.Gtk.ListScrollFlags.FOCUS | self.Gtk.ListScrollFlags.SELECT, None)
+            return True
+        if alt and self.bottom.get_visible():
+            tier = {
+                self.Gdk.KEY_1: "user", self.Gdk.KEY_KP_1: "user",
+                self.Gdk.KEY_2: "orphans", self.Gdk.KEY_KP_2: "orphans",
+                self.Gdk.KEY_3: "configs", self.Gdk.KEY_KP_3: "configs",
+                self.Gdk.KEY_4: "core", self.Gdk.KEY_KP_4: "core",
+            }.get(key)
+            if tier is not None:
+                self.select_tier(tier)
+                return True
         if in_search and key in (self.Gdk.KEY_Down, self.Gdk.KEY_KP_Down):
             if self.available[0].get_n_items():
                 self.available[3].grab_focus()
@@ -138,7 +157,7 @@ class PackagesController(PackageLists, PackageTransactions):
         if in_search and key == self.Gdk.KEY_Escape and self.search.get_text():
             self.search.set_text("")
             return True
-        if key in (self.Gdk.KEY_p, self.Gdk.KEY_P) and mods & self.Gdk.ModifierType.ALT_MASK:
+        if key in (self.Gdk.KEY_p, self.Gdk.KEY_P) and alt:
             collection = self.installed if self.inside(focus, self.installed[3]) else self.available if self.inside(focus, self.available[3]) else None
             item = collection[1].get_selected_item() if collection else None
             if item:

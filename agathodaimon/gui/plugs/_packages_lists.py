@@ -17,7 +17,7 @@ class PackageLists:
         self.search = self.Gtk.SearchEntry(placeholder_text="Search Debian packages, apps, or CLI tools…", hexpand=True)
         self.searchbar.append(self.search)
 
-        scopes, _ = self.toggles([("all", "All"), ("apps", "Apps"), ("cli", "CLI")], self.scope_changed)
+        scopes, _, _ = self.toggles([("all", "All"), ("apps", "Apps"), ("cli", "CLI")], self.scope_changed)
         self.searchbar.append(scopes)
         self.body.append(self.searchbar)
         self.paned = self.Gtk.Paned(orientation=self.Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
@@ -40,8 +40,10 @@ class PackageLists:
         tierbar.set_margin_end(12)
         tierbar.set_margin_top(8)
         tierbar.set_margin_bottom(8)
-        self.tiers, self.rename_tier = self.toggles([("user", "Installed by You (0)"), ("orphans", "Orphans (0)"),
-                                      ("configs", "Configs (0)"), ("core", "Core (0)")], self.tier_changed)
+        self.tiers, self.rename_tier, self.select_tier = self.toggles([
+            ("user", "Installed by You (0)"), ("orphans", "Orphans (0)"),
+            ("configs", "Configs (0)"), ("core", "Core (0)"),
+        ], self.tier_changed)
         tierbar.append(self.tiers)
         self.bulk = self.Gtk.Button(visible=False, halign=self.Gtk.Align.END, hexpand=True)
         tierbar.append(self.bulk)
@@ -62,7 +64,7 @@ class PackageLists:
                 group.add(self.Adw.Toggle(name=key, label=label))
             group.set_active_name(entries[0][0])
             group.connect("notify::active-name", lambda g, _p: changed(g.get_active_name()))
-            return group, partial(self.rename_toggle, group)
+            return group, partial(self.rename_toggle, group), group.set_active_name
         box = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL)
         box.add_css_class("linked")
         buttons = {}
@@ -77,7 +79,8 @@ class PackageLists:
             box.append(button)
             button.connect("toggled", lambda b, k=key: changed(k) if b.get_active() else None)
         first.set_active(True)
-        return box, lambda key, label: buttons[key].set_label(label)
+        return (box, lambda key, label: buttons[key].set_label(label),
+                lambda key: buttons[key].set_active(True))
 
     def rename_toggle(self, group, key, label):
         group.get_toggle_by_name(key).set_label(label)
