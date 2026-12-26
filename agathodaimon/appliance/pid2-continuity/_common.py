@@ -1,4 +1,5 @@
 """Compare a root-seated routine with PID 2's own registration readback."""
+import grp
 import http.client
 import json
 import os
@@ -29,6 +30,18 @@ def _root_custody(info):
     return (info.st_uid, info.st_gid) == (0, 0) and (info.st_mode & 0o022) == 0
 
 
+def _appliance_dir_custody(info):
+    # Only the appliance directory may carry the Caduceus group's birth custody.
+    if info.st_gid == 0:
+        return _root_custody(info)
+    if info.st_uid != 0 or info.st_mode & 0o002:
+        return False
+    try:
+        return info.st_gid == grp.getgrnam("caduceus").gr_gid
+    except KeyError:
+        return False
+
+
 def _read_routine(name):
     if not isinstance(name, str) or name not in _NAMES:
         raise ContinuityFailure("pid2-routine-custody-invalid")
@@ -38,10 +51,12 @@ def _read_routine(name):
             parent = os.open(runtime_root(), directory_flags)
             opened.callback(os.close, parent)
             # Walk from the trusted runtime root and keep each parent pinned.
-            for part in ("etc", "appliance", "routines"):
+            for part, custody in (("etc", _root_custody),
+                                  ("appliance", _appliance_dir_custody),
+                                  ("routines", _root_custody)):
                 parent = os.open(part, directory_flags, dir_fd=parent)
                 opened.callback(os.close, parent)
-                if not _root_custody(os.fstat(parent)):
+                if not custody(os.fstat(parent)):
                     raise ContinuityFailure("pid2-routine-custody-invalid")
             basename = name + ".json"
             named = os.stat(basename, dir_fd=parent, follow_symlinks=False)
