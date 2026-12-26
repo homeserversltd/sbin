@@ -1772,7 +1772,7 @@ def _dictate_speech_server(environment: Mapping[str, str], tools: Mapping[str, s
     except FaceError as error:
         _dictate_notice(environment, tools, "dialog-warning", "No speech server on this network")
         raise FaceError(
-            "face-dictate-speech-server-absent", first_missing_signal="face-dictate-speech-server-absent",
+            "face-dictate-speech-server-absent",
             roster_signal=error.signal,
         ) from None
 

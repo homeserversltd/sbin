@@ -8,7 +8,7 @@ def main(argv=None):
         request = _envelope.read_fields("unit", "scope", "deadline_seconds")
     except _envelope.EnvelopeError:
         receipt = _control.control("stop", None, None)
-        receipt["first_missing_signal"] = "invalid-envelope"
+        receipt["firstMissingSignal"] = "invalid-envelope"
     else:
         receipt = _control.control("stop", request.payload.get("unit"), request.payload.get("scope"), request.payload.get("deadline_seconds", 30))
         receipt = _envelope.attach(receipt, request)

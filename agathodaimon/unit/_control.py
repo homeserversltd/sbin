@@ -35,44 +35,44 @@ def control(action, unit, scope, deadline_seconds=30, *, planned=False):
                "command": None, "returncode": None,
                "observed": {name: None for name in PROPERTIES.values()},
                "readback": {name: None for name in PROPERTIES.values()},
-               "mutation_performed": False, "first_missing_signal": None}
+               "mutation_performed": False, "firstMissingSignal": None}
     if isinstance(deadline_seconds, bool) or not isinstance(deadline_seconds, (int, float)) or not 1 <= deadline_seconds <= 600:
-        receipt["first_missing_signal"] = "invalid-deadline"
+        receipt["firstMissingSignal"] = "invalid-deadline"
         return receipt
     if not isinstance(action, str) or action not in ACTIONS:
-        receipt["first_missing_signal"] = "invalid-action"
+        receipt["firstMissingSignal"] = "invalid-action"
         return receipt
     if not isinstance(unit, str) or len(unit) > 255 or not UNIT.fullmatch(unit):
-        receipt["first_missing_signal"] = "invalid-unit"
+        receipt["firstMissingSignal"] = "invalid-unit"
         return receipt
     if scope not in ("system", "owner", "hermes"):
-        receipt["first_missing_signal"] = "invalid-scope"
+        receipt["firstMissingSignal"] = "invalid-scope"
         return receipt
     if scope == "hermes" and (unit != "hermes-dashboard.service" or action != "restart"):
-        receipt["first_missing_signal"] = "hermes-scope-not-permitted"
+        receipt["firstMissingSignal"] = "hermes-scope-not-permitted"
         return receipt
     prefix = ["--user", "-M", f"{scope}@.host"] if scope in ("owner", "hermes") else []
     command = ["systemctl", *prefix, action, unit]
     if action == "restart" and planned:
-        receipt.update(ok=True, command=command, first_missing_signal="none")
+        receipt.update(ok=True, command=command, firstMissingSignal="none")
         return receipt
     code, initial = _show(prefix, unit)
     receipt["observed"] = dict(initial)
     receipt["readback"] = initial
     if initial["load_state"] == "not-found":
-        receipt["first_missing_signal"] = "unit-not-found"
+        receipt["firstMissingSignal"] = "unit-not-found"
         return receipt
     if code != 0 or initial["load_state"] is None:
-        receipt["first_missing_signal"] = "unit-load-state-read-failed"
+        receipt["firstMissingSignal"] = "unit-load-state-read-failed"
         return receipt
     if initial["load_state"] != "loaded":
-        receipt["first_missing_signal"] = "unit-not-loaded"
+        receipt["firstMissingSignal"] = "unit-not-loaded"
         return receipt
     if action in ("start", "stop") and initial["active_state"] is None:
-        receipt["first_missing_signal"] = "unit-active-state-read-failed"
+        receipt["firstMissingSignal"] = "unit-active-state-read-failed"
         return receipt
     if action in ("enable", "disable") and initial["unit_file_state"] is None:
-        receipt["first_missing_signal"] = "unit-file-state-read-failed"
+        receipt["firstMissingSignal"] = "unit-file-state-read-failed"
         return receipt
     command_code = 0
     if action != "status":
@@ -91,12 +91,12 @@ def control(action, unit, scope, deadline_seconds=30, *, planned=False):
     if action == "status":
         receipt["returncode"] = read_code
     if command_code != 0:
-        receipt["first_missing_signal"] = "unit-command-failed"
+        receipt["firstMissingSignal"] = "unit-command-failed"
     elif read_code != 0 or any(value is None for value in readback.values()):
-        receipt["first_missing_signal"] = "unit-readback-failed"
+        receipt["firstMissingSignal"] = "unit-readback-failed"
     elif readback["load_state"] != "loaded":
-        receipt["first_missing_signal"] = "unit-readback-not-loaded"
+        receipt["firstMissingSignal"] = "unit-readback-not-loaded"
     else:
         receipt["ok"] = True
-        receipt["first_missing_signal"] = "none"
+        receipt["firstMissingSignal"] = "none"
     return receipt

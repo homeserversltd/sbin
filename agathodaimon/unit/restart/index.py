@@ -8,12 +8,12 @@ def main(argv=None):
         request = _envelope.read_fields("unit", "scope", "deadline_seconds", "dry-run")
     except _envelope.EnvelopeError:
         receipt = _control.control("restart", None, None)
-        receipt["first_missing_signal"] = "invalid-envelope"
+        receipt["firstMissingSignal"] = "invalid-envelope"
     else:
         planned = request.payload.get("dry-run", False)
         if not isinstance(planned, bool):
             receipt = _control.control("restart", None, None)
-            receipt["first_missing_signal"] = "invalid-dry-run"
+            receipt["firstMissingSignal"] = "invalid-dry-run"
         else:
             receipt = _control.control("restart", request.payload.get("unit"), request.payload.get("scope"), request.payload.get("deadline_seconds", 30), planned=planned)
         receipt = _envelope.attach(receipt, request)
