@@ -2,11 +2,13 @@
 from __future__ import annotations
 from ._common import build_settings_widget
 PLUG={"id":"displays","title":"Displays","icon":"video-display-symbolic","order":30,"parent":None}
+_SCALE_HELP = ("Makes everything on the screen bigger at once: windows, text, icons and the pointer. "
+               "To make only the text bigger, use Appearance → Text size.")
 SPECS=[
  {"field":"output","title":"Display","kind":"choice"},
  {"field":"resolution","title":"Resolution","kind":"choice"},
  {"field":"refresh_rate","title":"Refresh rate (Hz)","kind":"choice","number":True},
- {"field":"scale","title":"Scale","kind":"choice","number":True,"info":"Makes everything on the screen bigger at once: windows, text, icons and the pointer. To make only the text bigger, use Appearance → Text size."},
+ {"field":"scale","title":"Scale","kind":"choice","number":True},
  {"field":"orientation","title":"Orientation","kind":"choice"},
  {"field":"brightness","title":"Brightness (%)","kind":"spin","minimum":0,"maximum":100,"step":1,"hide_absent":True,"absent":"External displays control brightness on the screen"},
  {"field":"hdr","title":"HDR","kind":"switch","door":"/api/v1/settings/display/hdr/set","hide_absent":True,"absent":"This display doesn't report HDR"},
@@ -55,8 +57,12 @@ def build_widget():
             model.splice(0, 1, [short])
 
     def connect_scale(widget):
-        if isinstance(widget, Adw.ComboRow) and widget.get_title() == "Scale":
-            widget.connect("notify::model", shorten_current_scale)
+        if isinstance(widget, Adw.PreferencesRow) and widget.get_title() == "Scale":
+            if isinstance(widget, Adw.ComboRow):
+                widget.set_subtitle(_SCALE_HELP)
+                widget.connect("notify::model", shorten_current_scale)
+            else:
+                widget.set_tooltip_text(_SCALE_HELP)
         child = widget.get_first_child()
         while child is not None:
             connect_scale(child)

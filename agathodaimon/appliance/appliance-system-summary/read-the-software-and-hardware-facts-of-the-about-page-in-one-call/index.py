@@ -73,8 +73,8 @@ def _disk() -> str:
     except OSError:
         return ""
     total = stat.f_blocks * stat.f_frsize / 2**30
-    used = total - stat.f_bavail * stat.f_frsize / 2**30
-    return f"{used:.0f}GiB / {total:.0f}GiB"
+    used = (stat.f_blocks - stat.f_bfree) * stat.f_frsize / 2**30
+    return f"{used:.3f}GiB / {total:.3f}GiB"
 
 
 def _packages() -> str:

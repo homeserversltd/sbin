@@ -100,7 +100,14 @@ def build_widget():
     def controls():
         for target, button in (("open-home", direct), ("armored-wild", sealed)):
             button.set_label("Switching…" if pending_target == target else "Active" if current == target else "Select")
-            button.set_sensitive(not pending and current is not None and current != target)
+        can_switch = not pending and current is not None
+        direct.set_sensitive(can_switch and current != "open-home")
+        sealed.set_sensitive(can_switch and current != "armored-wild" and tail_state == "connected")
+        sign_in_hint = ("Sign in to Tailscale below before enabling Publicus"
+                        if tail_state != "connected" and current != "armored-wild" else None)
+        sealed.set_tooltip_text(sign_in_hint)
+        # The row also receives hover when GTK skips the insensitive button.
+        sealed_row.set_tooltip_text(sign_in_hint)
         refresh.set_sensitive(not pending)
         connect.set_sensitive(not pending and tail_state != "connected")
         connect.set_visible(tail_state != "connected")

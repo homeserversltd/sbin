@@ -30,8 +30,11 @@ def _resolution(Gdk) -> str:
     display = Gdk.Display.get_default()
     if display is None:
         return ""
+    monitors = list(display.get_monitors())
+    physical = [monitor for monitor in monitors
+                if not (monitor.get_connector() or "").upper().startswith("HEADLESS-")]
     modes = []
-    for monitor in display.get_monitors():
+    for monitor in physical or monitors:
         geometry = monitor.get_geometry()
         scale = monitor.get_scale() if hasattr(monitor, "get_scale") else monitor.get_scale_factor()
         width, height = round(geometry.width * scale), round(geometry.height * scale)
@@ -40,12 +43,20 @@ def _resolution(Gdk) -> str:
     return ", ".join(modes)
 
 
-def _memory(value: str) -> str:
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)MiB / (\d+(?:\.\d+)?)MiB", value)
+def _capacity(value: str, unit: str, bytes_per_unit: int) -> str:
+    match = re.fullmatch(rf"(\d+(?:\.\d+)?){unit} / (\d+(?:\.\d+)?){unit}", value)
     if match is None:
         return value
-    used, total = (float(number) * 1_048_576 / 1_000_000_000 for number in match.groups())
+    used, total = (float(number) * bytes_per_unit / 1_000_000_000 for number in match.groups())
     return f"{used:.1f} GB of {total:.1f} GB"
+
+
+def _memory(value: str) -> str:
+    return _capacity(value, "MiB", 2**20)
+
+
+def _disk(value: str) -> str:
+    return _capacity(value, "GiB", 2**30)
 
 
 def _summary() -> dict:
@@ -106,6 +117,8 @@ def build_widget():
                 value = value.removesuffix(" (dpkg)")
             elif field == "memory":
                 value = _memory(value)
+            elif field == "disk":
+                value = _disk(value)
             fallback = "Not recorded on this device" if field == "born" else missing
             label.set_text(value or fallback)
 
