@@ -20,7 +20,6 @@ from ._harmonia_updates_doors import (
     TIMER_DOOR,
     TIMER_TOGGLE_DOOR,
     SCHEDULE_DOOR,
-    LEDGER_DOOR,
     CHECK_DOOR,
     UPDATE_DOOR,
     MODULES_DOOR,

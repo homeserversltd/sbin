@@ -1,4 +1,4 @@
-"""Recent runs, ledger paging and the schedule editor."""
+"""Recent runs and the schedule editor."""
 from __future__ import annotations
 
 from typing import Any
@@ -6,7 +6,6 @@ from ._common import _background, _receipt_ok, _settings_request
 from functools import partial
 from ._harmonia_updates_doors import (
     HISTORY_DOOR,
-    LEDGER_DOOR,
     SCHEDULE_DOOR,
     _attended_request,
     _has_history,
@@ -211,93 +210,6 @@ class UpdatesHistory:
         self.render_schedule()
         return False
 
-    def request_ledger(self, offset: int) -> None:
-        if not self.state.alive or self.state.ledger_busy or self.history_dialog.get_parent() is None:
-            return
-        self.state.ledger_busy = True
-        self.reads["ledger"] += 1
-        generation = self.reads["ledger"]
-        self.clear(self.ledger_box)
-        self.append_message(self.ledger_box, "Reading ledger…")
-        self.ledger_previous.set_sensitive(False)
-        self.ledger_next.set_sensitive(False)
-        self.ledger_refresh.set_sensitive(False)
-        _background(self.GLib, lambda: _attended_request(LEDGER_DOOR, {"organ": "harmonia", "offset": offset, "limit": 20},
-                                                    lambda: self.prompt_pin(partial(self.ledger_is_current, generation)), flat=True), partial(self.finish_ledger, generation, offset))
-
-    def ledger_is_current(self, generation) -> bool:
-        return (self.state.alive and generation == self.reads["ledger"] and self.history_dialog.get_parent() is not None
-                and self.history_views.get_visible_child_name() == "ledger")
-
-    def finish_ledger(self, generation, offset, receipt: Any, error: str | None) -> bool:
-        if not self.ledger_is_current(generation):
-            return False
-        self.state.ledger_busy = False
-        self.clear(self.ledger_box)
-        self.ledger_refresh.set_sensitive(True)
-        if (error or not isinstance(receipt, dict) or not _receipt_ok(receipt)
-                or not isinstance(receipt.get("rows"), list)
-                or type(receipt.get("total_lines")) is not int or receipt["total_lines"] < 0):
-            self.append_message(self.ledger_box, error or _receipt_error(receipt, "Ledger unavailable."), error=True)
-            return False
-        if any(not isinstance(item, dict) or
-               (item.get("signal") is not None and not isinstance(item.get("signal"), str))
-               for item in receipt["rows"]):
-            self.append_message(self.ledger_box, "Ledger returned an invalid entry.", error=True)
-            return False
-        total = receipt["total_lines"]
-        if offset > 0 and offset >= total:
-            # The ledger can shrink between page requests. Re-read the
-            # last extant page instead of displaying a nonexistent page.
-            self.request_ledger(((total - 1) // 20) * 20 if total else 0)
-            return False
-        self.state.ledger_offset = offset
-        self.state.ledger_total = total
-        pages = max(1, (total + 19) // 20)
-        self.ledger_page_label.set_text(f"Page {offset // 20 + 1} of {pages} ({total} entries)")
-        self.ledger_previous.set_sensitive(offset > 0)
-        self.ledger_next.set_sensitive(offset + 20 < total)
-        if not receipt["rows"]:
-            self.append_message(self.ledger_box, "No ledger entries recorded.")
-        for item in receipt["rows"]:
-            frame, body = self.make_card()
-            head = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, spacing=12)
-            title = " · ".join(filter(None, (_text(item.get("target")), _text(item.get("verb"))))) or "Deed"
-            title_label = self.Gtk.Label(label=title, xalign=0, wrap=True, hexpand=True)
-            title_label.add_css_class("title-4")
-            head.append(title_label)
-            time_label = self.Gtk.Label(label=_local_time(item.get("at")), xalign=1)
-            time_label.add_css_class("dim-label")
-            head.append(time_label)
-            body.append(head)
-            outcome = _text(item.get("outcome")) or "unknown"
-            outcome_label = self.Gtk.Label(label=outcome, xalign=0)
-            outcome_label.add_css_class("success" if outcome in ("ok", "success", "changed") else "error" if outcome in ("failed", "error") else "dim-label")
-            body.append(outcome_label)
-            meta = []
-            if kind := _text(item.get("kind")):
-                meta.append(kind)
-            duration = item.get("duration_ms")
-            if type(duration) is int and duration >= 0:
-                meta.append(_duration(duration))
-            if meta:
-                self.append_message(body, " · ".join(meta))
-            signal = _text(item.get("signal"))
-            if signal and signal != "none":
-                row = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, spacing=8)
-                label = self.Gtk.Label(label=signal, xalign=0, wrap=True, selectable=True, hexpand=True)
-                row.append(label)
-                copy = self.Gtk.Button(label="Copy")
-                copy.connect("clicked", self.copy_failure, signal)
-                row.append(copy)
-                body.append(row)
-            elif item.get("trouble") or outcome in ("failed", "error"):
-                copy = self.Gtk.Button(label="Copy", halign=self.Gtk.Align.START)
-                copy.connect("clicked", self.copy_failure, f"{title} · {outcome}")
-                body.append(copy)
-            self.ledger_box.append(frame)
-        return False
-
     def finish_history(self, receipt: Any, error: str | None, generation: int) -> bool:
         if generation != self.reads["history"] or not self.state.alive:
             return False
@@ -323,13 +235,5 @@ class UpdatesHistory:
 
     def open_history(self, _button: Any) -> None:
         if self.state.alive and self.history_dialog.get_parent() is None:
-            self.history_views.set_visible_child_name("recent")
             self.history_dialog.present(self.stack)
             self.request_read("history", HISTORY_DOOR, self.finish_history)
-
-    def history_view_changed(self, *_args: Any) -> None:
-        if self.history_views.get_visible_child_name() == "ledger":
-            self.request_ledger(0)
-        else:
-            self.reads["ledger"] += 1
-            self.state.ledger_busy = False

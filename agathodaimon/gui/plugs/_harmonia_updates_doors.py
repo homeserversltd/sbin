@@ -18,7 +18,6 @@ STATUS_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-harmonia-update
 TIMER_DOOR = "/api/v1/update/service/status"
 TIMER_TOGGLE_DOOR = "/api/v1/update/service/toggle"
 SCHEDULE_DOOR = "/api/v1/update/schedule"
-LEDGER_DOOR = "/api/v1/appliance/hyalos-appliance-log/list-one-page-of-the-appliance-log-by-its-offset-and-limit"
 CHECK_DOOR = "/api/v1/appliance/harmonia-update-engine/verify-whether-a-harmonia-update-is-available-and-record-the-check"
 UPDATE_DOOR = "/api/v1/appliance/harmonia-update-engine/converge-this-appliance-to-the-latest-harmonia-sources-now"
 MODULES_DOOR = "/api/v1/appliance/harmonia-module-profile/list-all-modules-with-enabled-state-and-metadata"

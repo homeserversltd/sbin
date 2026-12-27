@@ -118,7 +118,7 @@ def _calendar_label(value: str) -> str:
 def _interactable_time_line(item: dict[str, Any]) -> str:
     changed = _local_time(item.get("reference_changed_at"), minutes=True)
     seen = _local_time(item.get("created_at"), minutes=True, unix_seconds=True)
-    parts = [f"Changed by HomeServer {changed}"] if changed else []
+    parts = [f"Updated {changed}"] if changed else []
     if seen and seen != changed:
         parts.append(f"Seen here {seen}")
     return " · ".join(parts)

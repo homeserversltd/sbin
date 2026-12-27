@@ -225,7 +225,9 @@ class UpdatesStatus:
         self.timer_switch.set_visible(known)
         self.timer_switch.set_sensitive(known and not self.state.timer_busy and self.state.timer_pending is None)
         if known:
-            self.timer_switch.set_active(self.state.timer_enabled)
+            with self.timer_switch.handler_block(self.timer_handler):
+                self.timer_switch.set_active(self.state.timer_enabled)
+                self.timer_switch.set_state(self.state.timer_enabled)
         message = self.state.timer_message or "Install available updates automatically on schedule."
         self.timer_row.set_subtitle(self.GLib.markup_escape_text(message))
         self.render_schedule()

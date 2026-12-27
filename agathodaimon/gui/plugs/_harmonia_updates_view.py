@@ -233,30 +233,12 @@ class UpdatesView:
         self.module_controls: dict[str, tuple[Any, int, Any, Any]] = {}
 
     def build_history_dialog(self):
-        self.history_views = self.Adw.ViewStack(vexpand=True)
-        history_switcher = self.Adw.ViewSwitcher(stack=self.history_views, halign=self.Gtk.Align.CENTER)
-        self.history_dialog_body.append(history_switcher)
-        self.history_dialog_body.append(self.history_views)
-        recent_page = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=12)
-        self.history_views.add_titled(recent_page, "recent", "Recent runs")
-        ledger_page = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=12)
-        self.history_views.add_titled(ledger_page, "ledger", "Ledger")
-        self.ledger_box = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=10)
-        ledger_page.append(self.scroll_view(self.ledger_box))
-        ledger_footer = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, spacing=8)
-        ledger_page.append(ledger_footer)
-        self.ledger_previous = self.Gtk.Button(label="Previous")
-        self.ledger_next = self.Gtk.Button(label="Next")
-        self.ledger_refresh = self.Gtk.Button(label="Refresh")
-        self.ledger_page_label = self.Gtk.Label(label="Page 1 of 1 (0 entries)", hexpand=True)
-        for widget in (self.ledger_previous, self.ledger_page_label, self.ledger_next, self.ledger_refresh):
-            ledger_footer.append(widget)
         self.history_filter = self.Gtk.DropDown.new_from_strings(["All modules"])
         self.history_filter.set_halign(self.Gtk.Align.START)
         self.history_filter.update_property([self.Gtk.AccessibleProperty.LABEL], ["Filter by module"])
-        recent_page.append(self.history_filter)
+        self.history_dialog_body.append(self.history_filter)
         self.history_box = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=10)
-        recent_page.append(self.scroll_view(self.history_box))
+        self.history_dialog_body.append(self.scroll_view(self.history_box))
         self.history_module_ids: list[str] = []
 
     def build_schedule_dialog(self):

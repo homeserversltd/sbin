@@ -38,9 +38,6 @@ class UpdatesViewState:
     schedule: Any = None
     schedule_error: str = ''
     schedule_busy: bool = False
-    ledger_offset: int = 0
-    ledger_total: int = 0
-    ledger_busy: bool = False
     safe_modules: Any = None
     safe_mode_pending: Any = None
     safe_mode_read_error: str = ''
@@ -88,7 +85,7 @@ class HarmoniaUpdatesController(UpdatesView, UpdatesStatus, UpdatesModules, Upda
         self.Pango = Pango
 
         self.reads = {name: 0 for name in (
-            "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "schedule", "ledger",
+            "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "schedule",
         )}
         self.state = UpdatesViewState()
         from ._harmonia_updates_diff_preview import DiffPreview
@@ -108,7 +105,7 @@ class HarmoniaUpdatesController(UpdatesView, UpdatesStatus, UpdatesModules, Upda
             key_controller.set_propagation_phase(self.Gtk.PropagationPhase.CAPTURE)
             key_controller.connect("key-pressed", self.on_key)
             widget.add_controller(key_controller)
-        self.timer_switch.connect("state-set", self.toggle_timer)
+        self.timer_handler = self.timer_switch.connect("state-set", self.toggle_timer)
         self.safe_mode_handler = self.safe_mode_switch.connect("state-set", self.toggle_safe_mode, "harmonia")
         self.modules_safe_handler = self.modules_safe_switch.connect("state-set", self.toggle_safe_mode, "harmonia")
         self.check_button.connect("clicked", self.check_updates)
@@ -126,10 +123,6 @@ class HarmoniaUpdatesController(UpdatesView, UpdatesStatus, UpdatesModules, Upda
             widget.connect(signal, self.schedule_changed)
         self.schedule_cancel.connect("clicked", lambda _button: self.schedule_dialog.close())
         self.schedule_save.connect("clicked", self.save_schedule)
-        self.history_views.connect("notify::visible-child-name", self.history_view_changed)
-        self.ledger_previous.connect("clicked", lambda _button: self.request_ledger(max(0, self.state.ledger_offset - 20)))
-        self.ledger_next.connect("clicked", lambda _button: self.request_ledger(self.state.ledger_offset + 20))
-        self.ledger_refresh.connect("clicked", lambda _button: self.request_ledger(self.state.ledger_offset))
         self.stack.connect("map", self.on_map)
         self.stack.connect("unmap", self.on_unmap)
 
@@ -266,7 +259,6 @@ class HarmoniaUpdatesController(UpdatesView, UpdatesStatus, UpdatesModules, Upda
         for name in self.reads:
             self.reads[name] += 1
         self.state.schedule_busy = False
-        self.state.ledger_busy = False
         self.schedule_save.set_sensitive(True)
         self.schedule_cancel.set_sensitive(True)
         self.schedule_dialog.set_can_close(True)
