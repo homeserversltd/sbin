@@ -36,6 +36,10 @@ PALETTE_KEYS = (
     "text", "text_secondary", "accent", "success", "warning", "error", "info",
 )
 
+_SURFACE_KEYS = ("surface_0", "surface_1", "surface_2", "surface_3")
+_BASE_SURFACES = _SURFACE_KEYS[:3]
+_INK_KEYS = ("text", "text_secondary", "success", "warning", "error", "info")
+
 DARK_NIGHT = {
     "id": "dark-night",
     "name": "Dark Night",
@@ -51,7 +55,7 @@ DARK_NIGHT = {
         "accent": "#7BA3C9",
         "success": "#34D399",
         "warning": "#EAB308",
-        "error": "#E11D48",
+        "error": "#FB7185",
         "info": "#7DD3FC",
     },
 }
@@ -68,11 +72,11 @@ LIGHT_DAY = {
         "outline": "#9FB0C4",
         "text": "#161E29",
         "text_secondary": "#4E5D70",
-        "accent": "#3F688F",
-        "success": "#0F8A5F",
-        "warning": "#B47B09",
+        "accent": "#2E5A88",
+        "success": "#047857",
+        "warning": "#9A5B00",
         "error": "#BE123C",
-        "info": "#2563EB",
+        "info": "#1D4ED8",
     },
 }
 
@@ -161,10 +165,15 @@ def _normalize_pack(raw: Any) -> dict[str, Any] | None:
         if not isinstance(value, str) or not HEX_COLOR_RE.fullmatch(value):
             return None
         normalized_palette[key] = value
+    scheme = scheme.lower()
+    # White on a dark pack and black on a light pack must be viable fallbacks.
+    surfaces = [_luminance(normalized_palette[key]) for key in _SURFACE_KEYS]
+    if (scheme == "dark" and max(surfaces) > 0.12) or (scheme == "light" and min(surfaces) < 0.55):
+        return None
     return {
         "id": theme_id,
         "name": name.strip(),
-        "color_scheme": scheme.lower(),
+        "color_scheme": scheme,
         "palette": normalized_palette,
     }
 
@@ -301,17 +310,52 @@ def _ensure_directories(paths: list[Path]) -> None:
         _ensure_directory(path)
 
 
-def _on_accent(palette: Mapping[str, str]) -> str:
-    def luminance(value: str) -> float:
-        channels = [int(value[index:index + 2], 16) / 255.0 for index in (1, 3, 5)]
-        linear = [channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
-                  for channel in channels]
-        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+def _luminance(hex_color: str) -> float:
+    channels = [int(hex_color[index:index + 2], 16) / 255.0 for index in (1, 3, 5)]
+    linear = [channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+              for channel in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
-    accent = luminance(palette["accent"])
-    candidates = (palette["text"], palette["surface_0"])
-    return max(candidates, key=lambda color: (max(accent, luminance(color)) + 0.05) /
-               (min(accent, luminance(color)) + 0.05))
+
+def _contrast_ratio(c1: str, c2: str) -> float:
+    low, high = sorted((_luminance(c1), _luminance(c2)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def _on_color(bg_hex: str, palette: Mapping[str, str]) -> str:
+    candidates = (palette["text"], palette["surface_0"], "#FFFFFF", "#000000")
+    return max(candidates, key=lambda color: _contrast_ratio(color, bg_hex))
+
+
+def _on_accent(palette: Mapping[str, str]) -> str:
+    return _on_color(palette["accent"], palette)
+
+
+def _ensure_contrast(fg_hex: str, bg_hexes: tuple[str, ...], min_ratio: float = 4.5) -> str:
+    def passes(color: str) -> bool:
+        return all(_contrast_ratio(color, bg) >= min_ratio for bg in bg_hexes)
+
+    if passes(fg_hex):
+        return fg_hex
+
+    rgb = [int(fg_hex[index:index + 2], 16) for index in (1, 3, 5)]
+    choices = []
+    for endpoint, channel in (("#FFFFFF", 255), ("#000000", 0)):
+        if not passes(endpoint):
+            continue
+        low, high, best = 0.0, 1.0, endpoint
+        # Keep a passing emitted hex, not an unrounded intermediate color.
+        for _ in range(16):
+            amount = (low + high) / 2
+            mixed = "#" + "".join(f"{round(c + amount * (channel - c)):02X}" for c in rgb)
+            if passes(mixed):
+                high, best = amount, mixed
+            else:
+                low = amount
+        choices.append((high, best))
+    if not choices:
+        raise ValueError("theme-surfaces-have-no-contrast-endpoint")
+    return min(choices)[1]
 
 
 def _rgb(value: str) -> str:
@@ -323,14 +367,14 @@ def _kde_sections(palette: Mapping[str, str]) -> dict[str, dict[str, str]]:
     semantic = {
         "DecorationFocus": palette["accent"],
         "DecorationHover": palette["accent"],
-        "ForegroundActive": palette["accent"],
+        "ForegroundActive": palette["accent_ink"],
         "ForegroundInactive": palette["text_secondary"],
         "ForegroundLink": palette["info"],
         "ForegroundNegative": palette["error"],
         "ForegroundNeutral": palette["warning"],
         "ForegroundNormal": palette["text"],
         "ForegroundPositive": palette["success"],
-        "ForegroundVisited": palette["accent"],
+        "ForegroundVisited": palette["accent_ink"],
     }
     backgrounds = {
         "View": ("surface_0", "surface_1"),
@@ -346,7 +390,10 @@ def _kde_sections(palette: Mapping[str, str]) -> dict[str, dict[str, str]]:
             "BackgroundAlternate": _rgb(palette[alternate]),
             "BackgroundNormal": _rgb(palette[normal]),
         }
-        values.update({key: _rgb(value) for key, value in semantic.items()})
+        for key, value in semantic.items():
+            if section == "Tooltip" and key.startswith("Foreground"):
+                value = _ensure_contrast(value, (palette[normal], palette[alternate]))
+            values[key] = _rgb(value)
         sections[f"Colors:{section}"] = values
     selection = {"BackgroundAlternate": _rgb(palette["accent"]),
                  "BackgroundNormal": _rgb(palette["accent"])}
@@ -412,6 +459,10 @@ def _palette_for(pack: Mapping[str, Any], theme_color: str | None) -> dict[str, 
     palette = dict(pack["palette"])
     if theme_color is not None:
         palette["accent"] = theme_color
+    surfaces = tuple(palette[key] for key in _BASE_SURFACES)
+    for key in _INK_KEYS:
+        palette[key] = _ensure_contrast(palette[key], surfaces)
+    palette["accent_ink"] = _ensure_contrast(palette["accent"], surfaces)
     return palette
 
 
@@ -458,17 +509,19 @@ def _merge_gtk_css(path: Path, colors: bytes) -> bytes:
 
 
 def _sway_colors(palette: Mapping[str, str]) -> list[str]:
+    on_error = _on_color(palette["error"], palette)
     return [
         f"client.focused {palette['accent']} {palette['surface_2']} {palette['text']} {palette['accent']} {palette['accent']}",
         f"client.focused_inactive {palette['surface_3']} {palette['surface_1']} {palette['text_secondary']} {palette['surface_3']} {palette['surface_3']}",
         f"client.unfocused {palette['surface_1']} {palette['surface_0']} {palette['text_secondary']} {palette['surface_1']} {palette['surface_1']}",
-        f"client.urgent {palette['error']} {palette['error']} {palette['surface_0']} {palette['error']} {palette['error']}",
+        f"client.urgent {palette['error']} {palette['error']} {on_error} {palette['error']} {palette['error']}",
     ]
 
 
 def _compile_files(state: Mapping[str, Any], palette: Mapping[str, str], icon_theme: str | None,
                    background: str, existing_kdeglobals: str) -> list[dict[str, Any]]:
     on_accent = _on_accent(palette)
+    on_error = _on_color(palette["error"], palette)
     config = _config_dir()
     waybar_dir = config / "waybar"
     wofi_dir = config / "wofi"
@@ -484,14 +537,14 @@ def _compile_files(state: Mapping[str, Any], palette: Mapping[str, str], icon_th
         "bg": palette["surface_0"], "surface": palette["surface_1"],
         "surface_hover": palette["surface_2"], "on_accent": on_accent,
         "border": palette["outline"], "text": palette["text"],
-        "text_muted": palette["text_secondary"], "accent": palette["accent"],
+        "text_muted": palette["text_secondary"], "accent": palette["accent"], "accent_ink": palette["accent_ink"],
         "success": palette["success"], "warning": palette["warning"], "error": palette["error"],
     }).encode("utf-8")
     wofi_data = _css_lines("wofi_", {
         "bg": palette["surface_0"], "surface": palette["surface_1"],
         "surface_hover": palette["surface_2"], "border": palette["outline"],
         "text": palette["text"], "text_muted": palette["text_secondary"],
-        "accent": palette["accent"], "on_accent": on_accent,
+        "accent": palette["accent"], "accent_ink": palette["accent_ink"], "on_accent": on_accent,
     }).encode("utf-8")
     dunst_data = (f'[global]\nframe_color = "{palette["accent"]}"\n\n'
                   f'[urgency_low]\nbackground = "{palette["surface_1"]}"\n'
@@ -499,13 +552,13 @@ def _compile_files(state: Mapping[str, Any], palette: Mapping[str, str], icon_th
                   f'[urgency_normal]\nbackground = "{palette["surface_2"]}"\n'
                   f'foreground = "{palette["text"]}"\nframe_color = "{palette["accent"]}"\n\n'
                   f'[urgency_critical]\nbackground = "{palette["error"]}"\n'
-                  f'foreground = "{on_accent}"\nframe_color = "{palette["error"]}"\n').encode("utf-8")
+                  f'foreground = "{on_error}"\nframe_color = "{palette["error"]}"\n').encode("utf-8")
     kitty_data = (f"background {palette['surface_0']}\nforeground {palette['text']}\n"
                   f"cursor {palette['accent']}\ncursor_text_color {on_accent}\n"
                   f"selection_background {palette['surface_2']}\n"
                   f"selection_foreground {palette['text']}\n").encode("utf-8")
     gtk_values = {
-        "accent_bg_color": palette["accent"], "accent_color": palette["accent"],
+        "accent_bg_color": palette["accent"], "accent_color": palette["accent_ink"],
         "accent_fg_color": on_accent, "window_bg_color": palette["surface_0"],
         "view_bg_color": palette["surface_0"], "card_bg_color": palette["surface_1"],
         "headerbar_bg_color": palette["surface_1"], "popover_bg_color": palette["surface_2"],

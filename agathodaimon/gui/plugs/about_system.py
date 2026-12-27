@@ -83,7 +83,6 @@ def build_widget():
         key_label = Gtk.Label(label=title, xalign=0, hexpand=True, wrap=True, wrap_mode=Pango.WrapMode.WORD)
         value_label = Gtk.Label(label=value, xalign=1, justify=Gtk.Justification.RIGHT,
                                 wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=30)
-        value_label.add_css_class("dim-label")
         columns.append(key_label)
         columns.append(value_label)
         row.set_child(columns)
