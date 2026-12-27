@@ -250,7 +250,7 @@ def _hestia_render(row: dict[str, Any], seat: dict[str, Any] | None,
         template_body = template_body.rstrip()
     rendered = ' '.join([*includes, *error_pages, *aliases, *locations_text, template_body])
     shared = f'include "{snippets / "tls.conf"}"; client_max_body_size {policy["max_body_size"]};'
-    common = f'ssl_certificate {certificate}; ssl_certificate_key {key_path}; {shared} {rendered}'
+    common = f'http2 on; ssl_certificate {certificate}; ssl_certificate_key {key_path}; {shared} {rendered}'
     result = f"server {{ listen 443 ssl; server_name {' '.join(names)}; {common} }}\n"
     if port is not None:
         result += f"server {{ listen *:{port} ssl; {common} }}\n"

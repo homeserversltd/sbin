@@ -308,11 +308,12 @@ def _child_site(names: list[str], address: str, fullchain: Path, key: Path, *, r
     body = source.split(_CHILD_SITE_BODY, 1)[1] if _CHILD_SITE_BODY in source else source[header.end():]
     if re.search(r"(?m)^[ \t]*server[ \t]*\{", body):
         raise Refusal("child-nginx-site-layout-unsupported")
+    body = re.sub(r"(?m)^[ \t]*listen[ \t]+\[::\](?=[: \t;])[^;\n]*;[ \t]*(?:#[^\n]*)?\n", "", body)
+    # Accept old dual-stack headers, but retain only the IPv4 default setting.
+    default = " default_server" if re.search(r"(?m)^[ \t]*listen[ \t]+80[ \t]+default_server\b", header["listeners"]) else ""
     names_line = "    server_name " + " ".join([*names, address]) + ";\n"
-    redirect = "server {\n" + header["listeners"] + names_line + "    return 301 https://$host$request_uri;\n}\n\n"
-    listeners = "".join("    listen " + ("[::]:" if "[::]:80" in line else "") + "443 ssl;\n"
-                        for line in header["listeners"].splitlines())
-    https = ("server {\n" + listeners + names_line + f"    ssl_certificate {fullchain};\n"
+    redirect = f"server {{\n    listen 80{default};\n" + names_line + "    return 301 https://$host$request_uri;\n}\n\n"
+    https = ("server {\n    listen 443 ssl;\n" + names_line + f"    ssl_certificate {fullchain};\n"
              f"    ssl_certificate_key {key};\n    http2 on;\n"
              f"    include {root / _CHILD_TLS_SNIPPET};\n" + _CHILD_SITE_BODY + body)
     return site, (header["preamble"] + redirect + https).encode()
