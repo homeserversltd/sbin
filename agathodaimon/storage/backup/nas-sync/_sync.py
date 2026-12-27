@@ -215,7 +215,9 @@ def sync(baseline=None,accept_shrink=False,planned=False,runner=command,measure_
     facts.update(shrinkOverride="metadata.acceptShrink",overrideNotice="CRITICAL OVERRIDE: metadata.acceptShrink was supplied; only the shrink gate may be bypassed, and every other safety check remained enforced")
     print(facts["overrideNotice"],file=sys.stderr,flush=True)
   reference=files if old is None else old["fileCount"]; cap=max(1000,(reference*20)//100); basis="cold-start-current-file-count" if old is None else "last-good-file-count"
-  argv=[RSYNC,"-aH","--stats","--delete-delay","--exclude=lost+found","--max-delete="+str(cap),str(SOURCE)+"/",str(DESTINATION)+"/"]; facts.update(rsyncArgv=argv,maxDelete=cap,maxDeleteBasis=basis)
+  argv=[RSYNC,"-aH","--stats","--delete-delay","--exclude=lost+found",
+        "--exclude=/.Trash-*","--exclude=/$RECYCLE.BIN","--exclude=.DS_Store",
+        "--max-delete="+str(cap),str(SOURCE)+"/",str(DESTINATION)+"/"]; facts.update(rsyncArgv=argv,maxDelete=cap,maxDeleteBasis=basis)
   if planned: return finish(receipt(action,"ok",planned=True,checks=checks,reason=None,**facts))
   attempted=True; r=run(argv,runner); facts.update(rsyncExitCode=r.returncode,rsyncStats=parse_rsync_stats(r.stdout))
   if r.returncode==25: return finish(receipt(action,"failed",mutation=True,reason="CRITICAL: rsync deletion cap "+str(cap)+" was exceeded",checks=checks,exitCode=25,**facts))

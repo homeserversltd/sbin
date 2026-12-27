@@ -112,6 +112,7 @@ def run_rsync(host, port, username, password, dest, cap, dry_run):
             if not 0 < idle <= 600:
                 raise nas.Refusal("mirror-scratch-invalid")
         argv = ["/usr/bin/rsync", "-aH", "--stats", "--delete-delay", "--exclude=lost+found",
+                "--exclude=/.Trash-*", "--exclude=/$RECYCLE.BIN", "--exclude=.DS_Store",
                 "--timeout=" + str(idle), "-e", remote_shell]
         if dry_run:
             argv.append("-n")
