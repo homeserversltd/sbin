@@ -53,7 +53,7 @@ DARK_NIGHT = {
         "text": "#E6EDF5",
         "text_secondary": "#9AA8BC",
         "accent": "#7BA3C9",
-        "success": "#34D399",
+        "success": "#A3BE8C",
         "warning": "#EAB308",
         "error": "#FB7185",
         "info": "#7DD3FC",
@@ -73,7 +73,7 @@ LIGHT_DAY = {
         "text": "#161E29",
         "text_secondary": "#4E5D70",
         "accent": "#2E5A88",
-        "success": "#047857",
+        "success": "#3D6B35",
         "warning": "#9A5B00",
         "error": "#BE123C",
         "info": "#1D4ED8",
@@ -548,7 +548,7 @@ def _compile_files(state: Mapping[str, Any], palette: Mapping[str, str], icon_th
     }).encode("utf-8")
     dunst_data = (f'[global]\nframe_color = "{palette["accent"]}"\n\n'
                   f'[urgency_low]\nbackground = "{palette["surface_1"]}"\n'
-                  f'foreground = "{palette["text_secondary"]}"\nframe_color = "{palette["success"]}"\n\n'
+                  f'foreground = "{palette["text_secondary"]}"\nframe_color = "{palette["outline"]}"\n\n'
                   f'[urgency_normal]\nbackground = "{palette["surface_2"]}"\n'
                   f'foreground = "{palette["text"]}"\nframe_color = "{palette["accent"]}"\n\n'
                   f'[urgency_critical]\nbackground = "{palette["error"]}"\n'
@@ -562,6 +562,7 @@ def _compile_files(state: Mapping[str, Any], palette: Mapping[str, str], icon_th
         "accent_fg_color": on_accent, "window_bg_color": palette["surface_0"],
         "view_bg_color": palette["surface_0"], "card_bg_color": palette["surface_1"],
         "headerbar_bg_color": palette["surface_1"], "popover_bg_color": palette["surface_2"],
+        "sidebar_bg_color": palette["surface_1"], "sidebar_fg_color": palette["text"],
         "window_fg_color": palette["text"], "view_fg_color": palette["text"],
         "card_fg_color": palette["text"], "headerbar_fg_color": palette["text"],
         "popover_fg_color": palette["text"], "theme_fg_color": palette["text"],

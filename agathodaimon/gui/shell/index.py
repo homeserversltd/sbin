@@ -431,7 +431,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             Gtk.StyleContext.add_provider_for_display(
                 self.window.get_display(),
                 self._theme_css_provider,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+                Gtk.STYLE_PROVIDER_PRIORITY_USER + 1,
             )
             self.watch_theme_css_directories()
             self.reload_theme_css()
