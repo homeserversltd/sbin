@@ -16,6 +16,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from agathodaimon import _load_trace
 from agathodaimon._envelope import EnvelopeError, Request, attach, read
+from agathodaimon._nidus.privilege import setpriv_prefix
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.receipt import emit
@@ -212,12 +213,15 @@ def _runuser_command(command: Sequence[str], environment: Mapping[str, str]) -> 
     account = _owner()
     if os.geteuid() == account.pw_uid:
         return list(command), dict(environment)
-    runuser = shutil.which("runuser") or "/usr/sbin/runuser"
-    if not Path(runuser).is_file():
-        raise FaceError("owner-runuser-unavailable")
+    prefix = setpriv_prefix(account)
+    if prefix is None:
+        runuser = shutil.which("runuser") or "/usr/sbin/runuser"
+        if not Path(runuser).is_file():
+            raise FaceError("owner-runuser-unavailable")
+        prefix = [runuser, "-u", OWNER_USER, "--"]
     env_program = "/usr/bin/env"
     assignments = [f"{key}={value}" for key, value in sorted(environment.items())]
-    return [runuser, "-u", OWNER_USER, "--", env_program, *assignments, *command], {"PATH": os.environ.get("PATH", os.defpath)}
+    return [*prefix, env_program, *assignments, *command], {"PATH": os.environ.get("PATH", os.defpath)}
 
 
 def _systemctl_environment_observed(

@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.privilege import account_switch_prefix
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.xenos._launcher import REGISTER_PATH
@@ -72,11 +73,11 @@ def list_restartable() -> tuple[list[dict[str, str]], str]:
 
 
 def _schedule_hermes(unit: str) -> subprocess.CompletedProcess[str]:
-    uid = pwd.getpwnam("hermes").pw_uid
-    # Use the same account and runtime directory as the model gateway restart.
+    account = pwd.getpwnam("hermes")
+    # The system timer runs as root regardless of the scheduling caller's UID.
     user_systemctl = [
-        "/usr/sbin/runuser", "-u", "hermes", "--", "/usr/bin/env",
-        f"XDG_RUNTIME_DIR=/run/user/{uid}", _SYSTEMCTL,
+        *account_switch_prefix(account), "/usr/bin/env",
+        f"XDG_RUNTIME_DIR=/run/user/{account.pw_uid}", _SYSTEMCTL,
     ]
     dashboard = " ".join([*user_systemctl, "--user", "try-restart", "hermes-dashboard.service"])
     # Check dashboard activity in systemd at execution time. An absent dashboard

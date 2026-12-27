@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import selectors
 import subprocess
 import time
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from agathodaimon._nidus.privilege import account_switch_prefix
 from agathodaimon.settings.display import policy
 
 if TYPE_CHECKING:
@@ -138,10 +140,12 @@ def _bounded_command(argv: Sequence[str], *, runtime: str | None = None,
                     stream.close()
 
 def _sway_argv(socket_path: str, command: Sequence[str]) -> tuple[list[str], str, int]:
-    uid = _owner_uid()
+    euid = os.geteuid()
+    account = pwd.getpwnam(OWNER) if euid == 0 else None
+    uid = account.pw_uid if account is not None else _owner_uid()
     runtime = f"/run/user/{uid}"
-    if os.geteuid() == 0:
-        argv = ["runuser", "-u", OWNER, "--", "env", f"XDG_RUNTIME_DIR={runtime}",
+    if account is not None and euid != uid:
+        argv = [*account_switch_prefix(account, runuser="runuser"), "/usr/bin/env", f"XDG_RUNTIME_DIR={runtime}",
                 f"SWAYSOCK={socket_path}", "swaymsg", "-s", socket_path, *command]
     else:
         argv = ["swaymsg", "-s", socket_path, *command]

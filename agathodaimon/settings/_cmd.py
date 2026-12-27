@@ -9,17 +9,23 @@ import shutil
 import subprocess
 from typing import Sequence
 
+from agathodaimon._nidus.privilege import account_switch_prefix
+
 
 def owner_session_command(argv: Sequence[str]) -> tuple[list[str], dict[str, str] | None]:
     command_argv = list(argv)
     if os.geteuid() != 0 or not command_argv or command_argv[0] not in OWNER_SESSION_TOOLS:
         return command_argv, None
-    owner_uid = pwd.getpwnam(OWNER_USER).pw_uid
+    account = pwd.getpwnam(OWNER_USER)
+    if os.geteuid() == account.pw_uid:
+        return command_argv, None
+    owner_uid = account.pw_uid
     environment = os.environ.copy()
     environment["XDG_RUNTIME_DIR"] = f"/run/user/{owner_uid}"
     environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path=/run/user/{owner_uid}/bus"
     environment["HOME"] = str(OWNER_HOME)
-    return ["runuser", "-u", OWNER_USER, "--", *command_argv], environment
+    environment.update(USER=account.pw_name, LOGNAME=account.pw_name, SHELL=account.pw_shell)
+    return [*account_switch_prefix(account, runuser="runuser"), *command_argv], environment
 
 
 def run_command(argv: Sequence[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:

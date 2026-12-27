@@ -493,13 +493,13 @@ def _compile_files(state: Mapping[str, Any], palette: Mapping[str, str], icon_th
         "text": palette["text"], "text_muted": palette["text_secondary"],
         "accent": palette["accent"], "on_accent": on_accent,
     }).encode("utf-8")
-    dunst_data = (f"[global]\nframe_color = {palette['accent']}\n\n"
-                  f"[urgency_low]\nbackground = {palette['surface_1']}\n"
-                  f"foreground = {palette['text_secondary']}\nframe_color = {palette['success']}\n\n"
-                  f"[urgency_normal]\nbackground = {palette['surface_2']}\n"
-                  f"foreground = {palette['text']}\nframe_color = {palette['accent']}\n\n"
-                  f"[urgency_critical]\nbackground = {palette['error']}\n"
-                  f"foreground = {on_accent}\nframe_color = {palette['error']}\n").encode("utf-8")
+    dunst_data = (f'[global]\nframe_color = "{palette["accent"]}"\n\n'
+                  f'[urgency_low]\nbackground = "{palette["surface_1"]}"\n'
+                  f'foreground = "{palette["text_secondary"]}"\nframe_color = "{palette["success"]}"\n\n'
+                  f'[urgency_normal]\nbackground = "{palette["surface_2"]}"\n'
+                  f'foreground = "{palette["text"]}"\nframe_color = "{palette["accent"]}"\n\n'
+                  f'[urgency_critical]\nbackground = "{palette["error"]}"\n'
+                  f'foreground = "{on_accent}"\nframe_color = "{palette["error"]}"\n').encode("utf-8")
     kitty_data = (f"background {palette['surface_0']}\nforeground {palette['text']}\n"
                   f"cursor {palette['accent']}\ncursor_text_color {on_accent}\n"
                   f"selection_background {palette['surface_2']}\n"

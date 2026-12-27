@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from agathodaimon._nidus.privilege import account_switch_prefix
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.settings import _shared
@@ -52,9 +53,13 @@ def _environment(account):
     env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_RUNTIME_DIR=runtime,
                DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus", LANG="C.UTF-8")
+    prefix = []
+    if os.geteuid() != account.pw_uid:
+        prefix = account_switch_prefix(account)
+        env.update(USER=account.pw_name, LOGNAME=account.pw_name, SHELL=account.pw_shell)
+
     def runner(argv):
-        command = ["/usr/sbin/runuser", "-u", account.pw_name, "--", *argv] if os.geteuid() == 0 else argv
-        return run(command, timeout=8, env=env)
+        return run([*prefix, *argv], timeout=8, env=env)
 
     try:
         result = systemctl("--user", "show-environment", runner=runner)
@@ -73,7 +78,7 @@ def _environment(account):
 def probe(op, request, timeout=20):
     account = _owner()
     env = _environment(account)
-    prefix = ["/usr/sbin/runuser", "-u", account.pw_name, "--"] if os.geteuid() == 0 else []
+    prefix = account_switch_prefix(account) if os.geteuid() != account.pw_uid else []
     command = prefix + ["/usr/bin/python3", "-I", str(Path(__file__).with_name("_programs_owner.py"))]
     try:
         completed = run(command, input=json.dumps({**request, "op": op}), env=env, timeout=timeout, kill_group=True)

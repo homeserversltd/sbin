@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from agathodaimon._nidus.privilege import SETPRIV
 from agathodaimon.face._session import (
     DEFAULT_OWNER_HOME, FaceError, _absolute_home, _carry_presentation_environment, _owner,
     _owner_utility, _require_string, owner_home, owner_run, owner_session_environment, owner_spawn,
@@ -101,10 +102,10 @@ def launch(payload: dict[str, Any]) -> Mapping[str, Any]:
     }
     if launcher == "wofi":
         account = _owner()
-        # When root calls runuser, Popen's PID is the runuser supervisor, not
-        # the owner process that Sway identifies. Resolve its direct child.
+        # setpriv execs in place. Only the runuser fallback adds a supervisor
+        # whose direct child owns the PID Sway identifies.
         wofi_pid = process.pid
-        if os.geteuid() != account.pw_uid:
+        if os.geteuid() != account.pw_uid and process.args[0] != SETPRIV:
             wofi_pid = None
             for _ in range(10):
                 try:

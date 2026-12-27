@@ -17,6 +17,7 @@ import yaml
 
 from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.lock import LockUnavailable, held_dir
+from agathodaimon._nidus.privilege import account_switch_prefix
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace_at
@@ -287,11 +288,11 @@ def _restore_config(path: Path, target_root: Path, home: int, before: os.stat_re
 
 
 def _restart_gateway() -> None:
-    uid = pwd.getpwnam("hermes").pw_uid
+    account = pwd.getpwnam("hermes")
+    prefix = account_switch_prefix(account) if os.geteuid() != account.pw_uid else []
 
     def runner(command):
-        return run(["/usr/sbin/runuser", "-u", "hermes", "--", "/usr/bin/env",
-                    f"XDG_RUNTIME_DIR=/run/user/{uid}", *command],
+        return run([*prefix, "/usr/bin/env", f"XDG_RUNTIME_DIR=/run/user/{account.pw_uid}", *command],
                    env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}, stdin=subprocess.DEVNULL,
                    timeout=15, discard_stdout=True, discard_stderr=True, kill_group=True, check=True)
 
