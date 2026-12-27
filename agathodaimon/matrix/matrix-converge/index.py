@@ -87,7 +87,7 @@ def update_portals(config_url: str) -> dict:
 
 def converge(plan: bool, config_url: str, state_root: Path, check: bool = False) -> dict:
     paths = {"secret": Path("/etc/matrix-synapse/conf.d/90-birth-secrets.yaml"), "nginx": (Path("/etc/nginx/sites-available/matrix.home.arpa"), Path("/etc/nginx/sites-enabled/matrix.home.arpa"), Path("/etc/nginx/sites-available/agora.home.arpa"), Path("/etc/nginx/sites-enabled/agora.home.arpa"), Path("/etc/nginx/conf.d/agathodaimon-matrix-home-arpa.conf"), Path("/etc/nginx/conf.d/agathodaimon-agora-home-arpa.conf"), Path("/etc/nginx/conf.d/agora-chat-redirect.conf")), "unbound": (Path("/etc/unbound/unbound.conf"), Path("/etc/unbound/unbound.conf.d/matrix.conf"))}
-    planned = {"floor": list(FLOOR), "secret": str(paths["secret"]), "validate": [["nginx", "-t"], ["unbound-checkconf"], ["logrotate", "--debug", "/etc/logrotate.d/matrix-synapse"]], "config": config_url, "fingerprintState": str(state_root)}
+    planned = {"floor": list(FLOOR), "secret": str(paths["secret"]), "validate": [["nginx", "-t"], ["unbound-checkconf"]], "config": config_url, "fingerprintState": str(state_root)}
     if plan: return {"ok": True, "planned": True, "changed": None, "plan": planned, "firstMissingSignal": "none"}
     if check:
         try:
