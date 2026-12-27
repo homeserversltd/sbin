@@ -31,7 +31,9 @@ _REBIS_STATUS = "/api/v1/network/rebis/status"
 _ADMIN_PASSWORD_TIMEOUT = 310  # The door has a 300-second deadline.
 _ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the password change."
 _PIN_CHANGE_UNCONFIRMED = "Could not confirm the Appliance PIN change."
-_OWNER_PASSWORD_DESCRIPTION = "One password signs you in as the device owner and unlocks your encrypted vault."
+_OWNER_PASSWORD_DESCRIPTION = (
+    "Signs you in as the device owner (SSH, sudo, and local services such as Sunshine and Hermes Dashboard when installed)."
+)
 _AUTO_UNLOCK_DESCRIPTION = ("On: the vault opens automatically at startup. Off: after shutdown or restart, "
                             "it stays locked until you unlock it with your password.")
 _AUTO_UNLOCK_UNCONFIRMED = "Could not confirm the auto-unlock change."
@@ -198,7 +200,7 @@ def submit_admin_password(old_pw: str, new_pw: str, parent: Any = None) -> dict[
         elif ok and _common._receipt_ok(receipt) and not signal and receipt.get("converged") is not False:
             changed = receipt.get("changed") is True
             return {"ok": True, "changed": changed, "message": (
-                "Vault and owner password updated." if changed else "The device did not report a password change."
+                "Owner password updated." if changed else "The device did not report a password change."
             )}
         elif receipt.get("ok") is False:
             message = "The device did not accept the password change."
@@ -232,7 +234,7 @@ def _password_error(old_pw: str, new_pw: str, confirmation: str) -> str:
 
 
 def _add_admin_password_row(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any) -> None:
-    row = Adw.ActionRow(title="Vault & Owner Password", subtitle=_OWNER_PASSWORD_DESCRIPTION,
+    row = Adw.ActionRow(title="Owner Password", subtitle=_OWNER_PASSWORD_DESCRIPTION,
                         use_markup=False, selectable=False)
     change = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
     row.add_suffix(change)
@@ -245,10 +247,11 @@ def _add_admin_password_row(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any
         if active_dialog is not None or not change.get_sensitive() or not page.get_mapped():
             return
 
-        dialog, content = _form_dialog(Adw, Gtk, "Change Vault & Owner Password")
+        dialog, content = _form_dialog(Adw, Gtk, "Change Owner Password")
         fields = Adw.PreferencesGroup(title="Your new password", description=(
-            "This also changes the password for administrative commands and SSH sign-in when enabled. "
-            "If you forget it, you can use your Factory Recovery Key in person at this device."
+            "Updates your device owner login, Keyman admin key store, and local owner services "
+            "(such as Sunshine and Hermes Dashboard when installed). Your Admin PIN and encrypted vault "
+            "unlock passphrase are separate layers. Keep your Appliance Skeleton Key sticker on the box somewhere safe."
         ))
         current, new, confirm = entries = tuple(_password_row(Adw, Gtk, title) for title in (
             "Current Password", "New Password", "Confirm New Password",
