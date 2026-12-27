@@ -8,6 +8,9 @@ from functools import partial
 from http.client import HTTPException
 from typing import Any, Callable
 
+from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon.carapace import normalize_profile
+
 from . import _common
 from ._attendance import ATTENDANCE_REFUSALS, GATE
 
@@ -23,8 +26,13 @@ _PUT = "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-wit
 _DELETE = "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register"
 ADMIN_PASSWORD_DOOR = "/api/v1/storage/keyman-vault/set-the-keyman-admin-password-from-an-old-password-to-a-new-password"
 VAULT_AUTO_UNLOCK_DOOR = "/api/v1/storage/vault-unlock/set-vault-auto-unlock-posture-on-or-off"
+_REBIS_STATUS = "/api/v1/network/rebis/status"
 _ADMIN_PASSWORD_TIMEOUT = 310  # The door has a 300-second deadline.
-_ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the admin password update."
+_ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the password change."
+_OWNER_PASSWORD_DESCRIPTION = "One password signs you in as the device owner and unlocks your encrypted vault."
+_AUTO_UNLOCK_DESCRIPTION = ("On: the vault opens automatically at startup. Off: after shutdown or restart, "
+                            "it stays locked until you unlock it with your password.")
+_AUTO_UNLOCK_UNCONFIRMED = "Could not confirm the auto-unlock change."
 _NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
 _ABOUT_MAX = 200
 _SAVE_UNCONFIRMED = "Could not confirm the save."
@@ -87,7 +95,7 @@ def set_vault_auto_unlock(enabled: bool, passphrase: str | None = None, parent: 
                 and receipt.get("auto_decrypt_enabled") is enabled
                 and receipt.get("auto_unlock") is enabled):
             return True, "Auto-unlock enabled." if enabled else "Manual unlock required on boot."
-        return False, "Could not confirm the auto-unlock change."
+        return False, _AUTO_UNLOCK_UNCONFIRMED
     finally:
         payload.clear()
         passphrase = None
@@ -170,10 +178,10 @@ def submit_admin_password(old_pw: str, new_pw: str, parent: Any = None) -> dict[
         elif ok and _common._receipt_ok(receipt) and not signal and receipt.get("converged") is not False:
             changed = receipt.get("changed") is True
             return {"ok": True, "changed": changed, "message": (
-                "Admin password updated." if changed else "The device did not report a password change."
+                "Vault and owner password updated." if changed else "The device did not report a password change."
             )}
         elif receipt.get("ok") is False:
-            message = "The device refused the admin password update."
+            message = "The device did not accept the password change."
         else:
             message = _ADMIN_PASSWORD_UNCONFIRMED
         return {"ok": False, "message": message}
@@ -203,10 +211,9 @@ def _password_error(old_pw: str, new_pw: str, confirmation: str) -> str:
     return ""
 
 
-def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
-    group = _common._group(Adw, page, "")
-    group.set_description("Update the owner account password and the system encryption vault.")
-    row = Adw.ActionRow(title="Change Admin Password", use_markup=False, selectable=False)
+def _add_admin_password_row(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any) -> None:
+    row = Adw.ActionRow(title="Vault & Owner Password", subtitle=_OWNER_PASSWORD_DESCRIPTION,
+                        use_markup=False, selectable=False)
     change = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
     row.add_suffix(change)
     row.set_activatable_widget(change)
@@ -218,33 +225,20 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
         if active_dialog is not None or not change.get_sensitive() or not page.get_mapped():
             return
 
-        dialog = Adw.Dialog(title="Change Admin Password", content_width=480)
-        toolbar = Adw.ToolbarView()
-        toolbar.add_top_bar(Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False))
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12,
-                          margin_bottom=18, margin_start=18, margin_end=18)
-        toolbar.set_content(content)
-        dialog.set_child(toolbar)
-        content.append(Gtk.Label(xalign=0, wrap=True, label=(
-            "This updates the owner account password (including SSH and sudo when enabled) "
-            "and the system vault. If you lose the password, you will need physical access "
-            "with the factory access key (FAK) or root password."
-        )))
-        fields = Adw.PreferencesGroup()
+        dialog, content = _form_dialog(Adw, Gtk, "Change Vault & Owner Password")
+        fields = Adw.PreferencesGroup(title="Your new password", description=(
+            "This also changes the password for administrative commands and SSH sign-in when enabled. "
+            "If you forget it, you can use your Factory Recovery Key in person at this device."
+        ))
         current, new, confirm = entries = tuple(_password_row(Adw, Gtk, title) for title in (
-            "Current Admin Password", "New Admin Password", "Confirm New Password",
+            "Current Password", "New Password", "Confirm New Password",
         ))
         for entry in entries:
             fields.add(entry)
         content.append(fields)
         feedback = Gtk.Label(xalign=0, wrap=True)
         content.append(feedback)
-        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        cancel, update = Gtk.Button(label="Cancel"), Gtk.Button(label="Update Password")
-        update.add_css_class("suggested-action")
-        buttons.append(cancel)
-        buttons.append(update)
-        content.append(buttons)
+        update = _form_actions(Gtk, dialog, content, "Update Password")
 
         def validate(_entry: Any = None) -> None:
             error = _password_error(current.get_text(), new.get_text(), confirm.get_text())
@@ -262,7 +256,8 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
 
         def finished(result: dict[str, Any] | None, _error: str | None) -> bool:
             try:
-                row.set_subtitle(result["message"] if result is not None else _ADMIN_PASSWORD_UNCONFIRMED)
+                message = result["message"] if result is not None else _ADMIN_PASSWORD_UNCONFIRMED
+                row.set_subtitle(f"{_OWNER_PASSWORD_DESCRIPTION}\n{message}")
             finally:
                 clear_entries()
                 change.set_sensitive(True)
@@ -277,7 +272,7 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
                 if _password_error(old_pw, new_pw, confirmation):
                     return
                 change.set_sensitive(False)
-                row.set_subtitle("Updating admin password…")
+                row.set_subtitle(f"{_OWNER_PASSWORD_DESCRIPTION}\nUpdating password…")
                 dialog.close()
                 _common._background(
                     GLib, partial(submit_admin_password, old_pw, new_pw, page), finished,
@@ -288,7 +283,6 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
 
         for entry in entries:
             entry.connect("changed", validate)
-        cancel.connect("clicked", lambda _button: dialog.close())
         update.connect("clicked", submit)
         confirm.connect("entry-activated", submit)
         dialog.connect("closed", closed)
@@ -306,67 +300,177 @@ def _add_admin_password_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
     page.connect("unmap", page_unmapped)
 
 
-def _add_vault_auto_unlock_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Callable[[], None]:
-    group = _common._group(Adw, page, "")
-    row = Adw.SwitchRow(title="Auto-unlock vault on boot", use_markup=False,
-                        subtitle="Reading vault status…", sensitive=False)
+def _form_dialog(Adw: Any, Gtk: Any, title: str) -> tuple[Any, Any]:
+    dialog = Adw.Dialog(title=title, content_width=480)
+    toolbar = Adw.ToolbarView()
+    toolbar.add_top_bar(Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False))
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12,
+                      margin_bottom=18, margin_start=18, margin_end=18)
+    scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                 propagate_natural_height=True, child=content)
+    toolbar.set_content(scroll)
+    dialog.set_child(toolbar)
+    return dialog, content
+
+
+def _form_actions(Gtk: Any, dialog: Any, content: Any, label: str) -> Any:
+    buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+    cancel, save = Gtk.Button(label="Cancel"), Gtk.Button(label=label)
+    save.add_css_class("suggested-action")
+    cancel.connect("clicked", lambda _button: dialog.close())
+    buttons.append(cancel)
+    buttons.append(save)
+    content.append(buttons)
+    return save
+
+
+def _boot_recommendation(profile: str | None, posture: str | None) -> str:
+    if profile == "homeserver":
+        return ("For HomeServer, we strongly recommend keeping this off so your vault stays locked "
+                "on an unattended server until you unlock it.")
+    if profile == "hometv" and posture == "armored-wild":
+        return ("Publicus, Decorum’s protected travel mode, is on. We recommend locking your vault "
+                "on boot while you’re on the road.")
+    if profile in ("homesi", "hometv"):
+        return ("At home, we strongly recommend keeping this on for an easy startup. "
+                "Turn it off when you’re on the road, especially when using Publicus, Decorum’s protected travel mode.")
+    return ""
+
+
+def _read_boot_context() -> tuple[str | None, str | None]:
+    try:
+        data = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None, None
+    profile = normalize_profile(data.get("profile")) if isinstance(data, dict) else None
+    if profile != "hometv":
+        return profile if isinstance(profile, str) else None, None
+
+    ok, receipt = _post(_REBIS_STATUS, {}, 3)
+    final = receipt.get("final")
+    if ok and _common._receipt_ok(receipt) and not _common._refusal_signal(receipt) and isinstance(final, dict):
+        posture = final.get("posture")
+        if posture in ("open-home", "armored-wild"):
+            return profile, posture
+    return profile, None
+
+
+def _icon(Gtk: Any, name: str) -> Any:
+    return Gtk.Image(icon_name=name, valign=Gtk.Align.CENTER)
+
+
+def _add_vault_rows(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any,
+                    vault_loaded: Callable[[bool | None], None]) -> Callable[..., None]:
+    status = Adw.ActionRow(title="Checking Vault Status…", use_markup=False, selectable=False)
+    status_icon = _icon(Gtk, "drive-harddisk-symbolic")
+    status.add_prefix(status_icon)
+    retry = Gtk.Button(label="Retry", valign=Gtk.Align.CENTER, visible=False)
+    status.add_suffix(retry)
+    group.add(status)
+    row = Adw.SwitchRow(title="Auto-unlock vault on boot", use_markup=False, sensitive=False)
     group.add(row)
-    syncing = busy = False
-    generation = 0
+    advisory = Adw.ActionRow(title="Travel reminder", use_markup=False, selectable=False, visible=False,
+                             subtitle="With Publicus on, we recommend turning off auto-unlock before your next startup.")
+    advisory.add_prefix(_icon(Gtk, "security-high-symbolic"))
+    group.add(advisory)
+
+    syncing = busy = checking = False
+    gate_request = context_request = 0
     known: bool | None = None
+    context: tuple[str | None, str | None] = (None, None)
+    message = ""
     active_dialog = None
 
-    def sync(value: bool) -> None:
+    def render_toggle() -> None:
         nonlocal syncing
-        syncing = True
-        try:
-            row.set_active(value)
-        finally:
-            syncing = False
+        if known is not None:
+            syncing = True
+            try:
+                row.set_active(known)
+            finally:
+                syncing = False
+        row.set_subtitle("\n".join(filter(None, (message, _AUTO_UNLOCK_DESCRIPTION, _boot_recommendation(*context)))))
+        advisory.set_visible(known is True and context == ("hometv", "armored-wild"))
 
-    def refresh() -> None:
-        nonlocal generation
-        if busy or active_dialog is not None:
-            return
-        generation += 1
-        current = generation
+    def refresh_gate(expected: bool | None = None) -> None:
+        nonlocal gate_request, checking
+        gate_request += 1
+        current = gate_request
+        checking = True
+        retry.set_visible(False)
         row.set_sensitive(False)
-        row.set_subtitle("Reading vault status…")
 
         def loaded(posture: tuple[bool, bool] | None, _error: str | None) -> bool:
-            nonlocal known
-            if current != generation or busy or active_dialog is not None:
+            nonlocal known, checking, message
+            if current != gate_request:
                 return False
-            if posture is None:
-                known = None
-                row.set_subtitle("Vault status unavailable; auto-unlock state is unknown.")
-                row.set_sensitive(False)
+            checking = False
+            mounted, known = posture if posture is not None else (None, None)
+            if expected is not None and known is not expected:
+                message = _AUTO_UNLOCK_UNCONFIRMED
+            if mounted is None:
+                title, detail, icon = (
+                    "Vault Status Unavailable", "We couldn’t read the vault status. Auto-unlock state is unknown.",
+                    "dialog-question-symbolic",
+                )
+            elif mounted:
+                title, detail, icon = (
+                    "Vault Unlocked", "The encrypted storage on this device’s drive is open and ready to use.",
+                    "changes-allow-symbolic",
+                )
             else:
-                mounted, known = posture
-                sync(known)
-                row.set_sensitive(mounted)
-                row.set_subtitle("" if mounted else "Unlock the vault before changing auto-unlock.")
+                title, detail, icon = (
+                    "Vault Locked", "Unlock the vault before changing boot-unlock settings or keys.",
+                    "changes-prevent-symbolic",
+                )
+            status.set_title(title)
+            status.set_subtitle(detail)
+            status_icon.set_from_icon_name(icon)
+            retry.set_visible(mounted is None)
+            row.set_sensitive(mounted is True and not busy)
+            render_toggle()
+            vault_loaded(mounted)
             return False
 
         _common._background(GLib, read_vault_auto_unlock, loaded)
 
+    def refresh(_widget: Any) -> None:
+        nonlocal context_request, context, message
+        if not busy and active_dialog is None:
+            status.set_title("Checking Vault Status…")
+            status.set_subtitle("")
+            status_icon.set_from_icon_name("drive-harddisk-symbolic")
+            message = ""
+            refresh_gate()
+        context_request += 1
+        current = context_request
+        context = (None, None)
+        render_toggle()
+
+        def loaded(result: tuple[str | None, str | None] | None, _error: str | None) -> bool:
+            nonlocal context
+            if result is not None and current == context_request and page.get_mapped():
+                context = result
+                render_toggle()
+            return False
+
+        _common._background(GLib, _read_boot_context, loaded)
+
     def change(enabled: bool, password: str | None = None) -> None:
-        nonlocal busy, generation
-        generation += 1
+        nonlocal busy, message
         busy = True
         row.set_sensitive(False)
-        row.set_subtitle("Updating auto-unlock…")
+        message = "Updating auto-unlock…"
+        render_toggle()
 
         def finished(result: tuple[bool, str] | None, _error: str | None) -> bool:
-            nonlocal busy, known
+            nonlocal busy, message, known
             busy = False
-            ok, message = result if result is not None else (False, "Could not confirm the auto-unlock change.")
+            ok, message = result if result is not None else (False, _AUTO_UNLOCK_UNCONFIRMED)
             if ok:
                 known = enabled
-            if known is not None:
-                sync(known)
-            row.set_subtitle(message)
-            row.set_sensitive(known is not None)
+            render_toggle()
+            refresh_gate(expected=enabled if ok else None)
             return False
 
         _common._background(GLib, partial(set_vault_auto_unlock, enabled, password, page), finished)
@@ -375,9 +479,8 @@ def _add_vault_auto_unlock_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Ca
         nonlocal active_dialog
         if syncing:
             return
-        if busy or known is None or active_dialog is not None or not row.is_sensitive():
-            if known is not None:
-                sync(known)
+        if busy or checking or known is None or active_dialog is not None or not row.is_sensitive():
+            render_toggle()
             return
         enabled = row.get_active()
         if enabled == known:
@@ -385,19 +488,23 @@ def _add_vault_auto_unlock_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Ca
         if enabled:
             change(True)
             return
-        sync(True)
-        dialog = Adw.AlertDialog(heading="Require manual vault unlock?",
-                                 body="Enter your current vault password to require manual unlock on boot")
-        entry = Gtk.PasswordEntry(hexpand=True, show_peek_icon=False,
-                                  placeholder_text="Current vault password")
+        render_toggle()
+        dialog = Adw.AlertDialog(heading="Keep your vault locked at startup?", body=(
+            "Enter your current vault password so we can make sure you won’t be locked out. "
+            "The next time this device starts, the vault will stay locked until you unlock it with your password."
+        ))
+        entry = Gtk.PasswordEntry(hexpand=True, show_peek_icon=False, placeholder_text="Current vault password")
         entry.set_extra_menu(None)
         entry.set_enable_undo(False)
         entry.action_set_enabled("misc.toggle-visibility", False)
         dialog.set_extra_child(entry)
         dialog.add_response("cancel", "Cancel")
-        dialog.add_response("confirm", "Require manual unlock")
+        dialog.add_response("confirm", "Turn Off Auto-Unlock")
+        dialog.set_response_appearance("confirm", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
+        dialog.set_response_enabled("confirm", False)
+        entry.connect("changed", lambda field: dialog.set_response_enabled("confirm", bool(field.get_text())))
         active_dialog = dialog
 
         def responded(_dialog: Any, response: str) -> None:
@@ -405,22 +512,253 @@ def _add_vault_auto_unlock_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Ca
             password = entry.get_text() if response == "confirm" else ""
             entry.set_text("")
             active_dialog = None
-            if response == "confirm" and page.get_mapped():
+            if password and page.get_mapped():
                 change(False, password)
-            password = ""
 
         dialog.connect("response", responded)
-        dialog.connect("unmap", lambda _dialog: entry.set_text(""))
+        # Adw.AlertDialog can unmap before emitting response in the same turn.
+        # Clear in response, or on the next idle if it unmapped without a response.
+        dialog.connect("unmap", lambda _dialog: GLib.idle_add(entry.set_text, ""))
         dialog.present(page)
         entry.grab_focus()
 
     def unmapped(_page: Any) -> None:
         if active_dialog is not None:
+            active_dialog.get_extra_child().set_text("")
             active_dialog.close()
 
     row.connect("notify::active", toggled)
+    retry.connect("clicked", refresh)
     page.connect("unmap", unmapped)
+    render_toggle()
     return refresh
+
+
+def _add_keyring(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Callable[[bool | None], None]:
+    group = _common._group(Adw, page, "Vault Keyring")
+    group.set_description(
+        "Save personal API tokens and credentials in your encrypted vault. You can use them by name in local scripts "
+        "and automations, but you can’t view their values here after saving. Built-in device keys are managed for you."
+    )
+    add = Gtk.Button(label="Add Key…", valign=Gtk.Align.CENTER, sensitive=False)
+    add.add_css_class("suggested-action")
+    group.set_header_suffix(add)
+    notice = Adw.ActionRow(title="Checking your vault…", use_markup=False, selectable=False)
+    notice.add_prefix(_icon(Gtk, ICON))
+    retry = Gtk.Button(label="Retry", valign=Gtk.Align.CENTER, visible=False)
+    notice.add_suffix(retry)
+    group.add(notice)
+    feedback = Adw.ActionRow(use_markup=False, selectable=False, visible=False)
+    group.add(feedback)
+
+    rows: list[Any] = []
+    names: set[str] = set()
+    mounted: bool | None = None
+    busy = ready = False
+    list_request = 0
+    active_dialog = None
+
+    def controls() -> None:
+        available = mounted is True and ready and not busy
+        add.set_sensitive(available)
+        for item in rows:
+            item.set_sensitive(available)
+
+    def message(text: str) -> None:
+        feedback.set_title(text)
+        feedback.set_visible(bool(text))
+
+    def clear_rows() -> None:
+        for item in rows:
+            group.remove(item)
+        rows.clear()
+        names.clear()
+
+    def refresh() -> None:
+        nonlocal ready, list_request
+        list_request += 1
+        current = list_request
+        ready = False
+        controls()
+        notice.set_visible(True)
+        retry.set_visible(False)
+        notice.set_subtitle("")
+        if mounted is not True:
+            clear_rows()
+            notice.set_title("Unlock your vault to manage keys" if mounted is False else "Keyring unavailable")
+            return
+        notice.set_title("Loading keys…")
+
+        def listed(keys: list[tuple[str, str]] | None, _error: str | None) -> bool:
+            nonlocal ready
+            if current != list_request:
+                return False
+            clear_rows()
+            ready = keys is not None
+            if keys is None:
+                notice.set_title("Could not load your keys.")
+                retry.set_visible(True)
+            elif not keys:
+                notice.set_title("No keys yet")
+                notice.set_subtitle("Add API tokens, webhook secrets, or other credentials you use in automations.")
+            else:
+                notice.set_visible(False)
+                for name, about in keys:
+                    item = Adw.ActionRow(title=name, subtitle=about.strip() or "Stored in encrypted vault • Write-only",
+                                         use_markup=False, selectable=False)
+                    item.add_prefix(_icon(Gtk, ICON))
+                    replace = Gtk.Button(label="Replace…", valign=Gtk.Align.CENTER)
+                    delete = Gtk.Button(label="Delete", valign=Gtk.Align.CENTER)
+                    delete.add_css_class("destructive-action")
+                    replace.connect("clicked", edit_key, (name, about))
+                    delete.connect("clicked", confirm_delete, name)
+                    item.add_suffix(replace)
+                    item.add_suffix(delete)
+                    group.add(item)
+                    rows.append(item)
+                    names.add(name)
+            controls()
+            return False
+
+        _common._background(GLib, list_keys, listed)
+
+    def submit_change(work: Callable[[], str], pending: str, fallback: str) -> None:
+        nonlocal busy
+        busy = True
+        controls()
+        message(pending)
+
+        def finished(result: str | None, _error: str | None) -> bool:
+            nonlocal busy
+            busy = False
+            message(result or fallback)
+            if page.get_mapped():
+                refresh()
+            return False
+
+        _common._background(GLib, work, finished)
+
+    def can_edit() -> bool:
+        return mounted is True and ready and not busy and page.get_mapped()
+
+    def edit_key(_button: Any, key: tuple[str, str] | None = None) -> None:
+        nonlocal active_dialog
+        if not can_edit() or active_dialog is not None:
+            return
+        dialog, content = _form_dialog(Adw, Gtk, "Add Key" if key is None else "Replace Key")
+        fields = Adw.PreferencesGroup(title="Key details", description=(
+            "Use 1–64 letters (A–Z), digits, or underscores for Name, for example OPENAI_API_KEY. "
+            if key is None else "The name stays the same. Saving replaces the old secret value. "
+        ) + "About is optional: what is this key for? Saved secret values can’t be viewed again here.")
+        name_row = Adw.EntryRow(title="Name", editable=key is None)
+        about_row = Adw.EntryRow(title="About")
+        for entry in (name_row, about_row):
+            # Undo must not restore a secret accidentally pasted into metadata.
+            entry.get_delegate().set_enable_undo(False)
+        if key is not None:
+            name_row.set_text(key[0])
+            about_row.set_text(key[1])
+        value_row = _password_row(Adw, Gtk, "Secret Value")
+        for entry in (name_row, about_row, value_row):
+            fields.add(entry)
+        content.append(fields)
+        error_label = Gtk.Label(xalign=0, wrap=True, visible=False)
+        content.append(error_label)
+        save = _form_actions(Gtk, dialog, content, "Save Key")
+
+        def clear_fields(_dialog: Any) -> None:
+            value_row.set_text("")
+            about_row.set_text("")
+            if key is None:
+                name_row.set_text("")
+
+        def closed(_dialog: Any) -> None:
+            nonlocal active_dialog
+            clear_fields(dialog)
+            active_dialog = None
+
+        def save_key(_widget: Any) -> None:
+            if active_dialog is not dialog or not can_edit():
+                return
+            value = value_row.get_text()
+            value_row.set_text("")
+            name = name_row.get_text() if key is None else key[0]
+            about = about_row.get_text()
+            error = _put_error(name, about, value)
+            if error:
+                if key is None and value and value in name:
+                    name_row.set_text("")
+                if value and value in about:
+                    about_row.set_text("")
+            elif key is None and name in names:
+                error = "That name is already in use. Choose Replace on the existing key to update it."
+            if error:
+                error_label.set_text(error)
+                error_label.set_visible(True)
+                return
+            clear_fields(dialog)
+            dialog.close()
+            submit_change(partial(put_key, name, about, value, page), "Saving key…", _SAVE_UNCONFIRMED)
+
+        save.connect("clicked", save_key)
+        value_row.connect("entry-activated", save_key)
+        dialog.connect("closed", closed)
+        dialog.connect("unmap", clear_fields)
+        active_dialog = dialog
+        dialog.present(page)
+        (name_row if key is None else value_row).get_delegate().grab_focus()
+
+    def confirm_delete(_button: Any, name: str) -> None:
+        nonlocal active_dialog
+        if not can_edit() or active_dialog is not None:
+            return
+        dialog = Adw.AlertDialog(heading=f"Delete {name}?", body=(
+            "Its secret value will be permanently erased from your encrypted vault. "
+            "Scripts that use this key will stop working until you save a new value under the same name."
+        ))
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("delete", "Delete")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        active_dialog = dialog
+
+        def responded(_dialog: Any, response: str) -> None:
+            nonlocal active_dialog
+            active_dialog = None
+            if response == "delete" and can_edit():
+                submit_change(partial(delete_key, name, page), "Deleting key…", _DELETE_UNCONFIRMED)
+
+        dialog.connect("response", responded)
+        dialog.present(page)
+
+    def invalidate() -> None:
+        nonlocal list_request, ready
+        list_request += 1
+        ready = False
+        controls()
+        if active_dialog is not None:
+            active_dialog.close()
+
+    def vault_loaded(state: bool | None) -> None:
+        nonlocal mounted
+        if not page.get_mapped():
+            return
+        mounted = state
+        if state is not True:
+            invalidate()
+        if not busy:
+            refresh()
+
+    def unmapped(_page: Any) -> None:
+        nonlocal mounted
+        mounted = None
+        invalidate()
+
+    add.connect("clicked", edit_key)
+    retry.connect("clicked", lambda _button: refresh())
+    page.connect("unmap", unmapped)
+    return vault_loaded
 
 
 def build_widget() -> Any:
@@ -431,145 +769,13 @@ def build_widget() -> Any:
     from gi.repository import Adw, GLib, Gtk
 
     page = _common._page(Adw, PLUG)
-    listing = _common._group(Adw, page, "Your keys")
-    editor = _common._group(Adw, page, "Add or replace a key")
-    notice = Adw.ActionRow(use_markup=False, activatable=False, selectable=False)
-    retry = Gtk.Button(label="Retry", valign=Gtk.Align.CENTER, visible=False)
-    notice.add_suffix(retry)
-    listing.add(notice)
-    rows: list[Any] = []
-    busy = False
-
-    name_row = Adw.EntryRow(title="Name")
-    about_row = Adw.EntryRow(title="About")
-    # A submit can scrub these fields if the value was accidentally pasted
-    # into them. Do not let Undo restore what was scrubbed.
-    for entry in (name_row, about_row):
-        entry.get_delegate().set_enable_undo(False)
-    value_row = _password_row(Adw, Gtk, "Value")
-    value_entry = value_row.get_delegate()
-    save = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
-    save.add_css_class("suggested-action")
-    value_row.add_suffix(save)
-    status = Adw.ActionRow(visible=False, use_markup=False, activatable=False, selectable=False)
-    for row in (name_row, about_row, value_row, status):
-        editor.add(row)
-    _add_admin_password_group(Adw, GLib, Gtk, page)
-    refresh_vault = _add_vault_auto_unlock_group(Adw, GLib, Gtk, page)
-
-    def show_status(message: str) -> None:
-        status.set_title(message)
-        status.set_visible(bool(message))
-
-    def set_busy(active: bool) -> None:
-        nonlocal busy
-        busy = active
-        save.set_sensitive(not active)
-        for row in rows:
-            row.set_sensitive(not active)
-        for entry in (name_row, about_row, value_row):
-            entry.set_editable(not active)
-
-    def refresh() -> None:
-        set_busy(True)
-        notice.set_title("Loading keys…")
-        notice.set_subtitle("")
-        notice.set_visible(True)
-        retry.set_visible(False)
-
-        def listed(keys: list[tuple[str, str]] | None, _error: str | None) -> bool:
-            for row in rows:
-                listing.remove(row)
-            rows.clear()
-            if keys is None:
-                notice.set_title("Could not load your keys.")
-                retry.set_visible(True)
-            elif not keys:
-                notice.set_title("No keys yet")
-                notice.set_subtitle("Add keys for your scripts.")
-            else:
-                notice.set_visible(False)
-                for name, about in keys:
-                    row = Adw.ActionRow(use_markup=False, selectable=False)
-                    row.set_title(name)
-                    row.set_subtitle(about)
-                    replace = Gtk.Button(label="Replace", valign=Gtk.Align.CENTER)
-                    delete = Gtk.Button(label="Delete", valign=Gtk.Align.CENTER)
-                    replace.connect("clicked", replace_key, name, about)
-                    delete.connect("clicked", confirm_delete, name)
-                    row.add_suffix(replace)
-                    row.add_suffix(delete)
-                    listing.add(row)
-                    rows.append(row)
-            set_busy(False)
-            return False
-
-        _common._background(GLib, list_keys, listed)
-
-    def change(work: Callable[[], str], pending: str, fallback: str) -> None:
-        set_busy(True)
-        show_status(pending)
-
-        def finished(message: str | None, _error: str | None) -> bool:
-            show_status(message or fallback)
-            if page.get_mapped():
-                refresh()
-            else:
-                set_busy(False)
-            return False
-
-        _common._background(GLib, work, finished)
-
-    def submit(_widget: Any) -> None:
-        if busy:
-            return
-        value = value_row.get_text()
-        value_row.set_text("")
-        name, about = name_row.get_text(), about_row.get_text()
-        error = _put_error(name, about, value)
-        if error:
-            if value and value in name:
-                name_row.set_text("")
-            if value and value in about:
-                about_row.set_text("")
-            show_status(error)
-            return
-        change(lambda: put_key(name, about, value, page), "Saving…", _SAVE_UNCONFIRMED)
-
-    def replace_key(_button: Any, name: str, about: str) -> None:
-        if not busy:
-            value_row.set_text("")
-            name_row.set_text(name)
-            about_row.set_text(about)
-            show_status("")
-            value_entry.grab_focus()
-
-    def confirm_delete(_button: Any, name: str) -> None:
-        if busy or not page.get_mapped():
-            return
-        dialog = Adw.AlertDialog(heading=f"Delete {name}?",
-                                 body="Scripts will no longer be able to read this key.")
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("delete", "Delete")
-        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-
-        def responded(_dialog: Any, response: str) -> None:
-            if response == "delete" and not busy and page.get_mapped():
-                change(lambda: delete_key(name, page), "Deleting…", _DELETE_UNCONFIRMED)
-
-        dialog.connect("response", responded)
-        dialog.present(page)
-
-    def reload_keys(_widget: Any) -> None:
-        refresh_vault()
-        if not busy:
-            refresh()
-
-    retry.connect("clicked", reload_keys)
-    page.connect("map", reload_keys)
-    page.connect("unmap", lambda _page: value_row.set_text(""))
-    save.connect("clicked", submit)
-    value_row.connect("entry-activated", submit)
+    vault = _common._group(Adw, page, "Encrypted Vault")
+    vault.set_description(
+        "This device keeps an encrypted vault on its drive to protect your keys and credentials. "
+        "The same password signs you in as the owner and opens the vault."
+    )
+    vault_loaded = _add_keyring(Adw, GLib, Gtk, page)
+    refresh = _add_vault_rows(Adw, GLib, Gtk, page, vault, vault_loaded)
+    _add_admin_password_row(Adw, GLib, Gtk, page, vault)
+    page.connect("map", refresh)
     return page
