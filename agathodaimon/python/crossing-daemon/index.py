@@ -12,6 +12,8 @@ from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace
 
 UNIT_NAME = "agathodaimon-crossing-daemon.service"
+DEFAULT_SOCKET = '/run/agathodaimon-crossing/agathodaimon-crossing.sock'
+LEGACY_SOCKET = '/run/caduceus/agathodaimon-crossing.sock'
 UNIT = """[Unit]
 Description=Agathodaimon warm crossing daemon
 
@@ -20,7 +22,11 @@ Type=simple
 ExecStart=/usr/local/sbin/agathodaimon/cli.py python/crossing-daemon
 StandardInput=data
 StandardInputText={"payload":{}}
+RuntimeDirectory=agathodaimon-crossing
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
 Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
@@ -35,6 +41,8 @@ def unit_change(directory: Path, remove: bool, plan: bool) -> dict:
     result = {'ok': True, 'operation': 'remove' if remove else 'install',
               'unit': str(target), 'planned': plan, 'commands': [command]}
     if plan:
+        if not remove:
+            result['unit_text'] = UNIT
         return result
     directory.mkdir(parents=True, exist_ok=True)
     if remove:
@@ -51,7 +59,7 @@ def main(argv=None) -> int:
         print(json.dumps({'ok': False, 'error': 'owner-only-management'}, separators=(',', ':')))
         return 1
     parser = argparse.ArgumentParser(prog='agathodaimon-crossing-daemon')
-    parser.add_argument('--socket', default='/run/caduceus/agathodaimon-crossing.sock')
+    parser.add_argument('--socket', default=DEFAULT_SOCKET)
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument('--install', action='store_true')
     choice.add_argument('--remove', action='store_true')
@@ -75,7 +83,7 @@ def main(argv=None) -> int:
         result = unit_change(directory, args.remove, args.plan)
         print(json.dumps(result, separators=(',', ':')))
         return 0 if result['ok'] else 1
-    if os.geteuid() != 0 and args.socket == '/run/caduceus/agathodaimon-crossing.sock':
+    if os.geteuid() != 0 and args.socket in (DEFAULT_SOCKET, LEGACY_SOCKET):
         print('crossing daemon requires root for the production socket', file=sys.stderr)
         return 1
     try:
