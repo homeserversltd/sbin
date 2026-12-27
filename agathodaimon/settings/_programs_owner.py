@@ -1,11 +1,13 @@
 """GIO discovery helper; invoked in the owner's session with JSON on stdin."""
 import json
+import os
 import sys
+from pathlib import Path
 
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio
+from gi.repository import Gio, GLib
 
 
 def icon(app):
@@ -41,8 +43,34 @@ def fits(app, category):
     info = desktop(app)
     if not info:
         return False
-    categories = (info.get_categories() or "").split(";")
-    return not category or category in categories or info.get_string("X-Homeserver-Staff") == "default-apps"
+    return not category or has_category(info, category) or info.get_string("X-Homeserver-Staff") == "default-apps"
+
+
+def has_category(info, category):
+    return category in (info.get_categories() or "").split(";")
+
+
+def explicitly_listed(app, kind, line):
+    desktop_id = app.get_id()
+    if desktop_id in line:
+        return True
+    # GIO supplies the effective app. Check exact defaults in its XDG search
+    # locations only to distinguish an explicit choice from MIME inheritance.
+    desktops = [name.lower() for name in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")
+                if name and "/" not in name]
+    names = [f"{name}-mimeapps.list" for name in desktops] + ["mimeapps.list"]
+    dirs = [Path(path) for path in (GLib.get_user_config_dir(), *GLib.get_system_config_dirs())]
+    dirs += [Path(path) / "applications" for path in (GLib.get_user_data_dir(), *GLib.get_system_data_dirs())]
+    for directory in dirs:
+        for name in names:
+            config = GLib.KeyFile.new()
+            try:
+                config.load_from_file(str(directory / name), GLib.KeyFileFlags.NONE)
+                if desktop_id in config.get_string_list("Default Applications", kind):
+                    return True
+            except GLib.Error:
+                continue
+    return False
 
 
 def current(kind):
@@ -58,6 +86,24 @@ def read_rows(rows):
     for row, spec in rows.items():
         primary = spec["primary"]
         app = current(primary)
+        line = spec.get("line", [])
+        category = spec["category"]
+        if row == "calendar" and app:
+            if (primary not in (app.get_supported_types() or ()) and not has_category(app, category)
+                    and not explicitly_listed(app, primary, line)):
+                app = None
+        if row == "terminal":
+            candidates = [item for item in all_apps if item.should_show() and fits(item, category)]
+            if not line and not (app and explicitly_listed(app, primary, line)):
+                terminals = [item for item in candidates if has_category(item, category)]
+                if not terminals:
+                    terminals = [item for item in all_apps if has_category(item, category)]
+                preferred = {"kitty.desktop": 0, "org.kde.konsole.desktop": 1}
+                app = min(terminals, default=None, key=lambda item: (
+                    preferred.get(item.get_id(), 2), item.get_display_name().casefold(), item.get_id()))
+        else:
+            candidates = [item for item in Gio.AppInfo.get_recommended_for_type(primary)
+                          if fits(item, category)]
         app_id = app.get_id() if app else None
         kinds = spec["kinds"]
         if kinds is None:
@@ -67,11 +113,6 @@ def read_rows(rows):
         supported = set(app.get_supported_types() or ()) if app else set()
         differs = sum(1 for kind in kinds if kind != primary and kind in supported
                       and (lambda other: (other.get_id() if other else None) != app_id)(current(kind)))
-        if row == "terminal":
-            candidates = [item for item in all_apps if item.should_show() and fits(item, spec["category"])]
-        else:
-            candidates = [item for item in Gio.AppInfo.get_recommended_for_type(primary)
-                          if fits(item, spec["category"])]
         if app and all(candidate.get_id() != app_id for candidate in candidates):
             candidates.append(app)
         options = []
@@ -81,10 +122,9 @@ def read_rows(rows):
             if not item["value"] or not item["label"] or item["value"] in seen:
                 continue
             seen.add(item["value"])
-            item["fit"] = fits(candidate, spec["category"])
+            item["fit"] = fits(candidate, category)
             options.append(item)
         options.sort(key=lambda item: (not item["fit"], item["label"].casefold(), item["value"]))
-        line = spec.get("line", [])
         own = None
         fallen = None
         if len(line) >= 2:

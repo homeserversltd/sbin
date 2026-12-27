@@ -20,7 +20,7 @@ SPECS = [
     for field, title, sheet, none in (
         ("browser", "Web browser", "Open web links with…", "No web browser is installed yet"),
         ("mail", "Mail", "Open mail links with…", "No mail program is installed yet"),
-        ("calendar", "Calendar", "Open calendar files with…", "No calendar program is installed yet"),
+        ("calendar", "Calendar", "Open calendar files with…", "No calendar program selected"),
         ("music", "Music", "Play music with…", "No music player is installed yet"),
         ("video", "Video", "Play videos with…", "No video player is installed yet"),
         ("photos", "Photos", "Open photos with…", "No photo viewer is installed yet"),

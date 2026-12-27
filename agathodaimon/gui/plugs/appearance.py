@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from . import manual
-from ._common import build_settings_widget
+from ._settings_controller import SettingsWidgetController
 
 PLUG = {
     "id": "appearance",
@@ -20,13 +21,11 @@ DESKTOP_SPECS = [
         "title": "Color scheme",
         "kind": "combo",
         "options": [{"value": "light", "label": "Light"}, {"value": "dark", "label": "Dark"}],
-        "info": "Switches apps between light and dark. Most apps follow it at once; a few older apps may not.",
     },
     {
         "field": "theme",
         "title": "Theme",
         "kind": "choice",
-        "info": "Changes the colors used across the desktop and its apps.",
     },
     {
         "field": "wallpaper",
@@ -34,7 +33,6 @@ DESKTOP_SPECS = [
         "kind": "choice",
         "absent": "Default",
         "allow_none": True,
-        "info": "The picture behind your windows. Choose an installed image or add one to the folder below.",
     },
 ]
 
@@ -43,13 +41,11 @@ PERSONALIZATION_SPECS = [
         "field": "icon_theme",
         "title": "Icon theme",
         "kind": "choice",
-        "info": "Changes the set of icons apps and menus use. It doesn't change the look of windows or buttons.",
     },
     {
         "field": "cursor_theme",
         "title": "Cursor theme",
         "kind": "choice",
-        "info": "Changes how the mouse pointer looks. Nothing else.",
     },
     {
         "field": "cursor_size",
@@ -59,7 +55,6 @@ PERSONALIZATION_SPECS = [
         "maximum": 96,
         "marks": [24, 30, 36, 48, 72, 96],
         "snap": True,
-        "info": "How big the mouse pointer is, everywhere on the screen.",
     },
     {
         "field": "text_scale",
@@ -69,13 +64,12 @@ PERSONALIZATION_SPECS = [
         "maximum": 3,
         "step": 0.05,
         "digits": 2,
-        "info": "Makes text bigger or smaller, including in apps that choose their own font. Buttons, icons and spacing stay the same size. This is the one most people want.",
+        "subtitle": "Scales text across apps",
     },
     {
         "field": "font",
         "title": "Interface font",
         "kind": "choice",
-        "info": "The typeface used for menus, labels and buttons. Apps that pick their own font keep theirs.",
     },
     {
         "field": "font_size",
@@ -83,19 +77,9 @@ PERSONALIZATION_SPECS = [
         "kind": "spin",
         "minimum": 6,
         "maximum": 72,
-        "info": "The size of that interface font only. Apps that set their own text size may not follow it; to make text bigger, use Text size.",
+        "subtitle": "Menus, labels, and buttons only",
     },
 ]
-
-
-def _drop_in_hint(paths: object) -> str:
-    supplied = paths if isinstance(paths, dict) else {}
-    themes = supplied.get("themes") or "~/.local/share/homeserver/themes"
-    wallpapers = supplied.get("wallpapers") or "~/Pictures/Wallpapers"
-    return (
-        f"Theme packs (.json): {themes}\n"
-        f"Wallpaper images (.png, .jpg, .jpeg, .webp): {wallpapers}"
-    )
 
 
 def build_widget():
@@ -107,14 +91,44 @@ def build_widget():
 
     page = Adw.PreferencesPage(title=PLUG["title"], icon_name=PLUG["icon"])
     group = Adw.PreferencesGroup()
-    hint_row = Adw.ActionRow(
-        title="Drop-in folders",
-        subtitle=_drop_in_hint(None),
-        focusable=False,
-        activatable=False,
-        selectable=False,
-    )
-    group.add(hint_row)
+    folder_paths = {}
+
+    def add_folder_row(key, title, label, description, default_path):
+        row = Adw.ActionRow(title=title, subtitle=description)
+        button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+
+        def launched(_source, result):
+            try:
+                Gio.AppInfo.launch_default_for_uri_finish(result)
+            except GLib.Error:
+                row.set_subtitle("Could not open this folder in your file manager.")
+
+        def open_folder(button):
+            folder = Path(folder_paths.get(key) or default_path)
+            try:
+                folder = folder.expanduser()
+                uri = folder.as_uri()
+                folder.mkdir(parents=True, exist_ok=True)
+            except (OSError, RuntimeError, ValueError):
+                row.set_subtitle("Could not create or access this folder.")
+                return
+            row.set_subtitle(description)
+            try:
+                Gio.AppInfo.launch_default_for_uri_async(
+                    uri, button.get_display().get_app_launch_context(), None, launched
+                )
+            except GLib.Error:
+                row.set_subtitle("Could not open this folder in your file manager.")
+
+        button.connect("clicked", open_folder)
+        row.add_suffix(button)
+        row.set_activatable_widget(button)
+        group.add(row)
+
+    add_folder_row("themes", "Custom themes", "Open themes folder",
+                   "Add theme packs (.json) here.", "~/.local/share/homeserver/themes")
+    add_folder_row("wallpapers", "Wallpapers", "Open wallpapers folder",
+                   "Add wallpaper images here.", "~/Pictures/Wallpapers")
 
     guide_description = "Learn how to create drop-in themes and add wallpapers."
     guide_row = Adw.ActionRow(title="Custom themes guide", subtitle=guide_description)
@@ -171,9 +185,13 @@ def build_widget():
     guide_button.connect("clicked", clicked)
 
     def on_read(receipt: dict) -> None:
-        hint_row.set_subtitle(_drop_in_hint(receipt.get("drop_in_paths")))
+        paths = receipt.get("drop_in_paths")
+        folder_paths.clear()
+        if isinstance(paths, dict):
+            folder_paths.update((key, path) for key, path in paths.items() if isinstance(path, str))
 
-    build_settings_widget(
+    controller = SettingsWidgetController()
+    controller.build(
         PLUG,
         "appearance",
         "Desktop",
@@ -181,5 +199,8 @@ def build_widget():
         page=page,
         on_read=on_read,
     )
+    for spec in PERSONALIZATION_SPECS:
+        if "subtitle" in spec:
+            controller.rows[spec["field"]].set_subtitle(spec["subtitle"])
     page.add(group)
     return page
