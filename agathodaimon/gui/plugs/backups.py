@@ -8,6 +8,8 @@ from http.client import HTTPException
 from typing import Any, Callable, TypeGuard
 
 from agathodaimon._envelope import wipe_bytes
+from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon.carapace import normalize_profile
 
 from . import _common, notifications
 from ._attendance import GATE, PIN_REFUSALS
@@ -24,11 +26,9 @@ LIST_DOOR = "/api/v1/storage/backup/local-folders/list"
 PUSH_DOOR = "/api/v1/storage/backup/box-sync/push"
 LINK_DOOR = "/api/v1/storage/backup/box-sync/link"
 LAST_COPY_DOOR = "/api/v1/storage/backup/box-sync/last-copy"
-EXPLAIN = ("Keep a copy of folders from this box on your HomeServer. To keep an extra copy of "
-           "HomeServer backups here, plug in a USB drive and pair it from your HomeServer's Backups tab.")
 _COPY_UNCONFIRMED = "Could not confirm the copy. Try again."
 _HOME_UNPROVEN = "Could not reach HomeServer. Check that it is on, then try again."
-_LINK_UNCONFIRMED = "Could not link this box to your HomeServer. Try again."
+_LINK_UNCONFIRMED = "Could not link to your HomeServer. Try again."
 _LINK_REQUIRED = ("box-sync-credential-unavailable", "box-sync-peer-unknown")
 _HOME = "/home/owner"
 _MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}\Z")
@@ -36,6 +36,15 @@ _DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]{1,128}\Z")
 _RECORD_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}"
                         r"(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|\+00:00)")
 _FolderSelection = tuple[dict[str, str], bool | None, str | None]
+
+
+def _device_noun() -> str:
+    try:
+        profile = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8")).get("profile")
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return "this device"
+    return {"hometv": "this TV", "homesi": "this HomeSI", "homeserver": "this HomeServer"}.get(
+        normalize_profile(profile) if isinstance(profile, str) else "", "this device")
 
 
 def _size(value: Any) -> str:
@@ -60,7 +69,7 @@ def project_drive(card: dict[str, Any]) -> dict[str, Any]:
             last_copy = None
         else:
             if copied_at is None:
-                last_copy = "No copy from your HomeServer on this box's record."
+                last_copy = "No copies from your HomeServer recorded yet."
             else:
                 word = {"ok": "done", "failed": "did not finish", "refused": "refused"}[entry["outcome"]]
                 last_copy = f"{copied_at} · {word}"
@@ -143,15 +152,16 @@ def read_model() -> dict[str, Any]:
 def _refusal(receipt: dict[str, Any]) -> str:
     if _common._refusal_signal(receipt) in PIN_REFUSALS:
         return "Admin Mode needs to be renewed. Press Yes to try pairing again."
+    device = _device_noun()
     return {
-        "backup-pair-drive-absent": "Plug a backup drive into this box, then try again.",
+        "backup-pair-drive-absent": f"Plug a backup drive into {device}, then try again.",
         "backup-pair-drive-choice-required": "Choose one of the available USB drives and try again.",
         "backup-pair-drive-needs-format": "This drive needs formatting before it can hold backups.",
         "nas-drive-not-blank": "This drive has files and must be erased before it can hold backups.",
         "nas-backup-too-small": "This drive is too small for your HomeServer's files.",
-        "backup-pair-ask-not-standing": "Your HomeServer is no longer asking this box to hold a drive.",
-        "backup-pair-already-accepted": "This box is already paired with your HomeServer.",
-        "mirror-home-unproven": "This box cannot confirm your HomeServer. Check your connection and try again.",
+        "backup-pair-ask-not-standing": f"Your HomeServer is no longer asking {device} to hold a drive.",
+        "backup-pair-already-accepted": f"Your HomeServer is already paired with {device}.",
+        "mirror-home-unproven": "Could not confirm your HomeServer. Check your connection and try again.",
         "nas-prefire-unavailable": "The drive could not be checked. Try again.",
         "agathodaimon-nas-device-mounted": "That drive is in use. Choose another drive.",
     }.get(_common._refusal_signal(receipt), "The backup drive could not be paired. Try again.")
@@ -284,19 +294,19 @@ def _typed_folder(receipt: Any) -> tuple[str | None, str | None, str]:
     root = receipt.get("root")
     if signal == "agathodaimon-backup-local-folders-path-invalid" and _absolute_folder(root):
         return None, None, f"That path cannot be copied. Type a full path inside {root}, with no hidden folders in it."
+    if signal == "agathodaimon-backup-local-folders-root-absent":
+        return None, None, f"There is no owner folder to copy from on {_device_noun()}."
     return None, None, {
         "agathodaimon-backup-local-folders-path-unavailable": "No folder was found at that path.",
         "agathodaimon-backup-local-folders-symlink": "That folder is a link, so it cannot be copied.",
         "agathodaimon-backup-local-folders-cross-device": "That folder is on another disk, so it cannot be copied.",
-        "agathodaimon-backup-local-folders-root-absent": "This box has no owner folder to copy from.",
     }.get(signal, fallback)
 
 
 def _copy_status(receipt: dict[str, Any], *, fallback: str = _COPY_UNCONFIRMED) -> str:
     signal = _common._refusal_signal(receipt)
     if signal == "box-sync-peer-unknown":
-        return ("Your HomeServer does not know this box yet. On your HomeServer, "
-                "open Backups and add this box.")
+        return f"On your HomeServer, open Backups and add {_device_noun()} before copying folders."
     if _backup_receipt_ok(receipt, PUSH_DOOR):
         if receipt.get("outcome") == "ok" and not signal:
             return "Folders copied to HomeServer."
@@ -435,7 +445,7 @@ def _record_rows(receipt: dict[str, Any]) -> list[tuple[str, str]] | None:
         tried_at = _record_time(last_try, ("ok", "failed", "refused"))
     except (KeyError, ValueError):
         return None
-    rows = [("Last copied", copied_at or "No copy on this box's record.")]
+    rows = [("Last copied", copied_at or "No copies recorded yet.")]
     if tried_at is not None and last_try["outcome"] != "ok":
         reason = _copy_status({"firstMissingSignal": last_try["signal"]}, fallback="The copy did not go through.")
         rows.append(("Not copied since", f"{tried_at}\n{reason}"))
@@ -456,6 +466,7 @@ def _info_button(Gtk: Any, label: str, text: str) -> Any:
 def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: dict[str, str],
                             prompt_pin: Callable[[], str | None],
                             on_saved: Callable[[_FolderSelection], None], on_closed: Callable[[], None]) -> Any:
+    device = _device_noun()
     dialog = Adw.Dialog(title="Choose folders", content_width=560, content_height=560)
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18,
                    margin_bottom=12, margin_start=18, margin_end=18)
@@ -556,7 +567,7 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
         if rows is None:
             list_note.set_text("Could not list folders. Close and reopen to try again.")
         elif not rows:
-            list_note.set_text("None of the usual folders were found on this box. Type a full path below.")
+            list_note.set_text(f"None of the usual folders were found on {device}. Type a full path below.")
         else:
             list_note.set_visible(False)
             for key, full_path in rows:
@@ -588,7 +599,7 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
                 elif check is not None:
                     message = "That folder is on the list above and is now ticked."
                 else:
-                    message = "That folder is on this box and is now chosen."
+                    message = f"That folder is on {device} and is now chosen."
                 draft[key] = full_path
                 if check is not None:
                     check.set_active(True)
@@ -652,10 +663,11 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
 
 def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button: Any,
                         prompt_pin: Callable[[], str | None]) -> None:
+    device = _device_noun()
     group = Adw.PreferencesGroup(title="Folders copied to your HomeServer")
     group.set_header_suffix(_info_button(
         Gtk, "About folders copied to your HomeServer",
-        "The folders of this box that are kept on your HomeServer. A copy only adds files, "
+        f"Keep a copy of folders from {device} on your HomeServer. A copy only adds files, "
         "so nothing already on your HomeServer is removed. Choose folders sets which ones are copied, "
         "and Copy to HomeServer now sends them at once."))
     page.add(group)
@@ -678,7 +690,7 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
     summary.add_css_class("dim-label")
     box.append(summary)
     record_list = boxed_list()
-    record_error = Gtk.Label(label="This box's record of copies could not be read right now. Refresh and try again.",
+    record_error = Gtk.Label(label="Could not read the copy history. Refresh and try again.",
                              xalign=0, wrap=True, visible=False)
     record_error.add_css_class("dim-label")
     box.append(record_error)
@@ -807,7 +819,7 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18,
                           margin_bottom=18, margin_start=18, margin_end=18)
         dialog.set_child(content)
-        content.append(Gtk.Label(label="Enter your HomeServer PIN to allow this box to copy folders to your HomeServer.",
+        content.append(Gtk.Label(label=f"Enter your HomeServer PIN to allow {device} to copy folders to your HomeServer.",
                                  xalign=0, wrap=True))
         entry = Gtk.PasswordEntry(placeholder_text="HomeServer PIN", show_peek_icon=False)
         entry.update_property([Gtk.AccessibleProperty.LABEL], ["HomeServer PIN"])
@@ -848,7 +860,7 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
                 relink_required = message != ""
                 if message == "":
                     linked = True
-                    copy_status.set_text("This box is linked to your HomeServer.")
+                    copy_status.set_text(f"Your HomeServer is now linked to {device}.")
                     copy_status.set_visible(True)
                     copy_numbers.set_visible(False)
                     if folder_dialog is dialog:
@@ -923,25 +935,20 @@ def build_widget() -> Any:
     gi.require_version("Adw", "1")
     from gi.repository import Adw, GLib, Gtk
 
+    device = _device_noun()
     page = _common._page(Adw, PLUG)
-    group = Adw.PreferencesGroup(title="USB drive in this box")
+    group = Adw.PreferencesGroup(title=f"USB drive in {device}")
     group.set_header_suffix(_info_button(
-        Gtk, "About the USB drive in this box",
-        "The backup drive that your HomeServer fills with a full copy. Your HomeServer copies to it, "
-        "and this box only shows what is on it. Plug a drive into this box, then add this box "
-        "from your HomeServer's Backups tab."))
+        Gtk, f"About the USB drive in {device}",
+        f"Your HomeServer keeps an extra copy of its backups on this drive. Plug a USB drive into {device}, "
+        f"then open Backups on your HomeServer and add {device}. Press Yes here when the request appears."))
     listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
     listing.add_css_class("boxed-list")
     group.add(listing)
     notice = Gtk.Label(label="", xalign=0, wrap=True)
     group.add(notice)
     refresh_button = Gtk.Button(label="Refresh")
-    info = Gtk.MenuButton(label="ⓘ", tooltip_text="About backups")
-    popover = Gtk.Popover()
-    popover.set_child(Gtk.Label(label=EXPLAIN, wrap=True, max_width_chars=42,
-                               margin_top=12, margin_bottom=12, margin_start=12, margin_end=12))
-    info.set_popover(popover)
-    page.header_buttons = (info, refresh_button)
+    page.header_buttons = (refresh_button,)
     state = {"alive": False, "busy": False, "generation": 0, "dialog": None}
 
     def dialog_wait(make_dialog: Callable[[Callable[[Any], None]], None]) -> Any:
@@ -1066,7 +1073,7 @@ def build_widget() -> Any:
                 plug_subtitle = f"Seen\n{candidates}"
             else:
                 plug_subtitle = drive["message"]
-            plug_step = row("Plug a USB drive into this box.", plug_subtitle)
+            plug_step = row(f"1. Plug a USB drive into {device}", plug_subtitle)
             if seen:
                 add_tick(plug_step, "Seen")
                 for candidate in drive["drives"]:
@@ -1078,10 +1085,10 @@ def build_widget() -> Any:
                         button.connect("clicked", lambda control, device=candidate["device"]: unlock(device, control))
 
             asked = bool(model["asks"])
-            add_step = row("On your HomeServer, open Backups and add this box.", "Asked" if asked else "")
+            add_step = row(f"2. On your HomeServer, open Backups and add {device}", "Asked" if asked else "")
             if asked:
                 add_tick(add_step, "Asked")
-            row("Press Yes here when it asks.")
+            row("3. Press Yes here when it asks")
         else:
             row(drive["message"])
         if model["ask_message"]:
