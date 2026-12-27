@@ -66,7 +66,13 @@ def _tailnet_name() -> str:
         raise ValueError("agathodaimon-portal-tailnet-name-unavailable") from None
 
 
-HESTIA_HTTP = """map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+HESTIA_HTTP = r"""map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+map $http_origin $hestia_cors_origin {
+    default "";
+    ~^https://([a-z0-9-]+\.)?home\.arpa$ $http_origin;
+    ~^https://[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:[0-9]+)?$ $http_origin;
+}
 """
 HESTIA_TLS = """ssl_protocols TLSv1.2 TLSv1.3;
 ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:X25519:secp384r1;

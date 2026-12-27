@@ -26,6 +26,7 @@ from agathodaimon.lib.house_ca._core import (
     CSR_MAX_BYTES, _fingerprint, _generation, _not_after, _profile, _reload_nginx, _run, cert_dir,
     house_ca_lock,
 )
+from agathodaimon.lib.house_ca._nginx import _render_hestia_tls
 
 
 _CHILD_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
@@ -275,6 +276,7 @@ _CHILD_SITE_HEADER = re.compile(
     r"[ \t]*server_name[ \t]+[^;{}\n]+;[ \t]*\n"
 )
 _CHILD_SITE_BODY = "    # Hestia child HTTPS: retained site directives follow\n"
+_CHILD_TLS_SNIPPET = "etc/nginx/snippets/hestia/tls.conf"
 
 
 def _child_site(names: list[str], address: str, fullchain: Path, key: Path, *, role: str) -> tuple[Path, bytes] | None:
@@ -311,7 +313,8 @@ def _child_site(names: list[str], address: str, fullchain: Path, key: Path, *, r
     listeners = "".join("    listen " + ("[::]:" if "[::]:80" in line else "") + "443 ssl;\n"
                         for line in header["listeners"].splitlines())
     https = ("server {\n" + listeners + names_line + f"    ssl_certificate {fullchain};\n"
-             f"    ssl_certificate_key {key};\n" + _CHILD_SITE_BODY + body)
+             f"    ssl_certificate_key {key};\n    http2 on;\n"
+             f"    include {root / _CHILD_TLS_SNIPPET};\n" + _CHILD_SITE_BODY + body)
     return site, (header["preamble"] + redirect + https).encode()
 
 
@@ -380,6 +383,12 @@ def install_child_sub_ca_and_leaf(fqdn: str, lan_ip: str, sub_ca_pem: str, ca_pe
                      (key, staged_key.read_bytes(), 0o600), (leaf, leaf_pem, 0o644),
                      (fullchain, leaf_pem + sub_pem.encode(), 0o644)]
         if site is not None:
+            root = runtime_root().resolve()
+            tls_snippet = root / _CHILD_TLS_SNIPPET
+            if not tls_snippet.parent.resolve().is_relative_to(root / "etc/nginx"):
+                raise Refusal("child-nginx-tls-snippet-outside-root")
+            tls_snippet.parent.mkdir(parents=True, exist_ok=True)
+            candidate.append((tls_snippet, _render_hestia_tls().encode(), 0o644))
             candidate.append((*site, 0o644))
         before = {path: _child_file_digest(path) for path, _, _ in candidate} if check_nginx else {}
         fingerprint, not_after = _fingerprint(staged_leaf), _not_after(staged_leaf)
