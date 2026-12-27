@@ -63,14 +63,15 @@ def _posted_label(value: str) -> str:
     return f"{local.strftime('%b')} {local.day}, {clock}"
 
 
-def _fold(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _fold(items: list[dict[str, Any]], *, gateway: bool) -> list[dict[str, Any]]:
     """Fold only rows with a known kind and body; keep newest row's fields."""
-    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    groups: dict[tuple[str, str, str, bool], dict[str, Any]] = {}
     folded = []
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     for item in sorted(items, key=lambda row: _posted_datetime(row["posted_at"]) or oldest, reverse=True):
         identity = item["mac"] or item["hostname"]
-        key = (item["kind"], identity.casefold(), item["state"])
+        # A newer read-only ask from the same sender must not hide the local Yes.
+        key = (item["kind"], identity.casefold(), item["state"], not gateway and bool(item.get("act")))
         if item["kind"] and identity and key in groups:
             groups[key]["count"] += 1
             continue
@@ -231,8 +232,13 @@ def _read_notifications_model() -> dict[str, Any]:
                     item["act"] = {"verb": "pair-yes", "label": _text(act.get("label")) or "Yes", "fields": {
                         "homeserver_mac": homeserver_mac, "main_size_bytes": size}}
             items.append(item)
-        count = sum(isinstance(item, dict) and item.get("state") == "pending" for item in values)
-        model.update(state="ready" if items else "empty", pending_count=count, notifications=_fold(items),
+        gateway = _is_gateway()
+        if gateway:
+            count = sum(isinstance(item, dict) and item.get("state") == "pending" for item in values)
+        else:
+            # Only pair requests already validated for this appliance are actionable here.
+            count = sum(bool(item.get("act")) for item in items)
+        model.update(state="ready" if items else "empty", pending_count=count, notifications=_fold(items, gateway=gateway),
                      message="" if items else "No household notifications.")
     except (OSError, HTTPException, ValueError, urllib.error.URLError):
         pass
@@ -492,11 +498,12 @@ def _watch(widget: Any, render: Callable[[dict[str, Any]], None]) -> Callable[..
 
 
 def build_indicator(activate: Callable[[], None]) -> tuple[Any, Callable[[dict[str, Any]], None]]:
-    from gi.repository import Gtk
+    from gi.repository import Gio, Gtk
 
     button = Gtk.Button(tooltip_text="Notifications")
     line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    line.append(Gtk.Image.new_from_icon_name(PLUG["icon"]))
+    icon = Gio.ThemedIcon.new_from_names((PLUG["icon"], "notifications-symbolic", "mail-unread-symbolic"))
+    line.append(Gtk.Image.new_from_gicon(icon))
     count = Gtk.Label(label="…")
     line.append(count)
     button.set_child(line)
@@ -548,7 +555,6 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
         status = Gtk.Label(xalign=1, wrap=True, visible=False, max_width_chars=24)
         status.add_css_class("dim-label")
         buttons = []
-        pair_buttons = []
 
         def finish(receipt: dict[str, Any] | None, error: str) -> bool:
             if receipt is not None and _receipt_ok(receipt):
@@ -558,8 +564,6 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
             status.set_text(error or _refusal(receipt or {}))
             status.set_visible(True)
             for button in buttons:
-                button.set_sensitive(gateway)
-            for button in pair_buttons:
                 button.set_sensitive(True)
             return False
 
@@ -582,23 +586,19 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
 
             threading.Thread(target=run, daemon=True).start()
 
-        for action in item["actions"]:
+        for action in item["actions"] if gateway else ():
             button = Gtk.Button(label=action["label"])
             if action["verb"] == "accept":
                 button.add_css_class("suggested-action")
             button.connect("clicked", act, action["verb"])
-            if not gateway:
-                button.set_sensitive(False)
-                button.set_tooltip_text(GATEWAY_INSTRUCTION)
             buttons.append(button)
             column.append(button)
-        if buttons and not gateway:
+        if item["actions"] and not gateway and not item.get("act"):
             status.set_text(GATEWAY_INSTRUCTION)
             status.set_visible(True)
         if item.get("act"):
             button = Gtk.Button(label=item["act"]["label"])
             button.connect("clicked", act, "pair-yes")
-            pair_buttons.append(button)
             buttons.append(button)
             column.append(button)
         column.append(status)

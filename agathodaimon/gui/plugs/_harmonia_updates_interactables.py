@@ -88,16 +88,16 @@ class UpdatesInteractables:
         identifier = item["id"]
         actions = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, spacing=8)
         if item["silenced"]:
-            button = self.Gtk.Button(label="Unsilence", valign=self.Gtk.Align.CENTER)
+            button = self.Gtk.Button(label="Ask Again", valign=self.Gtk.Align.CENTER)
             button.set_sensitive(identifier not in self.state.agree_busy)
             button.connect("clicked", self.set_silence, identifier, False)
             actions.append(button)
         else:
-            button = self.Gtk.Button(label="Yes", valign=self.Gtk.Align.CENTER)
+            button = self.Gtk.Button(label="Use New Version", valign=self.Gtk.Align.CENTER)
             button.set_sensitive(identifier not in self.state.agree_busy)
             button.connect("clicked", self.agree, identifier)
             actions.append(button)
-            button = self.Gtk.Button(label="Silence", valign=self.Gtk.Align.CENTER)
+            button = self.Gtk.Button(label="Keep Mine", valign=self.Gtk.Align.CENTER)
             button.set_sensitive(identifier not in self.state.agree_busy)
             button.connect("clicked", self.set_silence, identifier, True)
             actions.append(button)

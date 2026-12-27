@@ -43,8 +43,8 @@ class UpdateWatch:
 
 class UpdatesStatus:
     def render_update_buttons(self) -> None:
-        pending = [item for item in self.state.interactables if not item["silenced"]]
-        if self.state.interactables_ready and not pending:
+        pending = self.software_update_count
+        if self.software_pending is not True:
             self.check_button.add_css_class("suggested-action")
             self.check_button.add_css_class("pill")
             self.update_button.remove_css_class("suggested-action")
@@ -54,8 +54,7 @@ class UpdatesStatus:
             self.update_button.add_css_class("suggested-action")
         self.check_button.set_sensitive(not self.state.check_busy and not self.state.update_busy)
         if not self.state.update_busy:
-            count_text = str(len(pending)) if self.state.interactables_ready else "?"
-            self.update_button.set_label(f"Update Now ({count_text})")
+            self.update_button.set_label(f"Update Now ({pending})" if pending else "Update Now")
             self.update_button.set_sensitive(self.state.status_ready and not self.state.check_busy)
 
     def restore_action_focus(self, widget: Any, had_focus: bool) -> None:
@@ -95,6 +94,8 @@ class UpdatesStatus:
             box.append(signal_label)
 
     def render_status(self) -> None:
+        from gi.repository import Gio
+
         self.render_update_buttons()
         history_ready = self.state.history_ready
         history = self.state.history if history_ready else []
@@ -102,9 +103,25 @@ class UpdatesStatus:
         latest_failed = self._latest_run_failed(history) if history_ready else None
         answer = self.state.headline
         headline = answer["headline"] if answer is not None else "Update status unavailable"
-        if empty_history and headline == "No update runs recorded yet":
-            headline = "No updates checked yet"
         state = answer["state"] if answer is not None else "unavailable"
+        # The headline door's "waiting" describes config files, not software.
+        # Only the owner's software check can supply a software count.
+        if state in ("waiting", "current", "no-runs") and self.software_pending is not None:
+            pending = self.software_update_count
+            if self.software_pending:
+                state = "waiting"
+                headline = "Updates available"
+                if pending:
+                    unit = "update" if pending == 1 else "updates"
+                    headline = f"{pending} {unit} waiting"
+            else:
+                state, headline = "current", "Up to date"
+        elif state == "waiting":
+            headline = "Config changes waiting for you"
+        elif state == "current":
+            state, headline = "unchecked", "Check for software updates"
+        elif empty_history and headline == "No update runs recorded yet":
+            headline = "No updates checked yet"
         style = "error" if state in ("failed", "unavailable") else "success" if state == "current" else ""
         self.headline_label.set_text(headline)
         for css_class in ("success", "error"):
@@ -112,12 +129,12 @@ class UpdatesStatus:
         if style:
             self.headline_label.add_css_class(style)
         if state == "current":
-            icon_name, icon_style = "object-select-symbolic", "success"
+            icons, icon_style = ("emblem-ok-symbolic", "object-select-symbolic"), "success"
         elif style == "error":
-            icon_name, icon_style = "dialog-error-symbolic", "error"
+            icons, icon_style = ("dialog-error-symbolic", "dialog-warning-symbolic"), "error"
         else:
-            icon_name, icon_style = PLUG["icon"], "accent"
-        self.status_icon.set_from_icon_name(icon_name)
+            icons, icon_style = (PLUG["icon"], "system-software-update-symbolic", "folder-download-symbolic"), "accent"
+        self.status_icon.set_from_gicon(Gio.ThemedIcon.new_from_names(icons))
         for css_class in ("success", "error", "accent", "dim-label"):
             self.status_icon.remove_css_class(css_class)
         self.status_icon.add_css_class(icon_style)
@@ -342,11 +359,20 @@ class UpdatesStatus:
         if not self.check_is_current(sequence):
             return False
         self.state.check_busy = False
-        self.render_update_buttons()
+        self.software_pending = None
+        self.software_update_count = 0
         if not error and isinstance(receipt, dict) and _receipt_ok(receipt):
+            pending = receipt.get("pending")
+            if type(pending) is bool:
+                self.software_pending = pending
+                modules = receipt.get("modules")
+                count = modules.get("pending") if isinstance(modules, dict) else None
+                if pending and type(count) is int and count > 0:
+                    self.software_update_count = count
             self.show_update_message("Update check finished.", "success")
         else:
             self.show_update_message("Could not check for updates.", "error")
+        self.render_status()
         self.restore_action_focus(button, had_focus)
         self.refresh_all()
         return False
@@ -358,6 +384,8 @@ class UpdatesStatus:
         self.state.update_sequence += 1
         sequence = self.state.update_sequence
         self.state.update_busy = True
+        self.software_pending = None
+        self.software_update_count = 0
         self.render_update_buttons()
         # Hold activation in the handler, not by taking sensitivity or focus away.
         self.update_button.set_child(self.update_spinner)

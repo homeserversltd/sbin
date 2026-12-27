@@ -42,7 +42,7 @@ class UpdatesView:
         for edge in ("top", "start", "end"):
             getattr(status_top, f"set_margin_{edge}")(18)
         status_card.append(status_top)
-        self.status_icon = self.Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        self.status_icon = self.Gtk.Image()
         self.status_icon.set_pixel_size(64)
         self.status_icon.set_valign(self.Gtk.Align.START)
         self.status_icon.add_css_class("dim-label")
@@ -94,7 +94,9 @@ class UpdatesView:
         update_actions = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, spacing=8, valign=self.Gtk.Align.CENTER)
         hero_details.append(update_actions)
         self.check_button = self.Gtk.Button(label="Check for updates")
-        self.update_button = self.Gtk.Button(label="Update Now (?)")
+        self.software_pending: bool | None = None
+        self.software_update_count = 0
+        self.update_button = self.Gtk.Button(label="Update Now")
         self.update_button.add_css_class("suggested-action")
         self.update_button.add_css_class("pill")
         update_actions.append(self.update_button)
@@ -128,7 +130,7 @@ class UpdatesView:
         self.safe_mode_switch.update_property([self.Gtk.AccessibleProperty.LABEL], ["Safe mode"])
         self.safe_mode_row.add_suffix(self.safe_mode_switch)
 
-        self.pending_group = self.Adw.PreferencesGroup(description="An update changed these files, but your copy is different. Yes takes the new version; Silence keeps yours and stops asking.")
+        self.pending_group = self.Adw.PreferencesGroup(description="An update changed these files, but your copy is different. Use New Version takes the update; Keep Mine keeps yours and stops asking.")
         column.append(self.pending_group)
         self.pending_box = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=10)
         self.pending_group.add(self.pending_box)
