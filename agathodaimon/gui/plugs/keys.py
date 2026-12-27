@@ -1,4 +1,4 @@
-"""Manage user keys without reading values, and change the admin password locally."""
+"""Manage write-only vault keys and change local device credentials."""
 from __future__ import annotations
 
 import json
@@ -25,10 +25,12 @@ _LIST = "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-
 _PUT = "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note"
 _DELETE = "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register"
 ADMIN_PASSWORD_DOOR = "/api/v1/storage/keyman-vault/set-the-keyman-admin-password-from-an-old-password-to-a-new-password"
+_CHANGE_APPLIANCE_PIN = "/api/v1/appliance/exousia-attendance/change-the-household-pin-under-the-current-exousia-attendance"
 VAULT_AUTO_UNLOCK_DOOR = "/api/v1/storage/vault-unlock/set-vault-auto-unlock-posture-on-or-off"
 _REBIS_STATUS = "/api/v1/network/rebis/status"
 _ADMIN_PASSWORD_TIMEOUT = 310  # The door has a 300-second deadline.
 _ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the password change."
+_PIN_CHANGE_UNCONFIRMED = "Could not confirm the Appliance PIN change."
 _OWNER_PASSWORD_DESCRIPTION = "One password signs you in as the device owner and unlocks your encrypted vault."
 _AUTO_UNLOCK_DESCRIPTION = ("On: the vault opens automatically at startup. Off: after shutdown or restart, "
                             "it stays locked until you unlock it with your password.")
@@ -136,6 +138,24 @@ def _put_error(name: str, about: str, value: str) -> str:
 
 
 def _post_attended(path: str, payload: dict[str, Any], timeout: int, parent: Any) -> tuple[bool, dict[str, Any]]:
+    if path == _CHANGE_APPLIANCE_PIN:
+        # This door takes the attendance target in its body. Renew inline with
+        # the Current PIN already supplied, not a second prompt for that PIN.
+        with GATE.lock:
+            payload.update(documentId=GATE.document, documentIncarnation=GATE.document)
+            if GATE.attendance:
+                payload["attendance"] = GATE.attendance
+                ok, receipt = _post(path, payload, timeout)
+                if _common._refusal_signal(receipt) != "caduceus-attendance-not-current":
+                    return ok, receipt
+            try:
+                GATE.open(payload["currentPin"])
+            except RuntimeError as error:
+                signal = "exousia-pin-wrong" if str(error) == "PIN not accepted" else "caduceus-attendance-unavailable"
+                return False, {"firstMissingSignal": signal}
+            payload["attendance"] = GATE.attendance
+            return _post(path, payload, timeout)
+
     stale_attendance = GATE.attendance
     ok, receipt = _post(path, payload, timeout)
     if not _common._receipt_ok(receipt) and _common._refusal_signal(receipt) in ATTENDANCE_REFUSALS:
@@ -322,6 +342,105 @@ def _form_actions(Gtk: Any, dialog: Any, content: Any, label: str) -> Any:
     buttons.append(save)
     content.append(buttons)
     return save
+
+
+def _submit_pin_change(payload: dict[str, Any], page: Any) -> str:
+    try:
+        ok, receipt = _post_attended(_CHANGE_APPLIANCE_PIN, payload, 30, page)
+        signal = _common._refusal_signal(receipt)
+        if ok and _common._receipt_ok(receipt) and not signal:
+            return "Appliance PIN changed."
+        if signal == "exousia-pin-wrong":
+            return "The current Appliance PIN was not accepted."
+        if signal == "exousia-config-unreadable":
+            return "PIN settings could not be read on this device."
+        return _PIN_CHANGE_UNCONFIRMED
+    finally:
+        payload.clear()
+
+
+def _pin_error(current: str, new: str, confirm: str) -> str:
+    if not current or not new or not confirm:
+        return "Fill in all three PIN fields."
+    if new != confirm:
+        return "The new PINs do not match."
+    if max(len(current.encode("utf-8")), len(new.encode("utf-8"))) > 512:
+        return "The current or new PIN is too long."
+    return ""
+
+
+def _add_appliance_pin_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
+    group = _common._group(Adw, page, "Appliance PIN")
+    description = "This PIN is separate from your vault and owner password."
+    row = Adw.ActionRow(title="Change Appliance PIN", subtitle=description, use_markup=False, selectable=False)
+    change = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+    row.add_suffix(change)
+    row.set_activatable_widget(change)
+    group.add(row)
+    active_dialog = None
+
+    def open_dialog(_button: Any) -> None:
+        nonlocal active_dialog
+        if active_dialog is not None or not change.get_sensitive() or not page.get_mapped():
+            return
+        dialog, content = _form_dialog(Adw, Gtk, "Change Appliance PIN")
+        fields = Adw.PreferencesGroup()
+        current, new, confirm = entries = tuple(_password_row(Adw, Gtk, title) for title in (
+            "Current PIN", "New PIN", "Confirm New PIN",
+        ))
+        for entry in entries:
+            fields.add(entry)
+        content.append(fields)
+        feedback = Gtk.Label(xalign=0, wrap=True)
+        content.append(feedback)
+        save = _form_actions(Gtk, dialog, content, "Update PIN")
+
+        def validate(_entry: Any = None) -> None:
+            error = _pin_error(current.get_text(), new.get_text(), confirm.get_text())
+            feedback.set_text(error)
+            save.set_sensitive(not error)
+
+        def clear_entries(_dialog: Any) -> None:
+            for entry in entries:
+                entry.set_text("")
+
+        def closed(_dialog: Any) -> None:
+            nonlocal active_dialog
+            clear_entries(dialog)
+            active_dialog = None
+
+        def finished(message: str | None, _error: str | None) -> bool:
+            row.set_subtitle(f"{description}\n{message or _PIN_CHANGE_UNCONFIRMED}")
+            change.set_sensitive(True)
+            return False
+
+        def submit(_widget: Any) -> None:
+            if active_dialog is not dialog or not page.get_mapped() or not save.get_sensitive():
+                return
+            payload = {"currentPin": current.get_text(), "newPin": new.get_text()}
+            clear_entries(dialog)
+            change.set_sensitive(False)
+            row.set_subtitle(f"{description}\nUpdating Appliance PIN…")
+            dialog.close()
+            _common._background(GLib, partial(_submit_pin_change, payload, page), finished)
+
+        for entry in entries:
+            entry.connect("changed", validate)
+        save.connect("clicked", submit)
+        confirm.connect("entry-activated", submit)
+        dialog.connect("unmap", clear_entries)
+        dialog.connect("closed", closed)
+        validate()
+        active_dialog = dialog
+        dialog.present(page)
+        current.get_delegate().grab_focus()
+
+    def page_unmapped(_page: Any) -> None:
+        if active_dialog is not None:
+            active_dialog.close()
+
+    change.connect("clicked", open_dialog)
+    page.connect("unmap", page_unmapped)
 
 
 def _boot_recommendation(profile: str | None, posture: str | None) -> str:
@@ -777,5 +896,6 @@ def build_widget() -> Any:
     vault_loaded = _add_keyring(Adw, GLib, Gtk, page)
     refresh = _add_vault_rows(Adw, GLib, Gtk, page, vault, vault_loaded)
     _add_admin_password_row(Adw, GLib, Gtk, page, vault)
+    _add_appliance_pin_group(Adw, GLib, Gtk, page)
     page.connect("map", refresh)
     return page

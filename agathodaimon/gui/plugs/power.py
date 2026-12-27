@@ -31,9 +31,10 @@ def _post(verb: str, pin: str | None = None) -> dict[str, Any]:
 
 
 def build_indicator() -> Any:
-    from gi.repository import Adw, GLib, Gtk
+    from gi.repository import Adw, Gio, GLib, Gtk
 
-    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+    button = Gtk.MenuButton(icon_name="system-shutdown-symbolic", tooltip_text="Power")
+    button.update_property([Gtk.AccessibleProperty.LABEL], ["Power"])
     state = {"busy": False, "dialog": None}
 
     def unmapped(_widget: Any) -> None:
@@ -41,16 +42,16 @@ def build_indicator() -> Any:
         if dialog is not None:
             dialog.close()
 
-    box.connect("unmap", unmapped)
+    button.connect("unmap", unmapped)
 
     def show_refusal(signal: str) -> None:
-        if not box.get_mapped():
+        if not button.get_mapped():
             return
         dialog = Adw.AlertDialog(heading="Couldn't complete this action", body=signal)
         dialog.add_response("close", "Close")
         dialog.set_default_response("close")
         dialog.set_close_response("close")
-        dialog.present(box)
+        dialog.present(button)
 
     def act(verb: str) -> None:
         if state["busy"]:
@@ -64,7 +65,7 @@ def build_indicator() -> Any:
             else:
                 body = "Enter your PIN to shut down this device."
                 refusal = "Not shut down: the PIN was not confirmed."
-            pin = GATE.pin_confirm(box, body)
+            pin = GATE.pin_confirm(button, body)
             if pin is None:
                 raise RuntimeError(refusal)
             try:
@@ -84,8 +85,8 @@ def build_indicator() -> Any:
 
         _background(GLib, work, finished)
 
-    def confirm(button: Any, heading: str, label: str, verb: str) -> None:
-        if state["busy"]:
+    def confirm(heading: str, label: str, verb: str) -> None:
+        if state["busy"] or state["dialog"] is not None or not button.get_mapped():
             return
         dialog = Adw.AlertDialog(heading=heading, body="Everything on it stops until it comes back.")
         dialog.add_response("cancel", "Cancel")
@@ -93,15 +94,25 @@ def build_indicator() -> Any:
         dialog.set_response_appearance("confirm", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
-        dialog.connect("response", lambda _dialog, response: act(verb) if response == "confirm" else None)
+        def responded(_dialog: Any, response: str) -> None:
+            state["dialog"] = None
+            if response == "confirm" and button.get_mapped():
+                act(verb)
+
+        state["dialog"] = dialog
+        dialog.connect("response", responded)
         dialog.present(button)
 
-    for label, icon, heading, action, verb in (
-        ("Shut down", "system-shutdown-symbolic", "Shut down this device?", "Shut Down", "poweroff"),
-        ("Restart", "system-reboot-symbolic", "Restart this device?", "Restart", "reboot"),
+    menu = Gio.Menu()
+    actions = Gio.SimpleActionGroup()
+    for label, heading, confirm_label, verb in (
+        ("Restart…", "Restart this device?", "Restart", "reboot"),
+        ("Shut down…", "Shut down this device?", "Shut Down", "poweroff"),
     ):
-        button = Gtk.Button(icon_name=icon, tooltip_text=label)
-        button.update_property([Gtk.AccessibleProperty.LABEL], [label])
-        button.connect("clicked", lambda item, h=heading, a=action, v=verb: confirm(item, h, a, v))
-        box.append(button)
-    return box
+        action = Gio.SimpleAction.new(verb, None)
+        action.connect("activate", lambda _action, _param, h=heading, c=confirm_label, v=verb: confirm(h, c, v))
+        actions.add_action(action)
+        menu.append(label, f"power.{verb}")
+    button.insert_action_group("power", actions)
+    button.set_popover(Gtk.PopoverMenu.new_from_model(menu))
+    return button

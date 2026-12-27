@@ -15,6 +15,7 @@ from typing import Any, Callable
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
 from agathodaimon.gui.plugs._attendance import GATE
+from agathodaimon.gui.plugs._common_widgets import _children_of_type, resolve_icon_name
 
 PLUG_KEYS = ("id", "title", "icon", "order", "parent")
 PLUGS_DIR = Path(__file__).resolve().parent.parent / "plugs"
@@ -379,19 +380,20 @@ def _install_page_keyboard(window: Any, Gtk: Any, Gdk: Any, Adw: Any,
     window.add_controller(bubble_controller)
 
 
-def read_open_gate() -> tuple[bool, bool]:
-    """Read the gate once; only explicit true values require a stage."""
+def read_open_gate() -> tuple[bool, bool, bool]:
+    """Distinguish an offline read from a receipt reporting unreadable PIN settings."""
     from agathodaimon.gui.plugs._common import _read_gate_status
 
     try:
         gate = _read_gate_status(timeout=3)
     except RuntimeError:
-        return False, False
+        return False, False, True
     vault = gate.get("vault")
     pin = gate.get("pin")
     valid = gate.get("ok") is True
     return (valid and isinstance(vault, dict) and vault.get("unlock_required") is True,
-            valid and isinstance(pin, dict) and pin.get("pin_required") is True)
+            valid and isinstance(pin, dict) and pin.get("pin_required") is True,
+            not (valid and isinstance(pin, dict) and pin.get("readable") is False))
 
 
 def run_application(registry: dict[str, Plug], standalone: str | None, initial_plug: str | None = None) -> int:
@@ -407,6 +409,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             self.initial_plug = initial_plug
             self.window = None
             self.pin_required = False
+            self.pin_readable = True
 
         def install_optional_css(self) -> None:
             css_path = os.environ.get("APPLIANCE_SETTINGS_CSS")
@@ -538,28 +541,57 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
 
         def read_gate(self, warning: str = "") -> None:
             def read() -> None:
-                required, pin_required = read_open_gate()
-                GLib.idle_add(self.show_stage, required, pin_required, warning)
+                GLib.idle_add(self.show_stage, *read_open_gate(), warning)
             threading.Thread(target=read, daemon=True).start()
 
-        def show_stage(self, required: bool, pin_required: bool, warning: str) -> bool:
+        def unlock_card(self, instruction: str, caption: str = "") -> Any:
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                              margin_start=24, margin_end=24, margin_top=24, margin_bottom=24)
+            title = Gtk.Label(label=f"Unlock {_app_title()}", wrap=True, justify=Gtk.Justification.CENTER)
+            title.add_css_class("title-2")
+            content.append(title)
+            if instruction:
+                content.append(Gtk.Label(label=instruction, wrap=True, justify=Gtk.Justification.CENTER))
+            if caption:
+                note = Gtk.Label(label=caption, wrap=True, justify=Gtk.Justification.CENTER)
+                note.add_css_class("caption")
+                note.add_css_class("dim-label")
+                content.append(note)
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            card.add_css_class("card")
+            card.append(content)
+            clamp = Adw.Clamp(maximum_size=420, tightening_threshold=420, valign=Gtk.Align.CENTER,
+                              margin_start=16, margin_end=16, margin_top=16, margin_bottom=16,
+                              child=card)
+            self.window.set_content(clamp)
+            return content
+
+        def unlock_form(self, instruction: str, placeholder: str, label: str, warning: str,
+                        caption: str = "") -> tuple[Any, Any, Any]:
+            content = self.unlock_card(instruction, caption)
+            entry = Gtk.PasswordEntry(placeholder_text=placeholder, show_peek_icon=False)
+            entry.set_enable_undo(False)
+            entry.set_extra_menu(None)
+            entry.action_set_enabled("misc.toggle-visibility", False)
+            entry.connect("unmap", lambda widget: widget.set_text(""))
+            button = Gtk.Button(label=label)
+            button.add_css_class("suggested-action")
+            status = Gtk.Label(label=warning, wrap=True, justify=Gtk.Justification.CENTER)
+            content.append(entry)
+            content.append(button)
+            content.append(status)
+            entry.grab_focus()
+            return entry, button, status
+
+        def show_stage(self, required: bool, pin_required: bool, pin_readable: bool, warning: str) -> bool:
             self.pin_required = pin_required
+            self.pin_readable = pin_readable
             if not required:
                 self.after_vault(warning)
                 return False
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            box.set_halign(Gtk.Align.CENTER)
-            box.set_valign(Gtk.Align.CENTER)
-            entry = Gtk.PasswordEntry()
-            entry.set_property("placeholder-text", "Vault password")
-            entry.set_show_peek_icon(False)
-            button = Gtk.Button(label="Unlock")
-            status = Gtk.Label(label=warning, wrap=True)
-            box.append(entry)
-            box.append(button)
-            box.append(status)
-            self.window.set_content(box)
-            entry.grab_focus()
+            entry, button, status = self.unlock_form(
+                "Enter your vault password to mount encrypted storage.", "Vault password", "Unlock", warning,
+            )
 
             def finish(receipt: dict[str, Any] | None, error: str) -> bool:
                 if receipt is not None and receipt.get("success") is True:
@@ -575,9 +607,9 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 return False
 
             def submit(_widget: Any) -> None:
-                if not button.get_sensitive():
-                    return
                 password = entry.get_text()
+                if not button.get_sensitive() or not password:
+                    return
                 entry.set_text("")
                 entry.set_sensitive(False)
                 button.set_sensitive(False)
@@ -591,6 +623,8 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                         GLib.idle_add(finish, receipt, "")
                     except RuntimeError as error:
                         GLib.idle_add(finish, None, str(error))
+                    finally:
+                        secret = ""
                 threading.Thread(target=unlock, args=(password,), daemon=True).start()
 
             entry.connect("activate", submit)
@@ -598,22 +632,23 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             return False
 
         def after_vault(self, warning: str = "") -> None:
+            if not self.pin_readable:
+                content = self.unlock_card("")
+                error = Gtk.Label(label="PIN settings could not be read on this device.",
+                                  wrap=True, justify=Gtk.Justification.CENTER)
+                error.add_css_class("error")
+                close = Gtk.Button(label="Close Settings")
+                close.connect("clicked", lambda _button: self.window.close())
+                content.append(error)
+                content.append(close)
+                return
             if not self.pin_required:
                 self.show_settings(warning)
                 return
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            box.set_halign(Gtk.Align.CENTER)
-            box.set_valign(Gtk.Align.CENTER)
-            entry = Gtk.PasswordEntry()
-            entry.set_property("placeholder-text", "PIN")
-            entry.set_show_peek_icon(False)
-            button = Gtk.Button(label="Continue")
-            status = Gtk.Label(label=warning, wrap=True)
-            box.append(entry)
-            box.append(button)
-            box.append(status)
-            self.window.set_content(box)
-            entry.grab_focus()
+            entry, button, status = self.unlock_form(
+                "Enter this device's Appliance PIN.", "Appliance PIN", "Continue", warning,
+                "Factory default PIN is 1 until changed in Keys.",
+            )
 
             def finish(error: str) -> bool:
                 if not error:
@@ -626,9 +661,9 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 return False
 
             def submit(_widget: Any) -> None:
-                if not button.get_sensitive():
-                    return
                 pin = entry.get_text()
+                if not button.get_sensitive() or not pin:
+                    return
                 entry.set_text("")
                 entry.set_sensitive(False)
                 button.set_sensitive(False)
@@ -685,6 +720,8 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             sidebar_page = Adw.NavigationPage.new(_toolbar(Adw, sidebar_bar, sidebar_scroll), app_title)
             split.set_sidebar(sidebar_page)
             rows: dict[Any, Plug] = {}
+            display = self.window.get_display()
+            sidebar_icons: list[tuple[Any, str]] = []
 
             first_row = None
             target_ident = self.initial_plug or START_PLUG
@@ -707,7 +744,9 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 line.set_margin_end(12)
                 line.set_margin_top(8)
                 line.set_margin_bottom(8)
-                line.append(Gtk.Image.new_from_icon_name(plug.icon))
+                image = Gtk.Image.new_from_icon_name(resolve_icon_name(display, plug.icon))
+                sidebar_icons.append((image, plug.icon))
+                line.append(image)
                 label = Gtk.Label(label=plug.title, xalign=0)
                 label.set_hexpand(True)
                 line.append(label)
@@ -760,6 +799,27 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 sidebar_bar.pack_end(_load_module(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator())
             sidebar_bar.pack_end(_load_module(PLUGS_DIR / "pin_lock.py").build_indicator())
             sidebar_bar.pack_end(_load_module(PLUGS_DIR / "power.py").build_indicator())
+
+            # Keep the declared names so switching themes can restore their preferred icons.
+            header_icons = {image: (image.get_icon_name(), image.get_icon_name())
+                            for image in _children_of_type(sidebar_bar, Gtk.Image) if image.get_icon_name()}
+
+            def refresh_icons(_theme: Any) -> None:
+                for image, name in sidebar_icons:
+                    image.set_from_icon_name(resolve_icon_name(display, name))
+                for image, (original, applied) in header_icons.items():
+                    current = image.get_icon_name()
+                    if current and current != applied:
+                        original = current  # A stateful control can replace its own icon.
+                    resolved = resolve_icon_name(display, original)
+                    if current and current != resolved:
+                        image.set_from_icon_name(resolved)
+                    header_icons[image] = original, resolved
+
+            theme = Gtk.IconTheme.get_for_display(display)
+            refresh_icons(theme)
+            theme_handler = theme.connect("changed", refresh_icons)
+            sidebar_bar.connect("unrealize", lambda _bar: theme.disconnect(theme_handler))
 
             listing.connect("row-activated", activate_row)
             self.window.set_title(app_title)

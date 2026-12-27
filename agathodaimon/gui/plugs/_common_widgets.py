@@ -3,6 +3,32 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+_ICON_FALLBACKS = {
+    "preferences-system-notifications-symbolic": ("notifications-symbolic", "mail-unread-symbolic"),
+    "software-update-available-symbolic": ("system-software-update-symbolic", "folder-download-symbolic"),
+    "preferences-desktop-appearance-symbolic": ("applications-graphics-symbolic", "color-select-symbolic"),
+    "preferences-desktop-keyboard-shortcuts-symbolic": ("preferences-desktop-keyboard-symbolic", "input-keyboard-symbolic"),
+    "preferences-desktop-apps-symbolic": ("view-app-grid-symbolic", "applications-system-symbolic"),
+    "battery-symbolic": ("battery-full-symbolic",),
+    "preferences-desktop-font-symbolic": ("font-select-symbolic",),
+    "preferences-system-time-symbolic": ("clock-symbolic", "appointment-soon-symbolic"),
+    "system-software-install-symbolic": ("package-x-generic-symbolic", "system-software-update-symbolic"),
+    "video-display-symbolic": ("preferences-desktop-display-symbolic", "computer-symbolic"),
+    "web-browser-symbolic": ("internet-web-browser-symbolic", "applications-internet-symbolic"),
+}
+
+
+def resolve_icon_name(display: Any, icon_name: str) -> str:
+    """Prefer the requested symbolic icon, then the theme's closest alternatives."""
+    from gi.repository import Gtk
+
+    theme = Gtk.IconTheme.get_for_display(display)
+    for name in (icon_name, *_ICON_FALLBACKS.get(icon_name, ())):
+        if theme.has_icon(name):
+            return name
+    return icon_name
+
+
 def _row(Adw: Any, title: str, subtitle: str = "") -> Any:
     return Adw.ActionRow(title=title, subtitle=subtitle)
 
