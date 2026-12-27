@@ -12,7 +12,7 @@ from contextlib import redirect_stderr
 from agathodaimon import _envelope
 from agathodaimon._load_trace import _caduceus_base_url
 from agathodaimon._deed import send
-from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
+from agathodaimon.lib.keyman_export.index import MISSING_KEY, KeymanExportError, export_credential
 from agathodaimon.storage.backup.drive.ask import index as drive_ask
 from agathodaimon.storage.backup.mirror.pull import index as pull
 from agathodaimon.storage.nas import deed, runtime
@@ -182,22 +182,32 @@ def is_ours(device, observed):
     partition = parts[0].get("path")
     if not isinstance(partition, str) or not DEVICE.fullmatch(partition) or partition in ("/dev/.", "/dev/.."):
         return False
-    username = material = None
-    try:
-        # The exporter owns and destroys its per-call exchange before returning.
-        username, material = export_credential(runtime._role_info("backup")["key"])
-        result = runtime._run([runtime.CRYPTSETUP, "open", "--test-passphrase",
-                               "--key-file", "-", "--", partition],
-                              input_data=material, timeout=120,
-                              step="backup-key-probe", suppress_output=True)
-        return result.returncode == 0
-    except (KeymanExportError, runtime.Refusal, OSError, subprocess.SubprocessError):
-        return False
-    finally:
-        if username is not None:
-            _setup._zero(username)
-        if material is not None:
-            _setup._zero(material)
+    for name in dict.fromkeys((runtime._role_info("backup")["key"], "nas")):
+        username = material = None
+        try:
+            # The exporter owns and destroys its per-call exchange before returning.
+            try:
+                username, material = export_credential(name)
+            except KeymanExportError as error:
+                if error.signal == MISSING_KEY:
+                    continue
+                return False
+            result = runtime._run([runtime.CRYPTSETUP, "open", "--test-passphrase",
+                                   "--key-file", "-", "--", partition],
+                                  input_data=material, timeout=120,
+                                  step="backup-key-probe", suppress_output=True)
+            if result.returncode == 0:
+                return True
+            if result.returncode != 2:
+                return False
+        except (runtime.Refusal, OSError, subprocess.SubprocessError):
+            return False
+        finally:
+            if username is not None:
+                _setup._zero(username)
+            if material is not None:
+                _setup._zero(material)
+    return False
 
 
 def choose_disk(device):
