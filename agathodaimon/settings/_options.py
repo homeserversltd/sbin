@@ -153,7 +153,14 @@ def _wallpapers():
         if isinstance(item, (str, Path)):
             path = Path(item)
             value = str(path)
-            rows.append((value, path.name or value))
+            label = path.name or value
+            if path.parent == _theme_compile.SYSTEM_WALLPAPER_DIR:
+                name, _, variant = path.stem.rpartition("-")
+                if name and variant in {"dark", "light"}:
+                    label = f"{name.replace('-', ' ').title()} ({variant.title()})"
+                else:
+                    label = path.stem.replace("-", " ").title()
+            rows.append((value, label))
     return _choices(sorted(set(rows), key=lambda row: (row[1].casefold(), row[0])))
 
 

@@ -140,14 +140,14 @@ class SettingsIO:
             raw = options.get(field)
             offered = [item for item in raw if isinstance(item, dict) and "value" in item and isinstance(item.get("label"), str)] if isinstance(raw, list) else []
             entry, combo = choice["entry"], choice["combo"]
-            if offered:
+            if offered or choice["allow_none"]:
                 offered_values = [item["value"] for item in offered]
                 labels = [item["label"] for item in offered]
                 value = values.get(field)
-                if value is None:
+                if None not in offered_values and (value is None or choice["allow_none"]):
                     offered_values.insert(0, None)
                     labels.insert(0, choice["empty_label"])
-                elif value not in offered_values:
+                if value not in offered_values:
                     offered_values.insert(0, value)
                     labels.insert(0, str(value))
                 choice["values"] = offered_values
@@ -247,6 +247,14 @@ class SettingsIO:
                 else:
                     self.show_saved(field)
 
+    def update_group_visibility(self) -> None:
+        visible = {self.group} if self.read_error.get_visible() else set()
+        for field, row in self.rows.items():
+            if row.get_visible() or self.unavailable_rows[field].get_visible() or self.status_rows[field].get_visible():
+                visible.add(self.group if field in self.advanced_fields else self.field_groups[field])
+        for group in self.groups.values():
+            group.set_visible(group in visible)
+
     def fail_read(self, signal: str, settled: set[str]) -> bool:
         if self.group_description is not None:
             self.group.set_description("")
@@ -261,7 +269,7 @@ class SettingsIO:
         self.read_error.set_visible(True)
         self.group.set_visible(True)
         self.selectable_subtitle(self.read_error)
-        if _inside(focus, self.group) and not _inside(focus, self.read_error):
+        if any(_inside(focus, group) for group in self.groups.values()) and not _inside(focus, self.read_error):
             self.read_focus_field = self.field_at(focus)
             self.read_error.grab_focus()
         for field, row in self.rows.items():
@@ -276,6 +284,7 @@ class SettingsIO:
             if field not in self.sliders or field not in self.lost_replies:
                 self.show_status(field, _UNCONFIRMED, signal)
         self.update_advanced_visibility()
+        self.update_group_visibility()
         return False
 
     def finish_read(self, generation: int, receipt: dict[str, Any] | None, error: str | None) -> bool:
@@ -310,9 +319,7 @@ class SettingsIO:
                 any(self.focus_field(field) for field in self.rows)
         self.read_focus_field = None
         self.read_error.set_visible(False)
-        self.group.set_visible(any(row.get_visible() for row in self.rows.values())
-                          or any(row.get_visible() for row in self.unavailable_rows.values())
-                          or any(row.get_visible() for row in self.status_rows.values()))
+        self.update_group_visibility()
         if self.on_read is not None:
             self.on_read(receipt)
         self.next_reset()

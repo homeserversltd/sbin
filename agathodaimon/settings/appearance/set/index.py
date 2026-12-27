@@ -16,13 +16,15 @@ def main(argv=None):
         else:
             receipt = _shared.Receipt("appearance", list(changes))
             try:
-                theme_fields = {"theme", "theme_color", "wallpaper"}
+                theme_fields = _shared.APPEARANCE_THEME_FIELDS
                 theme_changes = {field: value for field, value in changes.items() if field in theme_fields}
                 if theme_changes:
-                    icon_theme = changes.get("icon_theme") if "icon_theme" in changes else None
+                    icon_theme = changes.get("icon_theme")
+                    if "icon_theme" in changes and not isinstance(icon_theme, str):
+                        raise ValueError("invalid:icon_theme")
                     _shared.apply_appearance_theme(theme_changes, receipt, icon_theme=icon_theme)
                 for field, value in changes.items():
-                    if field in theme_fields:
+                    if field in theme_fields or (theme_changes and field == "icon_theme"):
                         continue
                     _shared.set_value("appearance", field, value, receipt)
                 result = receipt.finish(True, receipt.changed)

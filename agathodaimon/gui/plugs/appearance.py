@@ -14,7 +14,7 @@ PLUG = {
     "parent": None,
 }
 
-SPECS = [
+DESKTOP_SPECS = [
     {
         "field": "color_scheme",
         "title": "Color scheme",
@@ -33,8 +33,12 @@ SPECS = [
         "title": "Wallpaper",
         "kind": "choice",
         "absent": "Default",
+        "allow_none": True,
         "info": "The picture behind your windows. Choose an installed image or add one to the folder below.",
     },
+]
+
+PERSONALIZATION_SPECS = [
     {
         "field": "icon_theme",
         "title": "Icon theme",
@@ -65,7 +69,6 @@ SPECS = [
         "maximum": 3,
         "step": 0.05,
         "digits": 2,
-        "underline_title": True,
         "info": "Makes text bigger or smaller, including in apps that choose their own font. Buttons, icons and spacing stay the same size. This is the one most people want.",
     },
     {
@@ -173,8 +176,8 @@ def build_widget():
     build_settings_widget(
         PLUG,
         "appearance",
-        "",
-        SPECS,
+        "Desktop",
+        DESKTOP_SPECS + [dict(spec, group="Icons, Pointer and Text") for spec in PERSONALIZATION_SPECS],
         page=page,
         on_read=on_read,
     )

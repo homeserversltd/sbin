@@ -6,6 +6,7 @@ may include these drop-ins.
 """
 from __future__ import annotations
 
+import ast
 import grp
 import json
 import math
@@ -19,8 +20,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
+from agathodaimon._nidus.lock import flock_fd
 from agathodaimon._nidus.run import run as _nidus_run
-from agathodaimon._nidus.write import write as _nidus_write
+from agathodaimon._nidus.write import WriteError, write as _nidus_write
 
 
 OWNER = "owner"
@@ -39,20 +41,45 @@ DARK_NIGHT = {
     "name": "Dark Night",
     "color_scheme": "dark",
     "palette": {
-        "surface_0": "#0A0A0A",
-        "surface_1": "#111827",
-        "surface_2": "#1E293B",
-        "surface_3": "#323840",
-        "outline": "#6B7280",
-        "text": "#E0E0E0",
-        "text_secondary": "#9CA3AF",
-        "accent": "#A78BFA",
-        "success": "#10B981",
-        "warning": "#FBBF24",
-        "error": "#df0a3f",
-        "info": "#90cff3",
+        "surface_0": "#11161D",
+        "surface_1": "#181F29",
+        "surface_2": "#222B38",
+        "surface_3": "#2E394A",
+        "outline": "#4B5A70",
+        "text": "#E6EDF5",
+        "text_secondary": "#9AA8BC",
+        "accent": "#7BA3C9",
+        "success": "#34D399",
+        "warning": "#EAB308",
+        "error": "#E11D48",
+        "info": "#7DD3FC",
     },
 }
+
+LIGHT_DAY = {
+    "id": "light-day",
+    "name": "Light Day",
+    "color_scheme": "light",
+    "palette": {
+        "surface_0": "#F3F5F8",
+        "surface_1": "#FFFFFF",
+        "surface_2": "#E7ECF2",
+        "surface_3": "#D5DEE8",
+        "outline": "#9FB0C4",
+        "text": "#161E29",
+        "text_secondary": "#4E5D70",
+        "accent": "#3F688F",
+        "success": "#0F8A5F",
+        "warning": "#B47B09",
+        "error": "#BE123C",
+        "info": "#2563EB",
+    },
+}
+
+_BUILTIN_THEMES = {"dark": DARK_NIGHT, "light": LIGHT_DAY}
+_BUILTIN_IDS = {pack["id"] for pack in _BUILTIN_THEMES.values()}
+_GSETTINGS_SCHEMA = "org.gnome.desktop.interface"
+_DEFAULT_ICONS = {"breeze", "breeze-dark", "Adwaita", ""}
 
 _STATE_DEFAULTS = {"theme": "dark-night", "theme_color": None, "wallpaper": None}
 
@@ -125,6 +152,8 @@ def _normalize_pack(raw: Any) -> dict[str, Any] | None:
     if not isinstance(palette, dict):
         palette = raw.get("colors")
     if not isinstance(palette, dict):
+        palette = raw.get("seeds")
+    if not isinstance(palette, dict):
         palette = raw
     normalized_palette: dict[str, str] = {}
     for key in PALETTE_KEYS:
@@ -152,21 +181,13 @@ def _read_pack(path: Path) -> dict[str, Any] | None:
 
 
 def themes() -> dict[str, dict[str, Any]]:
-    """Return the built-in theme plus valid system and owner drop-in packs.
-
-    A valid owner pack with an existing ID takes precedence over the system
-    pack. Invalid or unreadable packs are ignored rather than blocking the
-    built-in Dark Night theme.
-    """
-    result: dict[str, dict[str, Any]] = {DARK_NIGHT["id"]: _normalize_pack(DARK_NIGHT)}
-    for path in _candidate_files(SYSTEM_THEME_DIR, ".json"):
-        pack = _read_pack(path)
-        if pack is not None:
-            result[pack["id"]] = pack
-    for path in _candidate_files(_theme_dir(), ".json"):
-        pack = _read_pack(path)
-        if pack is not None:
-            result[pack["id"]] = pack
+    """Return house themes plus drop-ins; the two house IDs are reserved."""
+    result = {pack["id"]: _normalize_pack(pack) for pack in _BUILTIN_THEMES.values()}
+    for directory in (SYSTEM_THEME_DIR, _theme_dir()):
+        for path in _candidate_files(directory, ".json"):
+            pack = _read_pack(path)
+            if pack is not None and pack["id"] not in _BUILTIN_IDS:
+                result[pack["id"]] = pack
     return result
 
 
@@ -436,11 +457,19 @@ def _merge_gtk_css(path: Path, colors: bytes) -> bytes:
     return original + separator + block + b"\n"
 
 
-def _compile_files(state: Mapping[str, Any], pack: Mapping[str, Any], icon_theme: str | None) -> list[dict[str, Any]]:
-    palette = _palette_for(pack, state["theme_color"])
+def _sway_colors(palette: Mapping[str, str]) -> list[str]:
+    return [
+        f"client.focused {palette['accent']} {palette['surface_2']} {palette['text']} {palette['accent']} {palette['accent']}",
+        f"client.focused_inactive {palette['surface_3']} {palette['surface_1']} {palette['text_secondary']} {palette['surface_3']} {palette['surface_3']}",
+        f"client.unfocused {palette['surface_1']} {palette['surface_0']} {palette['text_secondary']} {palette['surface_1']} {palette['surface_1']}",
+        f"client.urgent {palette['error']} {palette['error']} {palette['surface_0']} {palette['error']} {palette['error']}",
+    ]
+
+
+def _compile_files(state: Mapping[str, Any], palette: Mapping[str, str], icon_theme: str | None,
+                   background: str, existing_kdeglobals: str) -> list[dict[str, Any]]:
     on_accent = _on_accent(palette)
     config = _config_dir()
-    sway_dir = config / "sway"
     waybar_dir = config / "waybar"
     wofi_dir = config / "wofi"
     dunst_dir = config / "dunst/dunstrc.d"
@@ -449,19 +478,11 @@ def _compile_files(state: Mapping[str, Any], pack: Mapping[str, Any], icon_theme
     gtk3_dir = config / "gtk-3.0"
     homeserver_dir = config / "homeserver"
 
-    sway_lines = [
-        f"client.focused {palette['accent']} {palette['surface_2']} {palette['text']} {palette['accent']} {palette['accent']}\n",
-        f"client.focused_inactive {palette['surface_3']} {palette['surface_1']} {palette['text_secondary']} {palette['surface_3']} {palette['surface_3']}\n",
-        f"client.unfocused {palette['surface_1']} {palette['surface_0']} {palette['text_secondary']} {palette['surface_1']} {palette['surface_1']}\n",
-        f"client.urgent {palette['error']} {palette['error']} {palette['surface_0']} {palette['error']} {palette['error']}\n",
-    ]
-    wallpaper = state["wallpaper"]
-    if wallpaper is not None and Path(wallpaper).is_file():
-        sway_lines.append(f"output * bg {json.dumps(wallpaper, ensure_ascii=False)} fill\n")
-    sway_data = "".join(sway_lines).encode("utf-8")
+    sway_data = ("\n".join([*_sway_colors(palette), background]) + "\n").encode("utf-8")
 
     waybar_data = _css_lines("bar_", {
         "bg": palette["surface_0"], "surface": palette["surface_1"],
+        "surface_hover": palette["surface_2"], "on_accent": on_accent,
         "border": palette["outline"], "text": palette["text"],
         "text_muted": palette["text_secondary"], "accent": palette["accent"],
         "success": palette["success"], "warning": palette["warning"], "error": palette["error"],
@@ -488,11 +509,14 @@ def _compile_files(state: Mapping[str, Any], pack: Mapping[str, Any], icon_theme
         "accent_fg_color": on_accent, "window_bg_color": palette["surface_0"],
         "view_bg_color": palette["surface_0"], "card_bg_color": palette["surface_1"],
         "headerbar_bg_color": palette["surface_1"], "popover_bg_color": palette["surface_2"],
-        "theme_selected_bg_color": palette["accent"],
+        "window_fg_color": palette["text"], "view_fg_color": palette["text"],
+        "card_fg_color": palette["text"], "headerbar_fg_color": palette["text"],
+        "popover_fg_color": palette["text"], "theme_fg_color": palette["text"],
+        "theme_bg_color": palette["surface_0"], "theme_base_color": palette["surface_1"],
+        "theme_selected_bg_color": palette["accent"], "theme_selected_fg_color": on_accent,
     }
     gtk_data = _css_lines("", gtk_values).encode("utf-8")
 
-    existing_kdeglobals = _read_kdeglobals(config / "kdeglobals")
     kdeglobals_data = _merge_kdeglobals(existing_kdeglobals, palette, icon_theme).encode("utf-8")
     state_data = _state_bytes(state)
     return [
@@ -590,7 +614,15 @@ def _sway_require_success(argv: list[str]) -> None:
         raise RuntimeError("desktop-session-command-failed: swaymsg")
 
 
-def _default_sway_bg_command(palette: Mapping[str, str]) -> str:
+def _sway_image(path: str | Path) -> str:
+    return f"output * bg {json.dumps(str(path), ensure_ascii=False)} fill"
+
+
+def _default_sway_bg_command(palette: Mapping[str, str], color_scheme: str = "dark") -> str:
+    paired = SYSTEM_WALLPAPER_DIR / f"slate-horizon-{color_scheme}.png"
+    if _regular_file(paired):
+        return _sway_image(paired)
+
     config = _config_dir() / "sway/conf.d/output.conf"
     try:
         if config.is_file():
@@ -618,7 +650,22 @@ def _default_sway_bg_command(palette: Mapping[str, str]) -> str:
     return f"output * bg {palette['surface_0']} solid_color"
 
 
-def _sway_apply(state: Mapping[str, Any], palette: Mapping[str, str]) -> None:
+def _background(state: Mapping[str, Any], palette: Mapping[str, str], scheme: str) -> str:
+    wallpaper = state["wallpaper"]
+    return _sway_image(wallpaper) if wallpaper is not None else _default_sway_bg_command(palette, scheme)
+
+
+def _paired_wallpaper(wallpaper: str, scheme: str, available: set[str]) -> str:
+    path = Path(wallpaper)
+    stem, sep, variant = path.stem.rpartition("-")
+    if sep and variant in {"dark", "light"}:
+        counterpart = str(path.with_name(f"{stem}-{scheme}{path.suffix}"))
+        if counterpart in available:
+            return counterpart
+    return wallpaper
+
+
+def _sway_apply(palette: Mapping[str, str], background: str | None) -> None:
     try:
         from agathodaimon.settings import _sway
         selected = _sway.select_backend()
@@ -626,37 +673,54 @@ def _sway_apply(state: Mapping[str, Any], palette: Mapping[str, str]) -> None:
         return
     if not selected:
         return
-    socket_path = str(selected["socket"])
-    commands = [
-        f"client.focused {palette['accent']} {palette['surface_2']} {palette['text']} {palette['accent']} {palette['accent']}",
-        f"client.focused_inactive {palette['surface_3']} {palette['surface_1']} {palette['text_secondary']} {palette['surface_3']} {palette['surface_3']}",
-        f"client.unfocused {palette['surface_1']} {palette['surface_0']} {palette['text_secondary']} {palette['surface_1']} {palette['surface_1']}",
-        f"client.urgent {palette['error']} {palette['error']} {palette['surface_0']} {palette['error']} {palette['error']}",
-    ]
-    wallpaper = state.get("wallpaper")
-    if isinstance(wallpaper, str) and Path(wallpaper).is_file():
-        commands.append(f"output * bg {json.dumps(wallpaper, ensure_ascii=False)} fill")
-    elif wallpaper is None:
-        commands.append(_default_sway_bg_command(palette))
-    for command in commands:
-        _sway_require_success(["swaymsg", "-s", socket_path, command])
+    commands = _sway_colors(palette)
+    if background is not None:
+        commands.append(background)
+    _sway_require_success(["swaymsg", "-s", str(selected["socket"]), "; ".join(commands)])
 
 
-def _session_apply(state: Mapping[str, Any]) -> None:
-    if not _owner_session_available():
-        return
-    available = themes()
-    pack = available.get(str(state["theme"]))
-    if pack is None:
-        pack = available["dark-night"]
-    palette = _palette_for(pack, state.get("theme_color"))
-    _sway_apply(state, palette)
+def _gsettings(action: str, key: str, commands: list[dict[str, Any]], value: str | None = None) -> str:
+    argv = ["gsettings", action, _GSETTINGS_SCHEMA, key]
+    if value is not None:
+        argv.append(value)
+    result = _session_run(argv)
+    commands.append({"argv": argv, "returncode": result.returncode if result is not None else None})
+    if result is None or result.returncode != 0:
+        raise RuntimeError(f"desktop-session-command-failed: gsettings {action} {key}")
+    return (result.stdout or "").strip()
 
-    # GSettings is the shared GTK dark/light preference. Its CSS tokens are
-    # written separately above; apply the live preference when the tool exists.
-    if shutil.which("gsettings", path="/usr/local/bin:/usr/bin:/bin"):
-        preference = "prefer-dark" if pack["color_scheme"] == "dark" else "prefer-light"
-        _require_success(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", preference])
+
+def _gsettings_get(key: str, commands: list[dict[str, Any]]) -> str:
+    try:
+        value = ast.literal_eval(_gsettings("get", key, commands))
+    except (ValueError, SyntaxError) as error:
+        raise RuntimeError(f"desktop-session-readback-invalid: {key}") from error
+    if not isinstance(value, str):
+        raise RuntimeError(f"desktop-session-readback-invalid: {key}")
+    return value
+
+
+def _gsettings_set(key: str, value: str, commands: list[dict[str, Any]]) -> None:
+    _gsettings("set", key, commands, repr(value))
+    if _gsettings_get(key, commands) != value:
+        raise RuntimeError(f"desktop-session-readback-mismatch: {key}")
+
+
+def _kde_icon_theme(contents: str) -> str:
+    in_icons = False
+    for line in contents.splitlines():
+        section = _SECTION_HEADER_RE.fullmatch(line)
+        if section:
+            in_icons = section[1].strip() == "Icons"
+        elif in_icons:
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == "Theme":
+                return value.strip()
+    return ""
+
+
+def _session_apply(palette: Mapping[str, str], background: str | None) -> None:
+    _sway_apply(palette, background)
 
     # Reload Dunst only when its owner-session control socket answers.
     probe = _session_run(["dunstctl", "is-paused"], timeout=3.0)
@@ -719,12 +783,20 @@ def sync_icon_theme(icon_theme: str | None) -> None:
     _apply_icon_only(icon_theme)
 
 
-def apply(changes: dict[str, Any], icon_theme: str | None = None, *, write_result: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Validate, persist and compile theme state; return the resulting state.
+def apply(changes: dict[str, Any], icon_theme: str | None = None, *,
+          write_result: dict[str, Any] | None = None,
+          commands: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Serialize coordinated appearance changes for this owner home."""
+    fd = os.open(_home(), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        with flock_fd(fd):
+            return _apply(changes, icon_theme, write_result, commands)
+    finally:
+        os.close(fd)
 
-    Semantic values are validated before any directory or file is changed.
-    Unknown keys are ignored so the settings envelope can skip unseated fields.
-    """
+
+def _apply(changes: dict[str, Any], icon_theme: str | None,
+           write_result: dict[str, Any] | None, commands: list[dict[str, Any]] | None) -> dict[str, Any]:
     if not isinstance(changes, dict):
         raise ValueError("invalid:theme")
     if icon_theme is not None and (
@@ -732,7 +804,7 @@ def apply(changes: dict[str, Any], icon_theme: str | None = None, *, write_resul
     ):
         raise ValueError("invalid:icon_theme")
 
-    known = {key: changes[key] for key in ("theme", "theme_color", "wallpaper") if key in changes}
+    known = {key: changes[key] for key in ("color_scheme", "theme", "theme_color", "wallpaper") if key in changes}
     if not known:
         if icon_theme is not None:
             sync_icon_theme(icon_theme)
@@ -741,26 +813,86 @@ def apply(changes: dict[str, Any], icon_theme: str | None = None, *, write_resul
     available_themes = themes()
     current = load_state()
     next_state = dict(current)
+    requested_scheme = known.get("color_scheme")
+    if "color_scheme" in known and (not isinstance(requested_scheme, str) or requested_scheme not in _BUILTIN_THEMES):
+        raise ValueError("invalid:color_scheme:type")
     if "theme" in known:
         value = known["theme"]
         if not isinstance(value, str) or value not in available_themes:
             raise ValueError("invalid:theme")
         next_state["theme"] = value
+    elif requested_scheme is not None:
+        next_state["theme"] = _BUILTIN_THEMES[requested_scheme]["id"]
     if "theme_color" in known:
         next_state["theme_color"] = _valid_theme_color(known["theme_color"])
-    if "wallpaper" in known:
-        next_state["wallpaper"] = _valid_wallpaper(known["wallpaper"], set(wallpapers()))
 
     pack = available_themes[next_state["theme"]]
+    previous_pack = available_themes[current["theme"]]
+    scheme, previous_scheme = pack["color_scheme"], previous_pack["color_scheme"]
+    if requested_scheme is not None and requested_scheme != scheme:
+        raise ValueError("invalid:theme:color-scheme-mismatch")
+    if "wallpaper" in known:
+        next_state["wallpaper"] = _valid_wallpaper(known["wallpaper"], set(wallpapers()))
+    elif scheme != previous_scheme and current["wallpaper"] is not None:
+        next_state["wallpaper"] = _paired_wallpaper(current["wallpaper"], scheme, set(wallpapers()))
+
     config = _config_dir()
+    existing_kdeglobals = _read_kdeglobals(config / "kdeglobals")
+    live = _owner_session_available()
+    has_gsettings = live and shutil.which("gsettings", path="/usr/local/bin:/usr/bin:/bin") is not None
+    trace = commands if commands is not None else []
+    previous_settings = {}
+    if has_gsettings:
+        previous_settings = {key: _gsettings_get(key, trace) for key in ("color-scheme", "icon-theme")}
+    elif live and ("color_scheme" in known or icon_theme is not None):
+        raise ValueError("unsupported:color_scheme" if "color_scheme" in known else "unsupported:icon_theme")
+    current_icon = previous_settings.get("icon-theme", _kde_icon_theme(existing_kdeglobals))
+    if icon_theme is None:
+        icon_theme = ("breeze-dark" if scheme == "dark" else "breeze") if current_icon in _DEFAULT_ICONS else None
+
+    palette = _palette_for(pack, next_state["theme_color"])
+    background = _background(next_state, palette, scheme)
+    old_palette = _palette_for(previous_pack, current["theme_color"])
+    old_background = _background(current, old_palette, previous_scheme)
     output_dirs = [
         _theme_dir(), _wallpaper_dir(), config / "sway", config / "waybar", config / "wofi",
         config / "dunst/dunstrc.d", config / "kitty", config / "gtk-4.0", config / "gtk-3.0",
         config / "homeserver",
     ]
     _ensure_directories(output_dirs)
-    edits = _compile_files(next_state, pack, icon_theme)
-    result = _nidus_write(edits, reload=lambda: _session_apply(load_state()))
+    edits = _compile_files(next_state, palette, icon_theme, background, existing_kdeglobals)
+    attempted_settings = []
+    live_background = background if next_state["wallpaper"] is None or "wallpaper" in known or background != old_background else None
+    session_attempted = False
+
+    def update_session() -> None:
+        nonlocal session_attempted
+        for key, value in (("color-scheme", f"prefer-{scheme}"), ("icon-theme", icon_theme)):
+            if key in previous_settings and value is not None and value != previous_settings[key]:
+                attempted_settings.append(key)
+                _gsettings_set(key, value, trace)
+        if live:
+            session_attempted = True
+            _session_apply(palette, live_background)
+
+    try:
+        # Readback runs even if the files were already current but the session drifted.
+        result = _nidus_write(edits, readback=update_session)
+    except WriteError as error:
+        restore_errors = list(error.restore_errors)
+        for key in reversed(attempted_settings):
+            try:
+                _gsettings_set(key, previous_settings[key], trace)
+            except RuntimeError as restore_error:
+                restore_errors.append(restore_error)
+        if session_attempted:
+            try:
+                _session_apply(old_palette, old_background if live_background is not None else None)
+            except Exception as restore_error:
+                restore_errors.append(restore_error)
+        if restore_errors:
+            raise WriteError(error.cause, error.parts, restore_errors) from error
+        raise
     if write_result is not None:
-        write_result.update(result)
-    return next_state
+        write_result.update(result, changed=result["changed"] or bool(attempted_settings))
+    return {**next_state, "color_scheme": scheme}

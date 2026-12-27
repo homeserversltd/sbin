@@ -19,7 +19,7 @@ class SettingsControls:
 
     def build_row(self, spec):
         field = spec["field"]
-        add_row = self.advanced_expander.add_row if field in self.advanced_fields else self.group.add
+        add_row = self.advanced_expander.add_row if field in self.advanced_fields else self.field_groups[field].add
         self.status_generation[field] = 0
         self.absent_reasons[field] = spec.get("absent", "Can't be changed from Settings yet")
         kind = spec.get("kind", "entry")
@@ -40,7 +40,8 @@ class SettingsControls:
             combo.set_sensitive(False)
             add_row(combo)
             self.choices[field] = {"entry": row, "combo": combo, "values": [],
-                              "empty_label": spec.get("absent", "No selection")}
+                              "empty_label": spec.get("absent", "No selection"),
+                              "allow_none": spec.get("allow_none", False)}
         status_row = self.Adw.ActionRow(focusable=True, activatable=False, selectable=False)
         # It can be handed focus, but must never be an arrow destination.
         status_row._settings_status_line = True
@@ -298,8 +299,11 @@ class SettingsControls:
                 self.state.hydrating = False
             self.open_more(selected)
             return
-        if selected in self.choices and self.rows[selected] is self.choices[selected]["combo"] and value is None:
-            return
+        choice = self.choices.get(selected)
+        if choice is not None and self.rows[selected] is choice["combo"] and value is None:
+            index = choice["combo"].get_selected()
+            if not choice["allow_none"] or index >= len(choice["values"]):
+                return
         if value == previous and selected not in self.action_buttons:
             return
         if selected in self.numeric_choices and self.rows[selected] is self.choices[selected]["entry"]:

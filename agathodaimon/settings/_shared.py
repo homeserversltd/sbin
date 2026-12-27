@@ -43,6 +43,7 @@ OWNER_HOME = Path("/home/owner")
 OWNER_SESSION_TOOLS = {"pactl", "wpctl", "pw-dump", "hyprctl", "dunstctl", "xdg-settings", "gsettings", "pw-play", "paplay"}
 SWAY_SESSION_UNAVAILABLE = "sway-session-unavailable"
 CURSOR_FIELDS = {"cursor_size", "cursor_theme"}
+APPEARANCE_THEME_FIELDS = frozenset({"color_scheme", "theme", "theme_color", "wallpaper"})
 
 
 def home() -> Path:
@@ -300,19 +301,17 @@ def _mark_external_change(receipt: Receipt) -> None:
 def apply_appearance_theme(changes: dict[str, Any], receipt: Receipt, *, icon_theme: str | None = None) -> dict[str, Any]:
     from agathodaimon.settings.appearance import _theme_compile
 
-    previous = _theme_compile.load_state()
-    if not isinstance(previous, dict):
-        raise ValueError("invalid:appearance-state")
     write_result: dict[str, Any] = {}
     try:
-        state = _theme_compile.apply(changes, icon_theme=icon_theme, write_result=write_result)
+        state = _theme_compile.apply(changes, icon_theme=icon_theme, write_result=write_result,
+                                     commands=receipt.commands)
     except Exception as error:
         if getattr(error, "restore_errors", None):
             _mark_external_change(receipt)
         raise
     if not isinstance(state, dict) or any(field not in state for field in changes):
         raise ValueError("invalid:appearance-state")
-    if write_result.get("changed") or any(previous.get(field) != state[field] for field in changes):
+    if write_result.get("changed"):
         _mark_external_change(receipt)
     return state
 
@@ -330,7 +329,7 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
         else: monitor_edit(receipt,field,scalar(value,field))
         return
     if kind == "appearance":
-        if field in {"theme", "theme_color", "wallpaper"}:
+        if field in APPEARANCE_THEME_FIELDS:
             apply_appearance_theme({field: value}, receipt)
             return
         if field in {"cursor_size", "font_size", "text_scale"}:
@@ -387,12 +386,9 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
             if not good: raise ValueError("command-failed:" + field)
             _mark_external_change(receipt)
             return
-        if field == "color_scheme":
-            if isinstance(value,bool): val="1" if value else "0"
-            elif isinstance(value,str) and value.lower() in ("dark","light"): val="1" if value.lower()=="dark" else "0"
-            else: raise ValueError("invalid:color_scheme:type")
-        else: val=str(scalar(value,field))
-        gkey={"color_scheme":"color-scheme","icon_theme":"icon-theme","cursor_theme":"cursor-theme","font":"font-name"}[field]; gval=("prefer-dark" if val=="1" else "prefer-light") if field=="color_scheme" else val
+        val = str(scalar(value, field))
+        gkey = {"icon_theme": "icon-theme", "cursor_theme": "cursor-theme", "font": "font-name"}[field]
+        gval = val
         require("gsettings", field)
         from agathodaimon.settings import _parity
         set_cursor = field == "cursor_theme"

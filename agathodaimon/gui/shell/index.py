@@ -664,11 +664,10 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 widget = plug.build_widget()
                 page, _scroller = _ensure_page_scroller(Gtk, widget)
                 self.window.set_title(plug.title)
-                self.window.set_default_size(720, 640)
-                header = Adw.HeaderBar()
-                header.set_title_widget(Gtk.Box())
-                shown = _toolbar(Adw, header, page) if _pack_header_buttons(header, widget) else page
-                self.set_settings_content(shown, warning)
+                self.window.set_default_size(760, 780)
+                header = Adw.HeaderBar(decoration_layout=":close", show_end_title_buttons=True)
+                _pack_header_buttons(header, widget)
+                self.set_settings_content(_toolbar(Adw, header, page), warning)
                 content = {"root": page}
                 _install_page_keyboard(self.window, Gtk, Gdk, Adw, lambda: content["root"])
                 return

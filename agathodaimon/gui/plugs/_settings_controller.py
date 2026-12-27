@@ -44,6 +44,12 @@ class SettingsWidgetController(SettingsControls, SettingsPresentation, SettingsI
         if self.page is None:
             self.page = _page(self.Adw, plug)
         self.group = _group(self.Adw, self.page, group_title)
+        self.groups = {group_title: self.group}
+        for spec in self.specs:
+            title = spec.get("group", group_title)
+            if title not in self.groups:
+                self.groups[title] = _group(self.Adw, self.page, title)
+        self.field_groups = {spec["field"]: self.groups[spec.get("group", group_title)] for spec in self.specs}
 
         self.state = SettingsViewState()
         self.rows: dict[str, Any] = {}
