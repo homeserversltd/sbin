@@ -1,15 +1,14 @@
 """The owner's household-zone following preference in appliance config."""
 from contextlib import contextmanager
-from importlib import import_module
 import json
+import os
 import stat
 
+from agathodaimon._nidus.json_splice import insert_member, load, object_members
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings._timezone_guard import require_timezone_change_allowed
-
-# Reuse the existing appliance-config member splicer and atomic writer.
-_writer = import_module("agathodaimon.update.module-toggle.index")
 
 
 def _config_path():
@@ -22,7 +21,7 @@ def _load():
     if not stat.S_ISREG(metadata.st_mode):
         raise ValueError("agathodaimon-zone-mode-config-invalid")
     raw = path.read_text(encoding="utf-8")
-    document = _writer._load(raw)
+    document = load(raw)
     section = document.get("time", {})
     if not isinstance(section, dict):
         raise ValueError("agathodaimon-zone-mode-config-invalid")
@@ -68,20 +67,22 @@ def set_mode_locked(mode):
     path, metadata, raw, document, previous = _load()
     if previous == mode and "zone_mode" in document.get("time", {}):
         return False
-    start, end, members = _writer._object_members(raw)
+    start, end, members = object_members(raw)
     encoded = json.dumps(mode)
     if "time" not in members:
-        updated = _writer._insert_member(raw, start, end, "time", json.dumps({"zone_mode": mode}))
+        updated = insert_member(raw, start, end, "time", json.dumps({"zone_mode": mode}))
     else:
         section_start, _ = members["time"]
-        section_start, section_end, section_members = _writer._object_members(raw, section_start)
+        section_start, section_end, section_members = object_members(raw, section_start)
         if "zone_mode" in section_members:
             a, b = section_members["zone_mode"]
             updated = raw[:a] + encoded + raw[b:]
         else:
-            updated = _writer._insert_member(raw, section_start, section_end, "zone_mode", encoded)
+            updated = insert_member(raw, section_start, section_end, "zone_mode", encoded)
     current = path.lstat()
     if (current.st_dev, current.st_ino, current.st_mtime_ns, current.st_size) != (metadata.st_dev, metadata.st_ino, metadata.st_mtime_ns, metadata.st_size) or path.read_text(encoding="utf-8") != raw:
         raise ValueError("agathodaimon-zone-mode-config-concurrent-update")
-    _writer._atomic_write(path, updated.encode("utf-8"), stat.S_IMODE(metadata.st_mode), metadata.st_uid, metadata.st_gid, ".config.")
+    owner = (metadata.st_uid, metadata.st_gid) if os.geteuid() == 0 else None
+    atomic_replace(path, updated.encode("utf-8"), stat.S_IMODE(metadata.st_mode),
+                   owner=owner, prefix=".config.", fsync_dir=True)
     return True

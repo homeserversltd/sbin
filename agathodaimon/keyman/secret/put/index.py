@@ -14,13 +14,13 @@ import time
 import unicodedata
 
 from agathodaimon._envelope import EnvelopeError, SECRET_FIELD_INVALID, read, wipe_bytes
+from agathodaimon._nidus.json_splice import load, object_members
 from agathodaimon._nidus.lock import held, household_config_held
 from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.lib.keyman_custody.common import _scrub
 
-_CONFIG = import_module("agathodaimon.update.module-toggle.index")
 _BAND = "keyman/secret/put"
 _PREFIX = "keyman-secret-"
 _MAX_INPUT = 16384
@@ -92,7 +92,7 @@ def _replace_config(directory, filename, raw, meta, updated):
 
 
 def _register(raw, name):
-    document = _CONFIG._load(raw)
+    document = load(raw)
     section = document.get("secrets")
     if section is not None and not isinstance(section, dict):
         raise Refusal("register-invalid")
@@ -117,14 +117,14 @@ def _register(raw, name):
 
 
 def _edited_config(raw, section, entries):
-    start, end, members = _CONFIG._object_members(raw)
+    start, end, members = object_members(raw)
     rendered = json.dumps(entries, ensure_ascii=True)
     if section is None:
         key = "secrets"
         rendered = '{"entries": ' + rendered + "}"
     else:
         key = "entries"
-        start, end, members = _CONFIG._object_members(raw, members["secrets"][0])
+        start, end, members = object_members(raw, members["secrets"][0])
     if key in members:
         first, last = members[key]
         return raw[:first] + rendered + raw[last:]
