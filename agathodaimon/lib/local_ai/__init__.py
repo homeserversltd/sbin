@@ -8,6 +8,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import fcntl
+from functools import lru_cache
 from ipaddress import IPv4Address
 import json
 import os
@@ -24,26 +25,26 @@ from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_pat
 from agathodaimon._nidus.unit import systemctl
 
 GIB = 1024 ** 3
-ROLES = {"brain": "text-to-text", "embed": "embedding", "ear": "speech-to-text", "rerank": "reranking",
-         "eye": "vision", "mouth": "text-to-speech"}
+LOCAL_AI_SCHEMA = "appliance.local_ai.v1"
 DEFAULT_CTX = {"brain": 24576, "embed": 4096, "ear": 4608, "rerank": 8192, "eye": 4096, "mouth": 4096}
 DEFAULT_PORT = {"brain": 8100, "embed": 8101, "ear": 8090, "rerank": 8103, "eye": 8104, "mouth": 8105}
-_OPTIONAL_SLOTS = {"rerank", "eye", "mouth"}
 FORMULA = ("blocks(model) = ceil((file_bytes + kv_bytes(ctx)) / GiB); GiB = 1073741824; "
-           "file_bytes includes paired mmproj; kv_bytes(ctx) = ceil(ctx * kv_bytes_per_ctx * (k + v) / 64); "
-           "k/v sixteenths per element: f16 (default) = 32, q8_0 = 17, q4_0 = 9")
+           "file_bytes includes paired mmproj; "
+           "kv_bytes(ctx) = ceil(ctx * (kv_k_bytes_per_ctx * k + kv_v_bytes_per_ctx * v) / 32); "
+           "k/v sixteenths per element: f32 = 64, f16 (default) = 32, bf16 = 32, "
+           "q8_0 = 17, q5_1 = 12, q5_0 = 11, q4_1 = 10, q4_0 = 9, iq4_nl = 9")
 KV_ESTIMATE = "f16 K+V: 2 * layers * kv_heads * (key_length + value_length) bytes per ctx token; missing dimensions estimated as 32 layers, 8 KV heads, 128 key/value dimensions"
 MAX_HEADER = 128 * 1024 * 1024
 MAX_SIDECAR = 65_536
 SIDECAR_SCHEMA = "appliance.local_ai.model_sidecar.v1"
-_CACHE_SIXTEENTHS = {"f16": 32, "q8_0": 17, "q4_0": 9}
+_CACHE_SIXTEENTHS = {
+    "f32": 64, "f16": 32, "bf16": 32,
+    "q8_0": 17, "q5_1": 12, "q5_0": 11,
+    "q4_1": 10, "q4_0": 9, "iq4_nl": 9,
+}
+_QUANTIZED_CACHE_TYPES = frozenset({"q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"})
 _GGUF_POOLING = {0: "none", 1: "mean", 2: "cls", 3: "last", 4: "rank"}
 _SWITCH = ("on", "off", "auto")
-_FLAG_CHOICES = {"flash_attn": _SWITCH, "cache_type_k": tuple(_CACHE_SIXTEENTHS),
-                 "cache_type_v": tuple(_CACHE_SIXTEENTHS), "pooling": tuple(_GGUF_POOLING.values()),
-                 "reasoning": _SWITCH}
-_FLAG_MIN = {"batch": 1, "ubatch": 1, "parallel": 1, "reasoning_budget": -1, "cache_ram": 0}
-_ENGINE_FLAGS = (*_FLAG_CHOICES, *_FLAG_MIN, "alias", "ui", "host")
 _REASONING_MARKERS = (b"<think>", b"</think>", b"enable_thinking", b"reasoning_content", b"<|thought|>")
 _SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
 _METADATA = re.compile(
@@ -53,10 +54,174 @@ _METADATA = re.compile(
 )
 _SHEET_TYPES = {"name": str, "size_label": str, "file_type": int, "context_length": int, "licence": str,
                 "embedding_length": int, "pooling_type": (int, str), "reasoning_capable": bool}
+_DEFAULT_PARAMETERS = {
+    "ctx": {"type": "integer", "minimum": 1, "maximum": 16777216, "recommendation_eligible": True},
+    "flash_attn": {"type": ["string", "null"], "enum": [*_SWITCH, None], "recommendation_eligible": True},
+    "cache_type_k": {"type": ["string", "null"], "enum": [*_CACHE_SIXTEENTHS, None], "recommendation_eligible": True},
+    "cache_type_v": {"type": ["string", "null"], "enum": [*_CACHE_SIXTEENTHS, None], "recommendation_eligible": True},
+    "batch": {"type": ["integer", "null"], "minimum": 1, "recommendation_eligible": True},
+    "ubatch": {"type": ["integer", "null"], "minimum": 1, "recommendation_eligible": True},
+    "parallel": {"type": ["integer", "null"], "minimum": 1, "recommendation_eligible": True},
+    "alias": {"type": ["string", "null"], "maxLength": 128, "recommendation_eligible": False},
+    "pooling": {"type": ["string", "null"], "enum": [*_GGUF_POOLING.values(), None], "recommendation_eligible": True},
+    "reasoning": {"type": ["string", "null"], "enum": [*_SWITCH, None], "recommendation_eligible": True},
+    "reasoning_budget": {"type": ["integer", "null"], "minimum": -1, "recommendation_eligible": True},
+    "cache_ram": {"type": ["integer", "null"], "minimum": 0, "recommendation_eligible": True},
+    "ui": {"type": ["boolean", "null"], "recommendation_eligible": False},
+    "host": {"type": ["string", "null"], "maxLength": 45, "format": "ipv4", "recommendation_eligible": False},
+}
+_DEFAULT_COMMON_PARAMS = (
+    "ctx", "flash_attn", "cache_type_k", "cache_type_v", "batch", "ubatch",
+    "parallel", "alias", "cache_ram", "ui", "host",
+)
+_DEFAULT_MODEL_TYPES = {
+    "text-to-text": {
+        "slot": "brain", "required_slot": True, "requires_mmproj": False,
+        "parameters": ("ctx", "flash_attn", "cache_type_k", "cache_type_v", "batch", "ubatch",
+                       "parallel", "alias", "reasoning", "reasoning_budget", "cache_ram", "ui", "host"),
+    },
+    "embedding": {
+        "slot": "embed", "required_slot": True, "requires_mmproj": False,
+        "parameters": ("ctx", "flash_attn", "cache_type_k", "cache_type_v", "batch", "ubatch",
+                       "parallel", "alias", "pooling", "cache_ram", "ui", "host"),
+    },
+    "speech-to-text": {
+        "slot": "ear", "required_slot": True, "requires_mmproj": True,
+        "parameters": _DEFAULT_COMMON_PARAMS,
+    },
+    "reranking": {
+        "slot": "rerank", "required_slot": False, "requires_mmproj": False,
+        "parameters": ("ctx", "flash_attn", "cache_type_k", "cache_type_v", "batch", "ubatch",
+                       "parallel", "alias", "pooling", "cache_ram", "ui", "host"),
+    },
+    "vision": {
+        "slot": "eye", "required_slot": False, "requires_mmproj": True,
+        "parameters": _DEFAULT_COMMON_PARAMS,
+    },
+    "text-to-speech": {
+        "slot": "mouth", "required_slot": False, "requires_mmproj": False,
+        "parameters": _DEFAULT_COMMON_PARAMS,
+    },
+}
 
 
 class LocalAIError(ValueError):
     pass
+
+
+def _compile_seat(raw_parameters: dict, raw_model_types: dict) -> dict:
+    parameters = {}
+    for key, spec in raw_parameters.items():
+        if not isinstance(key, str) or not isinstance(spec, dict):
+            continue
+        raw_type = spec.get("type")
+        if isinstance(raw_type, str):
+            types = frozenset({raw_type})
+        elif isinstance(raw_type, (list, tuple)):
+            types = frozenset(item for item in raw_type if isinstance(item, str))
+        else:
+            types = frozenset()
+        raw_enum = spec.get("enum")
+        if isinstance(raw_enum, (list, tuple)):
+            nullable = "null" in types or any(item is None for item in raw_enum)
+            choices = tuple(item for item in raw_enum if item is not None)
+        else:
+            nullable = "null" in types
+            choices = None
+        minimum = spec.get("minimum")
+        maximum = spec.get("maximum")
+        max_length = spec.get("maxLength")
+        fmt = spec.get("format")
+        parameters[key] = {
+            "types": types,
+            "nullable": nullable,
+            "choices": choices,
+            "min": minimum if type(minimum) is int else None,
+            "max": maximum if type(maximum) is int else None,
+            "max_length": max_length if type(max_length) is int else None,
+            "format": fmt if isinstance(fmt, str) else None,
+            "recommendation_eligible": spec.get("recommendation_eligible") is True,
+        }
+    roles = {}
+    role_slots = {}
+    optional_slots = set()
+    mmproj_roles = set()
+    role_parameters = {}
+    for role, spec in raw_model_types.items():
+        if not isinstance(role, str) or not isinstance(spec, dict):
+            continue
+        slot_name = spec.get("slot")
+        if isinstance(slot_name, str) and slot_name:
+            roles[slot_name] = role
+            role_slots[role] = slot_name
+            if spec.get("required_slot") is False:
+                optional_slots.add(slot_name)
+        if spec.get("requires_mmproj") is True:
+            mmproj_roles.add(role)
+        raw_params = spec.get("parameters")
+        role_parameters[role] = frozenset(
+            item for item in (raw_params if isinstance(raw_params, (list, tuple)) else ())
+            if isinstance(item, str)
+        )
+    return {
+        "parameters": parameters,
+        "roles": roles,
+        "role_slots": role_slots,
+        "optional_slots": frozenset(optional_slots),
+        "mmproj_roles": frozenset(mmproj_roles),
+        "role_parameters": role_parameters,
+        "engine_flags": tuple(key for key in parameters if key != "ctx"),
+        "recommended_keys": tuple(key for key, item in parameters.items() if item["recommendation_eligible"]),
+    }
+
+
+_DEFAULT_SEAT = _compile_seat(_DEFAULT_PARAMETERS, _DEFAULT_MODEL_TYPES)
+
+
+@lru_cache(maxsize=4)
+def _read_seat_spec(path_text: str, fingerprint: tuple[int, int]) -> dict:
+    try:
+        seat = json.loads(Path(path_text).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return _DEFAULT_SEAT
+    if not isinstance(seat, dict):
+        return _DEFAULT_SEAT
+    if "schema" in seat and seat["schema"] != LOCAL_AI_SCHEMA:
+        raise LocalAIError("local-ai-foreign-schema")
+    raw_parameters = seat.get("parameters")
+    raw_model_types = seat.get("model_types")
+    has_parameters = isinstance(raw_parameters, dict) and bool(raw_parameters)
+    has_model_types = isinstance(raw_model_types, dict) and bool(raw_model_types)
+    if not has_parameters and not has_model_types:
+        return _DEFAULT_SEAT
+    return _compile_seat(
+        raw_parameters if has_parameters else _DEFAULT_PARAMETERS,
+        raw_model_types if has_model_types else _DEFAULT_MODEL_TYPES,
+    )
+
+
+def _seat_spec() -> dict:
+    """Load the canonical appliance.local_ai.v1 seat, falling back cleanly when absent."""
+    path = appliance_runtime_path("seats") / (LOCAL_AI_SCHEMA + ".json")
+    try:
+        info = path.stat()
+    except OSError:
+        return _DEFAULT_SEAT
+    return _read_seat_spec(str(path), (info.st_mtime_ns, info.st_ino))
+
+
+def _cache_sixteenths(value) -> int:
+    if value is None:
+        return 32
+    if type(value) is str and value in _CACHE_SIXTEENTHS:
+        return _CACHE_SIXTEENTHS[value]
+    raise LocalAIError("local-ai-slot-cache-type-invalid")
+
+
+def __getattr__(name: str):
+    if name == "ROLES":
+        return dict(_seat_spec()["roles"])
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _config() -> dict:
@@ -84,41 +249,62 @@ def _config() -> dict:
     return local
 
 
-def _valid_engine_flag(key: str, value) -> bool:
-    if key in _FLAG_CHOICES:
-        return type(value) is str and value in _FLAG_CHOICES[key]
-    if key in _FLAG_MIN:
-        return type(value) is int and value >= _FLAG_MIN[key]
+def _valid_engine_flag(key: str, value, *, seat: dict | None = None) -> bool:
+    seat = seat if seat is not None else _seat_spec()
+    spec = seat["parameters"].get(key)
+    if spec is None:
+        return False
     if key == "alias":
-        return (type(value) is str and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value) is not None
+        max_length = spec["max_length"] or 128
+        return (type(value) is str
+                and re.fullmatch(rf"[A-Za-z0-9._-]{{1,{max_length}}}", value) is not None
                 and not value.startswith("-") and value not in {".", ".."})
-    if key == "ui":
-        return type(value) is bool
-    if key == "host" and type(value) is str:
+    if spec["format"] == "ipv4":
+        if type(value) is not str or (spec["max_length"] is not None and len(value) > spec["max_length"]):
+            return False
         try:
             IPv4Address(value)
         except ValueError:
             return False
         return True
+    if spec["choices"] is not None:
+        return any(type(value) is type(choice) and value == choice for choice in spec["choices"])
+    if "integer" in spec["types"]:
+        if type(value) is not int:
+            return False
+        if spec["min"] is not None and value < spec["min"]:
+            return False
+        if spec["max"] is not None and value > spec["max"]:
+            return False
+        return True
+    if "boolean" in spec["types"]:
+        return type(value) is bool
+    if "string" in spec["types"]:
+        return type(value) is str and (spec["max_length"] is None or len(value) <= spec["max_length"])
     return False
 
 
 def _slot(local: dict, name: str) -> dict:
-    if name not in ROLES:
+    seat = _seat_spec()
+    roles = seat["roles"]
+    if name not in roles:
         raise LocalAIError("local-ai-slot-unknown")
-    if name in _OPTIONAL_SLOTS and name not in local["slots"]:
+    if name in seat["optional_slots"] and name not in local["slots"]:
         raise LocalAIError("local-ai-slot-undeclared")
     value = local["slots"].get(name, {})
-    if not isinstance(value, dict) or value.get("role", ROLES[name]) != ROLES[name]:
+    if not isinstance(value, dict) or value.get("role", roles[name]) != roles[name]:
         raise LocalAIError("local-ai-slot-role-invalid")
     value = dict(value)
-    value.setdefault("role", ROLES[name])
+    value.setdefault("role", roles[name])
     value.setdefault("model", None)
     value.setdefault("mmproj", None)
     value.setdefault("ctx", DEFAULT_CTX[name])
     value.setdefault("port", DEFAULT_PORT[name])
     value.setdefault("lan", False)
-    if type(value["ctx"]) is not int or not 0 < value["ctx"] <= 16777216:
+    ctx_spec = seat["parameters"].get("ctx")
+    ctx_min = ctx_spec["min"] if ctx_spec and ctx_spec["min"] is not None else 1
+    ctx_max = ctx_spec["max"] if ctx_spec and ctx_spec["max"] is not None else 16777216
+    if type(value["ctx"]) is not int or not ctx_min <= value["ctx"] <= ctx_max:
         raise LocalAIError("local-ai-slot-ctx-invalid")
     if type(value["port"]) is not int or not 0 < value["port"] < 65536:
         raise LocalAIError("local-ai-slot-port-invalid")
@@ -130,10 +316,12 @@ def _slot(local: dict, name: str) -> dict:
                 or filename in {".", ".."} or "/" in filename or "\\" in filename
                 or any(ord(char) < 32 for char in filename) or not filename.lower().endswith(".gguf")):
             raise LocalAIError("local-ai-slot-file-invalid")
-    for field in _ENGINE_FLAGS:
+    for field in seat["engine_flags"]:
         setting = value.setdefault(field, None)
-        if setting is not None and not _valid_engine_flag(field, setting):
+        if setting is not None and not _valid_engine_flag(field, setting, seat=seat):
             raise LocalAIError("local-ai-slot-" + field.replace("_", "-") + "-invalid")
+    if value.get("flash_attn") == "off" and value.get("cache_type_v") in _QUANTIZED_CACHE_TYPES:
+        raise LocalAIError("local-ai-slot-quantized-v-requires-flash-attn")
     return value
 
 
@@ -277,8 +465,8 @@ def _role(header: dict) -> str | None:
     return "text-to-text"
 
 
-def _kv(header: dict) -> int:
-    """Return the unscaled f16 K+V baseline per context token."""
+def _kv_parts(header: dict) -> tuple[int, int]:
+    """Return the unscaled f16 (K, V) baselines per context token."""
     values = header["values"]
     prefix = str(values.get("general.architecture", "")) + "."
 
@@ -288,8 +476,15 @@ def _kv(header: dict) -> int:
 
     heads = positive("attention.head_count", 32)
     dimension = positive("embedding_length", heads * 128) // heads
-    return (2 * positive("block_count", 32) * positive("attention.head_count_kv", 8)
-            * (positive("attention.key_length", dimension) + positive("attention.value_length", dimension)))
+    scale = 2 * positive("block_count", 32) * positive("attention.head_count_kv", 8)
+    return (scale * positive("attention.key_length", dimension),
+            scale * positive("attention.value_length", dimension))
+
+
+def _kv(header: dict) -> int:
+    """Return the unscaled f16 K+V baseline per context token."""
+    kv_k, kv_v = _kv_parts(header)
+    return kv_k + kv_v
 
 
 def _valid_sheet_field(key: str, value) -> bool:
@@ -332,18 +527,20 @@ def _sidecar_projection(value) -> dict | None:
     for key, limit in (("summary", 512), ("notes", 2048)):
         if _sidecar_text(value.get(key), limit):
             result[key] = value[key]
+    seat = _seat_spec()
     recommended = value.get("recommended")
     if isinstance(recommended, dict):
         defaults = {}
-        ctx = recommended.get("ctx")
-        if type(ctx) is int and ctx > 0:
-            defaults["ctx"] = ctx
-        for key in (*_FLAG_CHOICES, *_FLAG_MIN):
-            if key in recommended:
-                setting = recommended[key]
-                if (_valid_engine_flag(key, setting) or (setting is None and
-                        (key in _FLAG_CHOICES or key in {"reasoning_budget", "cache_ram"}))):
-                    defaults[key] = setting
+        for key in seat["recommended_keys"]:
+            if key not in recommended:
+                continue
+            setting = recommended[key]
+            param = seat["parameters"][key]
+            if setting is None:
+                if param["nullable"] or key == "ctx":
+                    defaults[key] = None
+            elif _valid_engine_flag(key, setting, seat=seat):
+                defaults[key] = setting
         result["recommended"] = defaults
     source = value.get("source")
     if isinstance(source, dict):
@@ -422,7 +619,11 @@ def _sidecar_facts(path: Path, known: dict) -> dict:
 
 
 def _header_facts(header: dict) -> dict:
-    return {"role": _role(header), "kv_bytes_per_ctx": _kv(header),
+    kv_k, kv_v = _kv_parts(header)
+    return {"role": _role(header),
+            "kv_bytes_per_ctx": kv_k + kv_v,
+            "kv_k_bytes_per_ctx": kv_k,
+            "kv_v_bytes_per_ctx": kv_v,
             "architecture": header["values"].get("general.architecture"),
             "header_bytes": header["header_bytes"],
             "sheet": _sheet(header["values"], header["reasoning_capable"])}
@@ -431,16 +632,19 @@ def _header_facts(header: dict) -> dict:
 def _file_facts(path: Path, known=None, *, sidecar_path: Path | None = None) -> dict:
     info = path.stat()
     known = known if isinstance(known, dict) else {}
-    # Old facts have no sidecar stamp and need one read to discover the new sheet fields.
+    # Old facts have no sidecar stamp or split K/V baselines and re-parse once.
     if ("sidecar_mtime" in known and type(known.get("bytes")) is int
             and known["bytes"] == info.st_size and type(known.get("mtime")) is int
             and known["mtime"] == int(info.st_mtime)
             and "role" in known and (known["role"] is None or isinstance(known["role"], str))
             and type(known.get("kv_bytes_per_ctx")) is int and known["kv_bytes_per_ctx"] > 0
+            and type(known.get("kv_k_bytes_per_ctx")) is int and known["kv_k_bytes_per_ctx"] > 0
+            and type(known.get("kv_v_bytes_per_ctx")) is int and known["kv_v_bytes_per_ctx"] > 0
             and type(known.get("header_bytes")) is int and "architecture" in known
             and isinstance(known.get("sheet"), dict)
             and all(_valid_sheet_field(key, value) for key, value in known["sheet"].items())):
-        header = {key: known[key] for key in ("role", "kv_bytes_per_ctx", "architecture", "header_bytes")}
+        header = {key: known[key] for key in ("role", "kv_bytes_per_ctx", "kv_k_bytes_per_ctx",
+                                              "kv_v_bytes_per_ctx", "architecture", "header_bytes")}
         sheet = dict(known["sheet"])
         if type(sheet.get("pooling_type")) is int:
             sheet["pooling_type"] = _GGUF_POOLING[sheet["pooling_type"]]
@@ -452,21 +656,25 @@ def _file_facts(path: Path, known=None, *, sidecar_path: Path | None = None) -> 
 
 
 def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: list[str] | None = None, allow_unpaired: bool = False, facts=None, get_facts=None) -> dict:
+    seat = _seat_spec()
+    optional_slots = seat["optional_slots"]
+    mmproj_roles = seat["mmproj_roles"]
     path = _model_path(local["shelf"], filename)
     if facts is None:
         facts = _header_facts(gguf_metadata(path))
     role = facts["role"]
     if role is None or filename.lower().startswith("mmproj"):
         raise LocalAIError("local-ai-projector-is-not-a-save")
-    name = next((name for name, expected in ROLES.items() if expected == role), None)
+    name = seat["role_slots"].get(role)
     if name is None:
         raise LocalAIError("local-ai-model-role-invalid")
-    configured = {"ctx": DEFAULT_CTX[name]} if name in _OPTIONAL_SLOTS and name not in local["slots"] else _slot(local, name)
+    configured = {"ctx": DEFAULT_CTX[name]} if name in optional_slots and name not in local["slots"] else _slot(local, name)
     effective = slot if slot is not None else configured
     ctx = effective["ctx"]
     mmproj = None
     mmproj_bytes = 0
-    if role in {"speech-to-text", "vision"}:
+    if role in mmproj_roles:
+        signal_role = "speech" if role == "speech-to-text" else "vision" if role == "vision" else role
         mmproj = slot.get("mmproj") if slot is not None else (
             configured.get("mmproj") if configured.get("model") == filename else None)
         if mmproj is None:
@@ -481,28 +689,38 @@ def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: l
             mmproj = matching[0] if len(matching) == 1 else candidates[0] if len(candidates) == 1 else None
         if mmproj is None:
             if not allow_unpaired:
-                raise LocalAIError("local-ai-" + ("speech" if role == "speech-to-text" else "vision") + "-projector-ambiguous-or-missing")
+                raise LocalAIError("local-ai-" + signal_role + "-projector-ambiguous-or-missing")
         else:
             projector = _model_path(local["shelf"], mmproj)
             projector_role = get_facts(mmproj)["role"] if get_facts is not None else _role(gguf_metadata(projector))
             if projector_role is not None and not mmproj.lower().startswith("mmproj"):
-                raise LocalAIError("local-ai-" + ("speech" if role == "speech-to-text" else "vision") + "-projector-invalid")
+                raise LocalAIError("local-ai-" + signal_role + "-projector-invalid")
             mmproj_bytes = projector.stat().st_size
     model_bytes = path.stat().st_size
     file_bytes = model_bytes + mmproj_bytes
     per_ctx = facts["kv_bytes_per_ctx"]
-    k = _CACHE_SIXTEENTHS.get(effective.get("cache_type_k"), _CACHE_SIXTEENTHS["f16"])
-    v = _CACHE_SIXTEENTHS.get(effective.get("cache_type_v"), _CACHE_SIXTEENTHS["f16"])
-    kv_bytes = (ctx * per_ctx * (k + v) + 63) // 64
+    kv_k = facts.get("kv_k_bytes_per_ctx")
+    kv_v = facts.get("kv_v_bytes_per_ctx")
+    has_split = type(kv_k) is int and kv_k > 0 and type(kv_v) is int and kv_v > 0
+    k = _cache_sixteenths(effective.get("cache_type_k"))
+    v = _cache_sixteenths(effective.get("cache_type_v"))
+    if has_split:
+        kv_bytes = (ctx * (kv_k * k + kv_v * v) + 31) // 32
+    else:
+        kv_bytes = (ctx * per_ctx * (k + v) + 63) // 64
+    signal_role = "speech" if role == "speech-to-text" else "vision" if role == "vision" else role
     return {"file": filename, "role": role, "bytes": model_bytes,
             "mmproj": mmproj, "mmproj_bytes": mmproj_bytes, "file_bytes": file_bytes,
-            "ctx": ctx, "kv_bytes_per_ctx": per_ctx, "kv_bytes": kv_bytes,
+            "ctx": ctx, "kv_bytes_per_ctx": per_ctx,
+            "kv_k_bytes_per_ctx": kv_k if has_split else 0,
+            "kv_v_bytes_per_ctx": kv_v if has_split else 0,
+            "kv_bytes": kv_bytes,
             "blocks": (file_bytes + kv_bytes + GIB - 1) // GIB,
             "architecture": facts["architecture"], "header_bytes": facts["header_bytes"], "sheet": facts["sheet"],
             **{key: facts[key] for key in ("sidecar", "sidecar_signal") if key in facts},
-            "selectable": role not in {"speech-to-text", "vision"} or mmproj is not None,
-            "firstMissingSignal": ("local-ai-" + ("speech" if role == "speech-to-text" else "vision") + "-projector-ambiguous-or-missing"
-                                   if role in {"speech-to-text", "vision"} and mmproj is None else "none")}
+            "selectable": role not in mmproj_roles or mmproj is not None,
+            "firstMissingSignal": ("local-ai-" + signal_role + "-projector-ambiguous-or-missing"
+                                   if role in mmproj_roles and mmproj is None else "none")}
 
 
 def library(local: dict, known=None) -> dict:
@@ -561,7 +779,7 @@ def library(local: dict, known=None) -> dict:
         card_info = card(local, get_facts=get_facts)
     except (OSError, ValueError):
         card_info = None
-    role_slots = {role: slot for slot, role in ROLES.items()}
+    role_slots = _seat_spec()["role_slots"]
     for entry in saves:
         slot_name = role_slots.get(entry.get("role"))
         entry["fits"] = (card_info is not None and slot_name in card_info["slots"]
@@ -802,9 +1020,10 @@ def card(local: dict, *, get_facts=None) -> dict:
         name = configured_card.get("name")
         if isinstance(name, str) and name.strip():
             gpu["name"] = name.strip()
+    seat = _seat_spec()
     slots = {}
-    for name in ROLES:
-        if name in _OPTIONAL_SLOTS and name not in local["slots"]:
+    for name in seat["roles"]:
+        if name in seat["optional_slots"] and name not in local["slots"]:
             continue
         slot = _slot(local, name)
         model = slot["model"]
@@ -815,8 +1034,10 @@ def card(local: dict, *, get_facts=None) -> dict:
         slots[name] = {"role": slot["role"], "model": slot["model"], "blocks": save["blocks"] if save else 0,
                        "held_gib": (save["file_bytes"] + save["kv_bytes"]) / GIB if save is not None else None,
                        "ctx": slot["ctx"], "kv_bytes_per_ctx": save["kv_bytes_per_ctx"] if save else 0,
+                       "kv_k_bytes_per_ctx": save["kv_k_bytes_per_ctx"] if save else 0,
+                       "kv_v_bytes_per_ctx": save["kv_v_bytes_per_ctx"] if save else 0,
                        "embedding_length": save["sheet"].get("embedding_length") if save else None,
-                       **{key: slot[key] for key in _ENGINE_FLAGS if slot[key] is not None}}
+                       **{key: slot[key] for key in seat["engine_flags"] if slot[key] is not None}}
     total = gpu["bytes"] // GIB
     used = sum(slot["blocks"] for slot in slots.values())
     return {"ok": True, "gpu": gpu, "total_blocks": total, "slots": slots,
@@ -888,6 +1109,7 @@ def apply(local: dict, name: str) -> dict:
 
 
 def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str]:
+    seat = _seat_spec()
     server = str(appliance_runtime_path("model-engine"))
     host = slot.get("host") or ("0.0.0.0" if slot["lan"] else "127.0.0.1")
     parallel = slot.get("parallel") or 1
@@ -896,7 +1118,8 @@ def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str
             "--host", host, "-ngl", "99",
             "--device", selected, "--fit", "off", "--parallel", str(parallel)]
     role = slot["role"]
-    if role in {"speech-to-text", "vision"}:
+    allowed_params = seat["role_parameters"].get(role, frozenset())
+    if role in seat["mmproj_roles"]:
         argv.extend(["-mm", str(_model_path(local["shelf"], save["mmproj"]))])
     if role == "embedding":
         argv.append("--embedding")
@@ -904,6 +1127,8 @@ def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str
         argv.append("--reranking")
 
     def emit(field: str, flag: str, default=None) -> None:
+        if field not in allowed_params:
+            return
         setting = slot.get(field)
         if setting is None:
             setting = default
@@ -911,17 +1136,14 @@ def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str
             argv.extend([flag, str(setting)])
 
     for field, flag in (("flash_attn", "-fa"), ("cache_type_k", "-ctk"),
-                        ("cache_type_v", "-ctv"), ("alias", "-a")):
+                        ("cache_type_v", "-ctv"), ("alias", "-a"),
+                        ("pooling", "--pooling"), ("reasoning", "--reasoning"),
+                        ("reasoning_budget", "--reasoning-budget"),
+                        ("cache_ram", "--cache-ram")):
         emit(field, flag)
-    batched = role in {"embedding", "reranking"}
-    if batched:
-        emit("pooling", "--pooling")
-    if role == "text-to-text":
-        emit("reasoning", "--reasoning")
-        emit("reasoning_budget", "--reasoning-budget")
-    emit("cache_ram", "--cache-ram")
-    if slot.get("ui") is False:
+    if "ui" in allowed_params and slot.get("ui") is False:
         argv.append("--no-ui")
+    batched = role in {"embedding", "reranking"}
     # One input is one physical batch; the engine's 512 default refuses longer ones.
     default_batch = slot["ctx"] if batched else None
     emit("batch", "-b", default_batch)
@@ -974,7 +1196,7 @@ def slot_action(*, argv=None, envelope=None) -> str:
     envelope = envelope if isinstance(envelope, dict) else {}
     payload = envelope.get("payload") if "schema" in envelope else envelope
     arguments = _slot_arguments(payload if isinstance(payload, dict) else {}, envelope.get("transition"), argv)
-    if len(arguments) != 2 or arguments[0] not in {"apply", "run"} or arguments[1] not in ROLES:
+    if len(arguments) != 2 or arguments[0] not in {"apply", "run"} or arguments[1] not in _seat_spec()["roles"]:
         raise LocalAIError("local-ai-slot-arguments-invalid")
     return arguments[0]
 
@@ -1038,7 +1260,7 @@ def main(verb: str, args=None) -> int:
 
             _deed.send(
                 "sbin", "local-ai-slot-apply", reply["ok"],
-                target=f"model-slot-{name}" if name in ROLES else "model-slot",
+                target=f"model-slot-{name}" if name in _seat_spec()["roles"] else "model-slot",
                 duration_ms=int((time.monotonic() - started) * 1000),
                 signal=reply.get("firstMissingSignal", "none"),
             )
