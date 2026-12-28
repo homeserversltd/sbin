@@ -1,10 +1,13 @@
 """Shared bounded, root-only Harmonia invocation machinery."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import os
 import re
+import subprocess
 from typing import Any, Callable
+from uuid import uuid4
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.refusal import Refusal
@@ -192,3 +195,27 @@ def main(allowed_argv: Callable[[list[str]], bool], *, detach: bool = False) -> 
     except OSError:
         return _refuse("harmonia-press-exec-refused")
     return 127
+
+
+def run_envelope(
+    transition: str, *, flags: dict[str, Any], target: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Run a staff-constructed intent and read its receipt, even on nonzero exit."""
+    envelope = {
+        "schema": "harmonia.command.v1",
+        "intent_id": f"sbin-{uuid4()}",
+        "transition": transition,
+        "version": "1.0.0",
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "target": {} if target is None else target,
+        "flags": flags,
+    }
+    binary = os.environ.get("HARMONIA_BIN") or _HARMONIA
+    result = subprocess.run(
+        [binary, "--envelope", json.dumps(envelope, separators=(",", ":"))],
+        stdin=subprocess.DEVNULL, capture_output=True, check=False,
+    )
+    receipt = json.loads(result.stdout)
+    if not isinstance(receipt, dict) or receipt.get("schema") != "harmonia.receipt.v1":
+        raise ValueError("harmonia-receipt-invalid")
+    return result.returncode, receipt

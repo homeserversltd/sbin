@@ -40,7 +40,7 @@ def _load(raw):
     return document, modules
 
 
-def _syzygy_bundle(document):
+def _syzygy_bundle(document, *, include_developer_only=False):
     syzygy = document.get("syzygy")
     if not isinstance(syzygy, dict) or syzygy.get("schema") != "appliance.syzygy.v1":
         return ["harmonia"]
@@ -52,7 +52,7 @@ def _syzygy_bundle(document):
         if not isinstance(member, str):
             continue
         member = member.strip().lower()
-        if _MODULE.fullmatch(member):
+        if _MODULE.fullmatch(member) and (include_developer_only or member != "hermes-agent"):
             declared.append(member)
     return list(dict.fromkeys(["harmonia", *declared]))
 
@@ -85,6 +85,8 @@ def _atomic_write(path, payload, metadata):
 
 
 def _operate(module, mode):
+    if module == "hermes-agent" and mode == "safe":
+        raise Refusal(_PREFIX + "developer-only")
     path = appliance_runtime_path("config")
     if module is None:
         try:
@@ -102,7 +104,8 @@ def _operate(module, mode):
             except FileNotFoundError as error:
                 raise Refusal(_PREFIX + "config-missing") from error
             document, previous = _load(raw)
-            targets = _syzygy_bundle(document) if module == "harmonia" else [module]
+            targets = (_syzygy_bundle(document, include_developer_only=mode == "developer")
+                       if module == "harmonia" else [module])
             target_set = set(targets)
             if mode == "safe":
                 modules = previous

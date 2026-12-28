@@ -20,8 +20,8 @@ _DATE = re.compile(rf"{_DATE_ATOM}-{_DATE_ATOM}-{_DATE_ATOM}")
 _TIME_ATOM = r"[0-9*.,~+-]+"
 _TIME = re.compile(rf"{_TIME_ATOM}:{_TIME_ATOM}(?::{_TIME_ATOM})?")
 _WEEKDAY = re.compile(r"[a-zA-Z0-9*.,~+-]+")
-# Rust's split_whitespace excludes the four extra C0 separators Python counts.
-_SPACE = re.compile(r"[^\S\x1c-\x1f]+")
+_ASCII_CALENDAR = re.compile(r"[\x20-\x7e\t]+")
+_SPACE = re.compile(r"[ \t]+")
 
 TIMER_TEMPLATE = """[Unit]
 Description=Run Harmonia selected-profile convergence on schedule
@@ -44,7 +44,8 @@ class Refusal(ValueError):
 
 def _valid_calendar(value):
     # Match Harmonia's lexical grammar, not systemd's wider calendar parser.
-    if not isinstance(value, str) or not value or "\n" in value or "\r" in value:
+    if (not isinstance(value, str) or value.strip() != value
+            or not _ASCII_CALENDAR.fullmatch(value)):
         return False
     if value in _KEYWORDS or _MINUTE.fullmatch(value):
         return True
