@@ -1112,13 +1112,14 @@ def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str
     seat = _seat_spec()
     server = str(appliance_runtime_path("model-engine"))
     host = slot.get("host") or ("0.0.0.0" if slot["lan"] else "127.0.0.1")
-    parallel = slot.get("parallel") or 1
     argv = [server, "-m", str(_model_path(local["shelf"], slot["model"])),
             "-c", str(slot["ctx"]), "--port", str(slot["port"]),
             "--host", host, "-ngl", "99",
-            "--device", selected, "--fit", "off", "--parallel", str(parallel)]
+            "--device", selected, "--fit", "off"]
     role = slot["role"]
     allowed_params = seat["role_parameters"].get(role, frozenset())
+    if "parallel" in allowed_params:
+        argv.extend(["--parallel", str(slot.get("parallel") or 1)])
     if role in seat["mmproj_roles"]:
         argv.extend(["-mm", str(_model_path(local["shelf"], save["mmproj"]))])
     if role == "embedding":
