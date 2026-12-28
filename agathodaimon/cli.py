@@ -352,6 +352,7 @@ def _walk_chord(path: Path, envelope: dict) -> int:
         index=_index,
         intent_seat=_intent_seat,
         boolean_word=_boolean_word,
+        seat_marked_value=_seat_marked_value,
         declares_dry_run=_declares_dry_run,
         slash_target=_slash_target,
         invoke_envelope=_invoke_envelope,

@@ -716,12 +716,15 @@ def _backend_outcome(
         backend = None
     if isinstance(backend, dict):
         _collect_secret_values(backend, secrets)
+    payload = backend.get("payload") if isinstance(backend, dict) else None
     if (
         not isinstance(backend, dict)
+        or backend.get("schema") != "keyman.receipt.v1"
         or backend.get("ok") is not True
-        or backend.get("operation") != "newkey"
-        or backend.get("service") != service
+        or backend.get("command") != "newkey"
         or backend.get("secret_free") is not True
+        or not isinstance(payload, dict)
+        or payload.get("service") != service
     ):
         backend = None
         return _receipt(

@@ -759,7 +759,8 @@ def main_for(verb, arguments=None):
             _envelope.wipe_bytes(token)
         receipt["final"] = {"ok": receipt["ok"], "signal": receipt["firstMissingSignal"],
                             "mutationPerformed": receipt["mutationPerformed"]}
-        if request is not None and verb in WRITES and not (verb == "new-tab" and receipt["mutationPerformed"] is False):
+        successful_noop = receipt["ok"] is True and receipt["mutationPerformed"] is False
+        if request is not None and verb in WRITES and not successful_noop:
             try:
                 _deed(verb, receipt, started)
             except (OSError, ValueError):

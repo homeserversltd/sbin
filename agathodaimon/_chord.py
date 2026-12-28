@@ -25,6 +25,7 @@ class _ChordRuntime:
     index: Callable[[Path], dict]
     intent_seat: Callable[[Path], dict | None]
     boolean_word: Callable[[dict | None, str], bool | None]
+    seat_marked_value: Callable[[dict, dict | None, str], object]
     declares_dry_run: Callable[[Path, dict], bool]
     slash_target: Callable[[str], Path | None]
     invoke_envelope: Callable[[Path, dict], int]
@@ -78,7 +79,10 @@ def _validate_chord(declaration: dict, runtime: _ChordRuntime):
         target = runtime.slash_target(ring["observe"])
         if target is None or not target.is_file():
             raise _ChordError("chord-stage-invalid")
-        arguments = ring.get("arguments")
+        if runtime.seat_marked_value(runtime.index(target.parent), runtime.intent_seat(target.parent),
+                                     "mutation_allowed") is not False:
+            raise _ChordError("chord-stage-invalid")
+        arguments = ring.get("arguments", {})
         if not isinstance(arguments, dict):
             raise _ChordError("chord-stage-invalid")
         for name in ("deadline_seconds", "reobserve_deadline_seconds"):
@@ -87,7 +91,7 @@ def _validate_chord(declaration: dict, runtime: _ChordRuntime):
                 raise _ChordError("chord-stage-deadline-invalid")
         for ref in _references(arguments):
             parts = ref.split(".")
-            if parts[-1] in runtime.secret_names:
+            if any(part in runtime.secret_names for part in parts[2:]):
                 raise _ChordError("chord-ref-secret")
             if len(parts) < 3 or parts[:2] != ["request", "payload"] or not all(parts[2:]):
                 raise _ChordError("chord-ref-unresolved")
@@ -124,11 +128,13 @@ def _validate_chord(declaration: dict, runtime: _ChordRuntime):
                 raise _ChordError("chord-stage-deadline-invalid")
             for ref in _references(stage.get("arguments", {})):
                 parts = ref.split(".")
-                if parts[-1] in runtime.secret_names:
-                    raise _ChordError("chord-ref-secret")
                 if len(parts) >= 3 and parts[:2] == ["request", "payload"] and all(parts[2:]):
+                    if any(part in runtime.secret_names for part in parts[2:]):
+                        raise _ChordError("chord-ref-secret")
                     continue
                 if len(parts) >= 4 and parts[0] == "stages" and parts[2] == "receipt" and parts[1] in seen and all(parts[3:]):
+                    if any(part in runtime.secret_names for part in parts[3:]):
+                        raise _ChordError("chord-ref-secret")
                     continue
                 raise _ChordError("chord-ref-unresolved")
             seen.add(sid)
@@ -293,7 +299,7 @@ def _walk_chord_inner(
     if ring is not None:
         def ring_stage(sid, settle, deadline):
             return {"stage_id": sid, "snake": ring["observe"],
-                    "arguments": {**ring["arguments"], "settle": settle}, "deadline_seconds": deadline}
+                    "arguments": {**ring.get("arguments", {}), "settle": settle}, "deadline_seconds": deadline}
         phases = [("observe", [ring_stage("observe", False, ring["deadline_seconds"])]),
                   ("serve", serve), ("rescue", rescue),
                   ("reobserve", [ring_stage("reobserve", True, ring["reobserve_deadline_seconds"])]),
@@ -400,10 +406,11 @@ def _walk_chord_inner(
             was_interrupted = interrupted[0]
             if was_interrupted:
                 interrupted[0] = False
-                refusal = "chord-interrupted"
-                row["firstMissingSignal"] = refusal
-                if phase == "observe" and settled_by == sid:
-                    settled_by = None
+                if phase not in ("rescue", "finally") or refusal is not None:
+                    refusal = "chord-interrupted"
+                    row["firstMissingSignal"] = refusal
+                    if phase == "observe" and settled_by == sid:
+                        settled_by = None
             row["outcome"] = "stage-refused" if refusal else "stage-completed"
             if phase == "serve" and not refusal and "settles_on" in stage:
                 value = row["receipt"]
@@ -420,20 +427,23 @@ def _walk_chord_inner(
             completed[sid] = row
             last_executed = (row, phase)
     consume_between_stages()
-    if not dry_run:
-        for row, duration_ms, refusal in zip(rows, stage_durations, stage_refusals):
-            word = _stage_word(row)
-            if word in ("changed", "refused"):
-                _stage_deed(routine_id, row, word,
-                            row.get("firstMissingSignal") or refusal, duration_ms)
+    for row, duration_ms, refusal in zip(rows, stage_durations, stage_refusals):
+        word = _stage_word(row)
+        if word == "changed" or (word == "refused" and not dry_run):
+            _stage_deed(routine_id, row, word,
+                        row.get("firstMissingSignal") or refusal, duration_ms)
     serve_offset = 1 if ring is not None else 0
     final_offset = serve_offset + len(serve) + len(rescue)
-    ok = (failed is None and
-          all(not stage.get("required", True) or row["outcome"] == "stage-completed"
-              or (row["outcome"] == "stage-skipped" and row.get("skipped_by") == "settled")
-              for stage, row in zip(serve, rows[serve_offset:serve_offset + len(serve)])) and
-          all(row["outcome"] == "stage-completed" for row in rows[final_offset:]))
-    if not dry_run and (not ok or changed):
+    serve_ok = all(not stage.get("required", True) or row["outcome"] == "stage-completed"
+                   or (row["outcome"] == "stage-skipped" and row.get("skipped_by") == "settled")
+                   for stage, row in zip(serve, rows[serve_offset:serve_offset + len(serve)]))
+    final_rows = rows[final_offset:]
+    ok = failed is None and serve_ok and all(row["outcome"] == "stage-completed" for row in final_rows)
+    if not ok and failed is None and serve_ok and signal == "none" and any(
+        row["outcome"] == "stage-skipped" for row in final_rows
+    ):
+        signal = "chord-finally-dependency-not-completed"
+    if changed or (not dry_run and not ok):
         try:
             logged = _chord_deed(routine_id, rows, ok,
                                  changed if changed or change_known else None, signal, started)

@@ -97,10 +97,13 @@ def _keyman_receipt(result: subprocess.CompletedProcess[bytes], operation: str, 
         value = json.loads(result.stdout)
     except (ValueError, UnicodeError):
         return False
-    return (isinstance(value, dict) and value.get("ok") is True
-            and value.get("operation") == operation and value.get("service") == service
-            and value.get("secret_free") is True
-            and (operation != "delete" or value.get("deleted") is True))
+    if not isinstance(value, dict):
+        return False
+    payload = value.get("payload")
+    return (value.get("schema") == "keyman.receipt.v1" and value.get("ok") is True
+            and value.get("command") == operation and value.get("secret_free") is True
+            and isinstance(payload, dict) and payload.get("service") == service
+            and (operation != "delete" or payload.get("deleted") is True))
 
 
 def _create_key(receipt: dict[str, Any], service_role: str, info: dict[str, Any]) -> tuple[bytearray, dict[str, Any] | None]:
