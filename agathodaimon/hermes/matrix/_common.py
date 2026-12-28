@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import ssl
 import stat
 import subprocess
 from typing import TypeGuard
@@ -30,6 +31,8 @@ _VENV = Path("opt/hermes/venv")
 _ENV = ".env"
 _ENV_LIMIT = 256 * 1024
 _WHOAMI_LIMIT = 16 * 1024
+_LOGIN_LIMIT = 16 * 1024
+_DEVICE_DISPLAY_NAME = "HomeSI Hermes"
 _TOKEN = b"MATRIX_ACCESS_TOKEN"
 _HOME = b"MATRIX_HOMESERVER"
 _USER = b"MATRIX_USER_ID"
@@ -81,6 +84,10 @@ def _homeserver(value: object, *, loopback_http: bool) -> TypeGuard[str]:
         )
     except ValueError:
         return False
+
+
+def _valid_bot_username(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= 255 and _text(value)
 
 
 def _valid_token(value: bytearray) -> bool:
@@ -233,6 +240,72 @@ def read_state(target_root: Path) -> dict:
                                and gateway == "connected"))
 
 
+def _login(homeserver: str, bot_username: str, bot_password: bytearray) -> tuple[bytearray, str]:
+    if not _valid_bot_username(bot_username) or not bot_password:
+        raise ValueError("Matrix login input invalid")
+    url = urlsplit(homeserver)
+    host = url.hostname
+    if host is None:
+        raise ValueError("Matrix homeserver has no host")
+    kwargs = {"timeout": 10}
+    if url.scheme == "https":
+        connection = HTTPSConnection
+        kwargs["context"] = ssl.create_default_context()
+    else:
+        connection = HTTPConnection
+    body = bytearray()
+    minted: bytearray | None = None
+    try:
+        password_text = bot_password.decode("utf-8")
+        payload_json = json.dumps({
+            "type": "m.login.password",
+            "identifier": {"type": "m.id.user", "user": bot_username},
+            "password": password_text,
+            "initial_device_display_name": _DEVICE_DISPLAY_NAME,
+        })
+        del password_text
+        body.extend(payload_json.encode("utf-8"))
+        del payload_json
+        # Direct connection only: no proxies or redirects may relay credentials.
+        with closing(connection(host, url.port, **kwargs)) as client:
+            try:
+                client.request(
+                    "POST",
+                    "/_matrix/client/v3/login",
+                    body=body,
+                    headers={"Content-Type": "application/json", "Accept": "application/json"},
+                )
+            finally:
+                wipe_bytes(body)
+            with client.getresponse() as response:
+                if response.status != 200:
+                    raise ValueError("Matrix login not accepted")
+                raw = response.read(_LOGIN_LIMIT + 1)
+        if len(raw) > _LOGIN_LIMIT:
+            raise ValueError("Matrix login exceeded response budget")
+        answer = json.loads(raw)
+        del raw
+        if not isinstance(answer, dict):
+            raise ValueError("Matrix login did not return a JSON object")
+        raw_token = answer.get("access_token")
+        value = answer.get("user_id")
+        del answer
+        if not isinstance(raw_token, str):
+            raise ValueError("Matrix login did not return an access token")
+        minted = bytearray(raw_token, "utf-8")
+        del raw_token
+        if (not _valid_token(minted) or not _user_id(value)
+                or _contains_token(value, minted) or _contains_token(value, bot_password)):
+            raise ValueError("Matrix login response invalid")
+        result = minted
+        minted = None
+        return result, value
+    finally:
+        wipe_bytes(body)
+        if minted is not None:
+            wipe_bytes(minted)
+
+
 def _whoami(homeserver: str, token: bytearray) -> str:
     url = urlsplit(homeserver)
     host = url.hostname
@@ -346,15 +419,26 @@ def _replace_env(target_root: Path, home: int, values: dict, receipt: dict) -> N
         wipe_bytes(out)
 
 
-def connect_state(target_root: Path, payload: dict, access_token: bytearray | None, receipt: dict) -> str:
+def connect_state(target_root: Path, payload: dict, access_token: bytearray | None, receipt: dict,
+                  *, bot_password: bytearray | None = None) -> str:
     token = access_token
+    minted_token: bytearray | None = None
     username = None
     stage = "input-invalid"
     try:
+        bot_username = payload.get("bot_username")
+        if bot_username is not None and not isinstance(bot_username, str):
+            return "hermes-matrix-input-invalid"
+        if isinstance(bot_username, str) and bot_username and not _valid_bot_username(bot_username):
+            return "hermes-matrix-input-invalid"
+        has_user = isinstance(bot_username, str) and bool(bot_username)
+        has_pass = bot_password is not None and len(bot_password) > 0
+        login_requested = not token and (has_user or has_pass)
+        live = target_root == Path("/")
         homeserver = payload.get("homeserver")
         if homeserver is None:
             homeserver = _DEFAULT_HOMESERVER
-        if not _homeserver(homeserver, loopback_http=bool(access_token)):
+        if not _homeserver(homeserver, loopback_http=bool(access_token) or (not live and login_requested)):
             return "hermes-matrix-homeserver-invalid"
         user_id, allowed_users, allow_all = (payload.get(k) for k in ("user_id", "allowed_users", "allow_all_users"))
         if ((user_id is not None and user_id != "" and not _user_id(user_id))
@@ -364,18 +448,32 @@ def connect_state(target_root: Path, payload: dict, access_token: bytearray | No
         if any(value is not None and type(value) is not bool for value in [*flags, allow_all]):
             return "hermes-matrix-input-invalid"
         verify, install, restart = (True if value is None else value for value in flags)
-        live = target_root == Path("/")
-        if not token and not live:
+        if login_requested and has_user != has_pass:
+            return "hermes-matrix-input-invalid"
+        if login_requested and any(_contains_token(value, bot_password)
+                                   for value in (homeserver, user_id, allowed_users) if value):
+            return "hermes-matrix-input-invalid"
+        if not token and not login_requested and not live:
             return "hermes-matrix-token-missing"
         stage = "env-write-failed"
         with _hermes_home(target_root, shared=False) as home:
             if home is None or (live and os.geteuid() != 0):
                 return "hermes-matrix-env-write-failed"
             if not token:
-                try:
-                    username, token = export_credential(_SERVICE)
-                except KeymanExportError:
-                    return "hermes-matrix-token-missing"
+                if login_requested:
+                    stage = "login-failed"
+                    receipt["homeserver"] = homeserver
+                    try:
+                        minted_token, login_user_id = _login(homeserver, bot_username, bot_password)
+                    finally:
+                        wipe_bytes(bot_password)
+                    token = minted_token
+                    user_id = user_id or login_user_id
+                else:
+                    try:
+                        username, token = export_credential(_SERVICE)
+                    except KeymanExportError:
+                        return "hermes-matrix-token-missing"
             if (not _valid_token(token) or any(_contains_token(value, token)
                     for value in (homeserver, user_id, allowed_users) if value)):
                 return "hermes-matrix-input-invalid"
@@ -384,7 +482,7 @@ def connect_state(target_root: Path, payload: dict, access_token: bytearray | No
                 stage = "whoami-failed"
                 whoami = _whoami(homeserver, token)
                 user_id = user_id or whoami
-            if access_token and live:
+            if (access_token or minted_token) and live:
                 stage = "vault-write-failed"
                 if not _store_token(token, receipt):
                     return "hermes-matrix-vault-write-failed"
@@ -416,7 +514,7 @@ def connect_state(target_root: Path, payload: dict, access_token: bytearray | No
     except (*_EXEC_ERRORS, HTTPException, RecursionError):
         return "hermes-matrix-" + stage
     finally:
-        for buffer in (username, token):
+        for buffer in (username, token, minted_token, bot_password):
             if buffer is not None:
                 wipe_bytes(buffer)
         if access_token is not None and access_token is not token:
