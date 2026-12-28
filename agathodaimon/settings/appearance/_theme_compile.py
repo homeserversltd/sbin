@@ -269,6 +269,9 @@ def load_state() -> dict[str, Any]:
         current["wallpaper"] = _valid_wallpaper(stored.get("wallpaper"), available_wallpapers)
     except ValueError:
         current["wallpaper"] = None
+    if current["wallpaper"] is not None:
+        scheme = available_themes[current["theme"]]["color_scheme"]
+        current["wallpaper"] = _paired_wallpaper(current["wallpaper"], scheme, available_wallpapers)
     return current
 
 
@@ -711,8 +714,10 @@ def _background(state: Mapping[str, Any], palette: Mapping[str, str], scheme: st
 
 def _paired_wallpaper(wallpaper: str, scheme: str, available: set[str]) -> str:
     path = Path(wallpaper)
+    if path.parent != SYSTEM_WALLPAPER_DIR.absolute():
+        return wallpaper
     stem, sep, variant = path.stem.rpartition("-")
-    if sep and variant in {"dark", "light"}:
+    if stem and sep and variant in {"dark", "light"}:
         counterpart = str(path.with_name(f"{stem}-{scheme}{path.suffix}"))
         if counterpart in available:
             return counterpart

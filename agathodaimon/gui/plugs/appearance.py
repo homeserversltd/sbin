@@ -17,12 +17,6 @@ PLUG = {
 
 DESKTOP_SPECS = [
     {
-        "field": "color_scheme",
-        "title": "Color scheme",
-        "kind": "combo",
-        "options": [{"value": "light", "label": "Light"}, {"value": "dark", "label": "Dark"}],
-    },
-    {
         "field": "theme",
         "title": "Theme",
         "kind": "choice",

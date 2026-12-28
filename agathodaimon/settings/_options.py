@@ -142,26 +142,40 @@ def _appearance_themes():
     return _choices(sorted(rows, key=lambda row: (row[1].casefold(), row[0])))
 
 
-def _wallpapers():
+def _wallpapers(current_values=None):
     from agathodaimon.settings.appearance import _theme_compile
 
+    scheme = (current_values or {}).get('color_scheme')
+    if scheme not in ('dark', 'light'):
+        scheme = 'dark'
     paths = _theme_compile.wallpapers()
     if not isinstance(paths, (list, tuple)):
         return []
+    available = {str(item) for item in paths if isinstance(item, (str, Path))}
     rows = []
-    for item in paths:
-        if isinstance(item, (str, Path)):
-            path = Path(item)
-            value = str(path)
-            label = path.name or value
-            if path.parent == _theme_compile.SYSTEM_WALLPAPER_DIR:
-                name, _, variant = path.stem.rpartition("-")
-                if name and variant in {"dark", "light"}:
-                    label = f"{name.replace('-', ' ').title()} ({variant.title()})"
-                else:
-                    label = path.stem.replace("-", " ").title()
-            rows.append((value, label))
-    return _choices(sorted(set(rows), key=lambda row: (row[1].casefold(), row[0])))
+    for value in available:
+        path = Path(value)
+        label = path.name or value
+        if path.parent == _theme_compile.SYSTEM_WALLPAPER_DIR.absolute():
+            base, _, variant = path.stem.rpartition('-')
+            opposite = 'light' if variant == 'dark' else 'dark'
+            paired = _theme_compile._paired_wallpaper(value, opposite, available) != value
+            if paired and variant != scheme:
+                continue
+            label = (base if paired else path.stem).replace('-', ' ').title()
+        rows.append((value, label))
+    return _choices(sorted(rows, key=lambda row: (row[1].casefold(), row[0])))
+
+
+def _appearance_wallpapers(current_values):
+    from agathodaimon.settings.appearance import _theme_compile
+
+    # The legacy read field reports GSettings, which can drift from the theme pack.
+    # Use the same polarity as load_state() for the wallpaper choice values.
+    values = current_values or {}
+    theme = values.get('theme')
+    pack = _theme_compile.themes().get(theme) if isinstance(theme, str) else None
+    return _wallpapers({**values, 'color_scheme': pack['color_scheme']} if pack else values)
 
 
 def _keyboard():
@@ -296,7 +310,8 @@ def options(kind, *, current_values=None):
             result = _themes()
         except Exception:
             result = {}
-        for field, reader in {'theme': _appearance_themes, 'wallpaper': _wallpapers}.items():
+        for field, reader in {'theme': _appearance_themes,
+                              'wallpaper': lambda: _appearance_wallpapers(current_values)}.items():
             try:
                 result[field] = reader()
             except Exception:
