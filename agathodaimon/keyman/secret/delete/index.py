@@ -10,6 +10,7 @@ import time
 from agathodaimon._deed import send
 from agathodaimon._nidus.json_splice import _skip_ws, object_members
 from agathodaimon._nidus.lock import held, household_config_held
+from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon.keyman.secret.list.index import (
     answer, config_directory, keyman_scratch_root, read_register, request_payload, user_entry,
@@ -74,9 +75,11 @@ def _delete_file(root, name, fields):
         env["KEYMAN_ROOT"] = str(root)
     fields["mutationPerformed"] = None
     try:
-        result = subprocess.run([root / KEYMAN.lstrip("/"), "delete", name], env=env,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=10, check=False)
+        result = nidus_run(
+            [root / KEYMAN.lstrip("/"), "delete", name], env=env,
+            stdin=subprocess.DEVNULL, discard_stdout=True, discard_stderr=True,
+            timeout=10, check=False, text=False,
+        )
     except OSError:
         fields["mutationPerformed"] = False
         raise Refusal("vault-backend-unavailable") from None

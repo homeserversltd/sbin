@@ -896,7 +896,7 @@ def _refuse_undeclared_hand_option_before_argv_guard(args: list[str]) -> bool:
         if target is None or not words or not words[0].startswith("--"):
             return False
         path = ROOT / target
-        if not (path / "index.py").is_file():
+        if not ((path / "index.py").is_file() or "serve" in _index(path)):
             return False
         options = _hand_options(words)
     except (OSError, TypeError, ValueError, RecursionError):
@@ -1103,7 +1103,6 @@ def _administrative_pin_admits(
     caduceus_root: bool,
     pin_present: bool,
     pin: object,
-    publication,
     startup_unenveloped: bool = False,
 ) -> bool:
     if not pin_required or caduceus_root or target is None:
@@ -1628,10 +1627,6 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         encode = dump_intent_projection if "exousia" in result else json.dumps
         print(encode(result)); return 0
     pin_required = _pin_required()
-    publication = None
-    if pin_required:
-        profile, profile_ok = _profile_for_crossing()
-        publication = _crossing_publication(profile) if profile_ok else None
     if len(args) == 1 and "/" in args[0]:
         stream_target = _slash_target(args[0])
         if (stream_target is not None and stream_target.is_file()
@@ -1645,7 +1640,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             gate_envelope = {} if cli_target == "settings/display/apply" else None
             if not _administrative_pin_admits(
                 cli_target, remainder, gate_envelope, pin_required, caduceus_root,
-                False, None, publication,
+                False, None,
             ):
                 return 1
             return int(_load(stream_target).main() or 0)
@@ -1677,7 +1672,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 2
         admitted = _administrative_pin_admits(
             cli_target, remainder, envelope, pin_required, caduceus_root,
-            pin_present, pin, publication,
+            pin_present, pin,
         )
         pin = None
         if not admitted:
@@ -1710,7 +1705,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 2
         if not _administrative_pin_admits(
             cli_target, remainder, envelope, pin_required, caduceus_root,
-            False, None, publication,
+            False, None,
         ):
             return 1
         _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
@@ -1788,7 +1783,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             options = _hand_options(remainder)
         except ValueError as exc:
             _front_answer(str(exc).replace(" ", "-"), "options", path); return 2
-        if not chord and _refuse_undeclared_hand_option(path, options):
+        if _refuse_undeclared_hand_option(path, options):
             return 2
         from agathodaimon._envelope import _pin_bearing_exousia
         if _pin_bearing_exousia({"payload": options}):
@@ -1800,9 +1795,10 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         target = path if chord else path / "index.py"
         if not _dry_run_admits(target, envelope, remainder or None):
             return 2
-        if chord and pin_required and not caduceus_root and publication is None:
-            return _refuse_administrative("agathodaimon-crossings-unavailable")
-        admitted = _administrative_pin_admits(cli_target, [], envelope, pin_required, caduceus_root, pin_present, pin, publication, startup_unenveloped)
+        admitted = _administrative_pin_admits(
+            cli_target, [], envelope, pin_required, caduceus_root, pin_present, pin,
+            startup_unenveloped=startup_unenveloped,
+        )
         pin = None
         if not admitted:
             return 1
@@ -1816,7 +1812,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 2
         if envelope is None:
             envelope = _fresh_envelope(cli_target)
-        if not _administrative_pin_admits(cli_target, [], envelope, pin_required, caduceus_root, pin_present, pin, publication):
+        if not _administrative_pin_admits(cli_target, [], envelope, pin_required, caduceus_root, pin_present, pin):
             return 1
         _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(envelope, _trace_operation(cli_target, remainder), lambda: _invoke_envelope(path / "index.py", envelope))
@@ -1837,7 +1833,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return _stop_has_no_act(path)
     admitted = _administrative_pin_admits(
         cli_target, remainder, envelope, pin_required, caduceus_root,
-        pin_present, pin, publication,
+        pin_present, pin,
     )
     pin = None
     if not admitted:

@@ -1,8 +1,6 @@
 """Keyman noun help and verb registration."""
 from __future__ import annotations
 import json
-import shlex
-import sys
 from pathlib import Path
 
 
@@ -17,7 +15,7 @@ def main(argv=None):
         print(json.dumps({"ok": False,
                           "firstMissingSignal": "keyman-verb-unknown",
                           "valid_verbs": verbs,
-                          "next_commands": [f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve().parent.parent / 'cli.py'))} keyman {shlex.quote(verb)} --help" for verb in verbs],
+                          "next_commands": ["sudo -n /vault/keyman/keyman --help", "caduceus --help"],
                           "mutationPerformed": False}, separators=(",", ":")))
         return 2
     print(json.dumps({"ok": True,
