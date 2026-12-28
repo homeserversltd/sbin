@@ -13,7 +13,8 @@
     "crossing_daemon",
     "keyman_custody",
     "harmonia_band",
-    "local_ai"
+    "local_ai",
+    "sunshine"
   ],
   "sclerite": {
     "name": "all",

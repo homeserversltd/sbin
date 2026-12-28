@@ -1,0 +1,25 @@
+{
+  "hand": "envelope",
+  "dry-run": false,
+  "children": [],
+  "mutation_allowed": false,
+  "sclerite": {
+    "name": "sunshine",
+    "features": {
+      "sunshine": {
+        "band": true,
+        "verbs": [],
+        "routes": [
+          "/api/v1/screen/sunshine-status"
+        ],
+        "administrative": {
+          "band": true,
+          "verbs": [],
+          "routes": [
+            "POST /api/v1/screen/sunshine-status"
+          ]
+        }
+      }
+    }
+  }
+}

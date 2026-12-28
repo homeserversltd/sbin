@@ -1,5 +1,5 @@
 {
-  "children": ["follow"],
+  "children": ["follow", "sunshine-status", "sunshine-pair", "sunshine-unpair"],
   "sclerite": {
     "name": "desktop",
     "features": {
