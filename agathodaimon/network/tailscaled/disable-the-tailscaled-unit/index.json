@@ -16,17 +16,5 @@
         }
       }
     }
-  },
-  "serve": [
-    {
-      "stage_id": "unit-disable",
-      "snake": "unit/disable",
-      "arguments": {
-        "unit": "tailscaled.service",
-        "scope": "system",
-        "deadline_seconds": 60
-      },
-      "deadline_seconds": 60
-    }
-  ]
+  }
 }

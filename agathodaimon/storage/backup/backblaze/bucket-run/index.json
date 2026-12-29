@@ -1,18 +1,6 @@
 {
   "hand": "envelope",
   "children": [],
-  "envelope": {
-    "stdin": "json",
-    "keys": [
-      "actuator",
-      "metadata"
-    ],
-    "actions": [
-      "backblaze-bucket-run",
-      "bucket-run"
-    ],
-    "unknown_fields": "skipped"
-  },
   "sclerite": {
     "name": "gateway",
     "features": {

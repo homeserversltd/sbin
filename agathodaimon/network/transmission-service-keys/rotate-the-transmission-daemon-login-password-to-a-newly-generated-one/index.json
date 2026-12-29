@@ -1,9 +1,6 @@
 {
   "children": [],
   "hand": "envelope",
-  "envelope": {
-    "stdin": "json"
-  },
   "sclerite": {
     "name": "transmission",
     "features": {

@@ -1,7 +1,6 @@
 {
   "hand": "envelope",
   "children": [],
-  "envelope": {"stdin": "json", "keys": []},
   "sclerite": {
     "name": "all",
     "features": {
@@ -12,5 +11,6 @@
         "administrative": {"band": false, "verbs": [], "routes": []}
       }
     }
-  }
+  },
+  "seat": "update/service/toggle"
 }

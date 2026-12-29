@@ -1,12 +1,5 @@
 {
   "children": [],
-  "envelope": {
-    "stdin": "json",
-    "actions": [
-      "card"
-    ],
-    "unknown_fields": "skipped"
-  },
   "sclerite": {
     "name": "local-ai",
     "features": {

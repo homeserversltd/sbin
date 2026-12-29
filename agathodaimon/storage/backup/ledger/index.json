@@ -1,12 +1,6 @@
 {
   "hand": "envelope",
   "children": [],
-  "envelope": {
-    "stdin": "json",
-    "keys": ["actuator", "metadata"],
-    "actions": ["caduceus.backup.ledger.v1"],
-    "unknown_fields": "skipped"
-  },
   "sclerite": {
     "name": "gateway",
     "features": {

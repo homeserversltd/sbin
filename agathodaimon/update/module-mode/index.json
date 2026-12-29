@@ -1,10 +1,6 @@
 {
   "hand": "envelope",
   "children": [],
-  "envelope": {
-    "stdin": "json",
-    "keys": ["module", "mode"]
-  },
   "sclerite": {
     "name": "all",
     "features": {

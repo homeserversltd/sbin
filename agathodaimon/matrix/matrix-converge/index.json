@@ -18,5 +18,6 @@
         }
       }
     }
-  }
+  },
+  "seat": "matrix/converge-the-homeserver-matrix-and-cinny-substrate"
 }

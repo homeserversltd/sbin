@@ -89,14 +89,41 @@ def _index(path: Path) -> dict:
     if not index.is_file(): return {}
     return json.loads(index.read_text(encoding="utf-8"))
 
+_UNSET = object()
+
+
 def _intent_seat(path: Path) -> dict | None:
     try:
-        intent = path.relative_to(ROOT).as_posix()
+        fallback = path.relative_to(ROOT).as_posix()
         snapshot = _front_intents.get()
         catalogue = snapshot[0] if snapshot is not None else read_intent_seats(appliance_runtime_path("seats"))
     except ValueError:
         return None
-    return catalogue[0].get(intent) if catalogue is not None else None
+    if catalogue is None:
+        return None
+    try:
+        pointer = _index(path).get("seat")
+    except (OSError, json.JSONDecodeError, ValueError):
+        pointer = None
+    if isinstance(pointer, str) and pointer:
+        seat = catalogue[0].get(pointer)
+        if seat is not None:
+            return seat
+    return catalogue[0].get(fallback)
+
+
+def _is_chord(
+    path: Path,
+    declaration: dict | None = None,
+    seat: object = _UNSET,
+) -> bool:
+    if (path / "index.py").is_file():
+        return False
+    decl = _index(path) if declaration is None else declaration
+    if isinstance(decl, dict) and "serve" in decl:
+        return True
+    resolved_seat = _intent_seat(path) if seat is _UNSET else seat
+    return isinstance(resolved_seat, dict) and "serve" in resolved_seat
 
 
 def _boolean_word(declaration, name: str) -> bool | None:
@@ -167,7 +194,7 @@ def _help_result(path: Path) -> dict:
     declaration = _index(path)
     seat = _intent_seat(path)
     source = path / "index.py"
-    kind = "chord" if "serve" in declaration and not source.is_file() else "stop"
+    kind = "chord" if _is_chord(path, declaration, seat) else "stop"
     doc = ""
     fields = []
     if source.is_file():
@@ -243,7 +270,7 @@ def _slash_target(raw_path: str) -> Path | None:
     target = path / "index.py"
     if target.is_file():
         return target
-    return path if "serve" in _index(path) else None
+    return path if _is_chord(path) else None
 
 
 def _shelf_version() -> str:
@@ -397,8 +424,9 @@ def _dry_run_admits(path: Path, envelope: dict | None, argv: list[str] | None = 
         return False
     stop = path if path.is_dir() else path.parent
     declaration = _index(stop)
-    if (path.is_dir() and "serve" in declaration and payload["dry-run"] is True
-            and _intent_seat(stop) is None):
+    stop_seat = _intent_seat(stop)
+    if (path.is_dir() and _is_chord(stop, declaration, stop_seat) and payload["dry-run"] is True
+            and stop_seat is None):
         return True
     if not _declares_dry_run(stop, declaration):
         signal = "agathodaimon-dry-run-undeclared"
@@ -905,7 +933,7 @@ def _refuse_undeclared_hand_option_before_argv_guard(args: list[str]) -> bool:
         if target is None or not words or not words[0].startswith("--"):
             return False
         path = ROOT / target
-        if not ((path / "index.py").is_file() or "serve" in _index(path)):
+        if not ((path / "index.py").is_file() or _is_chord(path)):
             return False
         options = _hand_options(words)
     except (OSError, TypeError, ValueError, RecursionError):
@@ -936,7 +964,7 @@ def _unlit_family_stop(args: list[str], family: str) -> Path | None:
         if not isinstance(declaration, dict):
             return None
         has_index = (path / "index.py").is_file()
-        if not has_index and "serve" not in declaration:
+        if not has_index and not _is_chord(path, declaration):
             return None
         sclerite = declaration.get("sclerite")
         feature = sclerite.get("name") if isinstance(sclerite, dict) else None
@@ -1177,7 +1205,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
                 cursor /= part
                 walked.append(part)
         children = _lit_children(cursor)
-        resolved = (cursor / "index.py").is_file() or "serve" in _index(cursor)
+        resolved = (cursor / "index.py").is_file() or _is_chord(cursor)
         help_result = _help_result(cursor) if resolved else {}
         fields = help_result.get("payload_fields")
     except (OSError, ValueError, TypeError, SyntaxError, RecursionError):
@@ -1628,7 +1656,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
                 return 2
             path /= part
         children = _lit_children(path)
-        if not (path / "index.py").is_file() and "serve" not in _index(path):
+        if not (path / "index.py").is_file() and not _is_chord(path):
             print(json.dumps({"noun": " ".join(parts), "verbs": children})); return 0
         result = _help_result(path)
         if children:
@@ -1738,7 +1766,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         return 2
     declared_children = _children(path)
     children=_lit_children(path); has_index=(path/"index.py").is_file()
-    chord = not has_index and "serve" in _index(path)
+    chord = not has_index and _is_chord(path)
     if not has_index and not chord:
         if remainder == ["--help"]:
             print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
