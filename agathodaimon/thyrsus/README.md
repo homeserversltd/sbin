@@ -2,7 +2,6 @@
 
 The household forge is always `git.home.arpa`. Enable `thyrsus.enabled` in
 `/etc/appliance/config.json`; `thyrsus.forge`, when present, is `git.home.arpa`.
-The immutable appliance profile selects HomeServer or another profile.
 
 Send each verb a staff envelope on stdin, with the five kernel fields `schema`,
 `intent_id`, `transition`, `version` and `timestamp`. For example:
@@ -15,12 +14,33 @@ printf '%s\n' '{"schema":"caduceus.staff.v1","intent_id":"example-new-tab","tran
 ```
 
 For `cli.py thyrsus forge-token`, a trusted caller supplies the same envelope
-on stdin with transition `thyrsus/forge-token` and payload field `token`; keep
-the token out of command arguments and shell history.
+on stdin with transition `thyrsus/forge-token` and payload field `token`.
+On HomeSI, use a token from your HomeServer's Forgejo. The setter stores it
+under the `owner` login in Keyman, leaving the rollout file untouched. A missing
+or locked vault makes the setter refuse with `thyrsus-vault-locked`; Thyrsus
+never opens the vault. Keep the token out of command arguments and shell history.
 
-The `propose` verb creates the branch, stages everything, commits on it, pushes and opens a pull
-request; the branch you stood on never moves. With nothing to propose it puts you
-back on your branch and deletes the empty one.
+`propose` and `admit` take the namespace and repository name from the worktree's
+`origin`, not from the local folder or the token's login. `origin` must name
+`git.home.arpa` and one namespace/repository pair, for example
+`https://git.home.arpa/myorg/project.git`. The SSH forms
+`ssh://git@git.home.arpa/myorg/project.git` and `git@git.home.arpa:myorg/project.git`
+can identify the same repository, but Thyrsus uses HTTPS for the push and API.
+It refuses a missing or invalid `origin` before any Git or Forgejo write.
+
+Before creating a branch or staging changes, `propose` checks that the forge is
+reachable and the remote repository is not empty (`thyrsus-repo-empty`). It
+also checks that the default branch is declared and exists
+(`thyrsus-base-branch-missing`). It does not initialize or repair the base branch.
+
+After those checks, `propose` creates a branch, stages everything, commits,
+pushes the topic branch, and opens a pull request. Git keeps any configured
+`user.name` or `user.email`. For each missing or blank field it uses the
+corresponding part of `HomeServer <owner@home.arpa>` for this commit only,
+without writing Git configuration. The branch you started on never moves.
+With nothing to propose, it restores the original checkout and removes the
+newly created branch if it exists.
+
 An absent or null branch generates `thyrsus/<UTC yyyymmdd-hhmmss>`. Read `ok`,
 `branch`, `pr_url` and `firstMissingSignal`; show the human the pull request URL.
 A failed push or pull request never reports success. Earlier local commits,
@@ -32,24 +52,21 @@ Only when the human's words that turn explicitly authorize admission, send the
 This merges through Forgejo and reads its merged state back; read `ok`,
 `merged_sha` and `firstMissingSignal`.
 
-`cli.py thyrsus forge-token` reads the Forgejo token from its stdin envelope on every profile but HomeServer and
-writes `/etc/default/forgejo` and `/home/owner/.ssh/forgejo-token` as mode 0600
-env files. Each keeps its existing `FORGEJO_USERNAME`, or defaults to `owner`.
-The receipt lists places actually written; a later failure does not roll them
-back. Do not put the token in command arguments. HomeServer
-has no token field and always authenticates using its own skeleton instead;
-the setter never changes that source. A missing or locked vault is never
-opened by Thyrsus.
+The Forgejo token rests encrypted in Keyman at `/vault/.keys/forgejo_token.key`.
+Thyrsus uses a regular, nonempty vault entry first. When that entry is missing,
+empty, or not a regular file, it can read the rollout fallback `/etc/default/forgejo`
+(`FORGEJO_TOKEN` and optional `FORGEJO_USERNAME`, which defaults to `owner`). If
+no usable credential can be read, the operation refuses with `thyrsus-token-absent`.
 
-`cli.py thyrsus forge` reads `forge`, `token_present` and `reachable`, without
-exporting a key or writing a log. On every profile but HomeServer it also reports
-`observed.token_present_by_plane` for `root` and `owner`; `token_present` uses
-the root place. A nonzero HTTP response still establishes
-reachability; it does not establish authentication or readiness to merge.
+`cli.py thyrsus forge` reports `forge`, `token_present` and `reachable` without
+exporting a key or writing a deed log. Presence is not proof that a token can
+be exported or used. An HTTP response can establish reachability even if it
+does not establish authentication or readiness to merge.
 
 `new-tab`, with optional `display` in its payload, creates a tab's source
 repository and pushes its initial `main` branch. The directory must already
-exist and belong to its repository owner. The id is a lowercase slug of 2–40
+exist and belong to its custodian. The remote is created under the token's
+authenticated login. The id is a lowercase slug of 2–40
 letters, digits and hyphens. Read `repo_url`, `path`, `next`, `firstMissingSignal`
 and `attempt`. This command does not add the tab to HomeServer. If a later step
 fails, the created repository and any local work remain; inspect `attempt`
@@ -61,9 +78,11 @@ staff envelope on stdin. Payloads are respectively `{repo,message,branch?}`,
 `{repo,pr}`, `{token}`, `{id,into,display?}` and `{}`. Hand calls use the same
 stdin envelope form.
 The four writing bands are administrative; the read is not. Credentials are
-read within the privileged crossing; Git itself runs as the repository owner.
+read within the privileged crossing. Git runs with the custodian's user ID,
+groups, and home directory: `owner` on HomeServer; `owner` or `hermes` on HomeSI
+and test HomeSI. A `hermes` worktree cannot be inside the assistant's private
+`/home/hermes/.hermes` state or under `/home/owner`.
 
-Every profile but HomeServer reads the root runtime place for Thyrsus operations; the owner place is
-for owner-plane readers. The Git helper consumes an inherited pipe for one Git call;
+The Git helper consumes an inherited pipe for one Git call;
 no secret environment variable or authenticated URL is written. Each deed emits
 one metadata line to `/var/log/appliance/appliance.log`; replies go only home.

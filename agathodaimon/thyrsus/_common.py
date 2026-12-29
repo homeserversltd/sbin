@@ -35,8 +35,8 @@ from agathodaimon.lib.keyman_export.index import KeymanExportError, export_crede
 
 FORGE = "git.home.arpa"
 SERVICE = "forgejo_token"
+VAULT_TOKEN = "/vault/.keys/" + SERVICE + ".key"
 ROOT_TOKEN = "/etc/default/forgejo"
-OWNER_TOKEN = "/home/owner/.ssh/forgejo-token"
 VERBS = ("propose", "admit", "forge-token", "forge", "new-tab")
 WRITES = frozenset(("propose", "admit", "forge-token", "new-tab"))
 MAX_INPUT = 65536
@@ -112,7 +112,7 @@ def _vault():
 
 def _env_field(path, key):
     try:
-        descriptor = os.open(_rooted(path), os.O_RDONLY | os.O_NOFOLLOW)
+        descriptor = os.open(_rooted(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return b""
     with os.fdopen(descriptor, "rb") as stream:
@@ -131,22 +131,36 @@ def _env_field(path, key):
     return b""
 
 
-def _plane_present(path):
+def _token_file_eligible(path):
     try:
-        return bool(_env_field(path, "FORGEJO_TOKEN"))
-    except (OSError, ValueError):
+        metadata = _rooted(path).lstat()
+        return stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0
+    except (OSError, ValueError, Refusal):
         return False
 
 
+def _vault_token_eligible():
+    return _token_file_eligible(VAULT_TOKEN)
+
+
+def _credential_seat():
+    if _vault_token_eligible():
+        return VAULT_TOKEN
+    if _token_file_eligible(ROOT_TOKEN):
+        return ROOT_TOKEN
+    return None
+
+
 def _token_present(profile):
-    for name in (SERVICE, "thyrsus_forgejo"):
-        try:
-            metadata = _rooted("/vault/.keys/" + name + ".key").lstat()
-            if stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0:
-                return True
-        except (OSError, ValueError, Refusal):
-            pass
-    return _plane_present(ROOT_TOKEN) or _plane_present(OWNER_TOKEN)
+    seat = _credential_seat()
+    if seat == VAULT_TOKEN:
+        return True
+    if seat is None:
+        return False
+    try:
+        return bool(_env_field(seat, "FORGEJO_TOKEN"))
+    except (OSError, ValueError, Refusal):
+        return False
 
 
 def _credential_bytes(profile):
@@ -154,12 +168,10 @@ def _credential_bytes(profile):
     password = bytearray()
     exported_username = exported_password = None
     try:
-        try:
-            _rooted("/vault/.keys/" + SERVICE + ".key").lstat()
-            vault_present = True
-        except FileNotFoundError:
-            vault_present = False
-        if vault_present:
+        seat = _credential_seat()
+        if seat is None:
+            raise Refusal("thyrsus-token-absent")
+        if seat == VAULT_TOKEN:
             if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
                 raise Refusal("thyrsus-token-absent")
             try:
@@ -170,10 +182,10 @@ def _credential_bytes(profile):
                 raise Refusal("thyrsus-token-absent") from None
         else:
             try:
-                username.extend(_env_field(ROOT_TOKEN, "FORGEJO_USERNAME") or b"owner")
-                password.extend(_env_field(ROOT_TOKEN, "FORGEJO_TOKEN"))
-            except (OSError, ValueError):
-                raise Refusal("thyrsus-token-absent")
+                username.extend(_env_field(seat, "FORGEJO_USERNAME") or b"owner")
+                password.extend(_env_field(seat, "FORGEJO_TOKEN"))
+            except (OSError, ValueError, Refusal):
+                raise Refusal("thyrsus-token-absent") from None
         if not password or len(password) > 4096 or any(x in password for x in (0, 10, 13)):
             raise Refusal("thyrsus-token-absent")
         try:
@@ -383,17 +395,50 @@ def _worktree(value, profile: str) -> tuple[Path, pwd.struct_passwd | None]:
         result = _git(root, ["rev-parse", "--is-inside-work-tree"], account=account)
         if result.returncode != 0 or result.stdout.strip() != b"true":
             raise ValueError()
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", root.name):
-            raise ValueError()
         return root, account
     except (TypeError, OSError, ValueError, UnicodeError, Refusal):
         raise Refusal("thyrsus-repo-not-a-worktree") from None
 
 
-def _push(repo, branch, profile, *, account: pwd.struct_passwd | None = None):
+def _resolve_forge_repo(repo: Path, account: pwd.struct_passwd | None) -> tuple[str, str]:
+    result = _git(repo, ["remote", "get-url", "origin"], account=account)
+    if result.returncode == 2:
+        raise Refusal("thyrsus-remote-missing")
+    if result.returncode != 0:
+        raise Refusal("thyrsus-git-failed")
+    raw = result.stdout.removesuffix(b"\n")
+    if not raw:
+        raise Refusal("thyrsus-remote-missing")
+    if raw == b"origin":
+        # Git can print the remote name when its configured URL is empty.
+        configured = _git(repo, ["config", "--null", "--get-all", "remote.origin.url"], account=account)
+        if configured.returncode not in (0, 1):
+            raise Refusal("thyrsus-git-failed")
+        if not configured.stdout.partition(b"\0")[0]:
+            raise Refusal("thyrsus-remote-missing")
+    try:
+        url = raw.decode("ascii")
+    except UnicodeError:
+        raise Refusal("thyrsus-remote-invalid") from None
+    for prefix in (f"https://{FORGE}/", f"ssh://git@{FORGE}/", f"git@{FORGE}:"):
+        if url.startswith(prefix):
+            parts = url.removeprefix(prefix).removesuffix("/").split("/")
+            if len(parts) == 2:
+                namespace, name = parts[0], parts[1].removesuffix(".git")
+                if all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", part) for part in (namespace, name)):
+                    return namespace, name
+            break
+    raise Refusal("thyrsus-remote-invalid")
+
+
+def _forge_repo_path(namespace, repo_name):
+    return "/" + quote(namespace, safe="") + "/" + quote(repo_name, safe="")
+
+
+def _push(repo, branch, profile, namespace, repo_name, *, account: pwd.struct_passwd | None = None):
     if os.geteuid() == 0 and account is None:
         raise Refusal("thyrsus-repo-not-a-worktree")
-    with _credential(profile) as (owner, username, password):
+    with _credential(profile) as (_, username, password):
         record = bytearray(b"username=")
         read_fd, write_fd = os.pipe()
         try:
@@ -413,7 +458,7 @@ def _push(repo, branch, profile, *, account: pwd.struct_passwd | None = None):
             environment.update(HOME="/nonexistent", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
             # Only a descriptor number crosses the environment, never credential bytes.
             environment["THYRSUS_CREDENTIAL_FD"] = str(read_fd)
-            remote = "https://" + FORGE + "/" + owner + "/" + repo.name + ".git"
+            remote = "https://" + FORGE + _forge_repo_path(namespace, repo_name) + ".git"
             result = _git(repo, [
                 "-c", "credential.helper=", "-c", "credential.helper=" + command,
                 "-c", "credential.useHttpPath=true", "-c", "core.askPass=",
@@ -433,8 +478,8 @@ def _push(repo, branch, profile, *, account: pwd.struct_passwd | None = None):
                 os.close(write_fd)
 
 
-def _repo_api(repo, owner):
-    return "/repos/" + quote(owner, safe="") + "/" + quote(repo.name, safe="")
+def _repo_api(namespace, repo_name):
+    return "/repos" + _forge_repo_path(namespace, repo_name)
 
 
 def _open_seed_dir(
@@ -617,7 +662,7 @@ def _new_tab(payload, profile, receipt):
     if not _reachable():
         raise Refusal("forge-unreachable")
     try:
-        _api(profile, "GET", lambda owner: _repo_api(repo, owner))
+        _api(profile, "GET", lambda owner: _repo_api(owner, repo.name))
     except Refusal as error:
         if error.signal == "thyrsus-forge-unreachable":
             raise Refusal("forge-unreachable") from None
@@ -652,7 +697,7 @@ def _new_tab(payload, profile, receipt):
         if _git(repo, args, account=account, capture=False).returncode:
             raise Refusal("thyrsus-git-failed")
         receipt["attempt"].append({"step": step, "ok": True})
-    _push(repo, "main", profile, account=account)
+    _push(repo, "main", profile, owner, repo.name, account=account)
     receipt["attempt"].append({"step": "push", "ok": True})
 
 
@@ -681,6 +726,32 @@ def _propose(payload, profile, receipt):
             restore = ["symbolic-ref", "HEAD", "refs/heads/" + original_branch.stdout.decode("utf-8").strip()]
     else:
         restore = ["switch", "--quiet", "--detach", original_head.stdout.decode("ascii").strip()]
+
+    namespace, repo_name = _resolve_forge_repo(repo, account)
+    repo_api = _repo_api(namespace, repo_name)
+    if not _reachable():
+        raise Refusal("thyrsus-forge-unreachable")
+    metadata, _, _ = _api(profile, "GET", lambda _: repo_api)
+    if metadata.get("empty") is True:
+        raise Refusal("thyrsus-repo-empty")
+    base = metadata.get("default_branch")
+    if not isinstance(base, str) or not base:
+        raise Refusal("thyrsus-base-branch-missing")
+    try:
+        _api(profile, "GET", lambda _: repo_api + "/branches/" + quote(base, safe=""))
+    except Refusal as error:
+        if error.signal == "thyrsus-forge-refused" and error.details.get("http_status") == 404:
+            raise Refusal("thyrsus-base-branch-missing", http_status=404) from None
+        raise
+
+    author_config = []
+    for field, default in (("user.name", "HomeServer"), ("user.email", "owner@home.arpa")):
+        configured = _git(repo, ["config", "--get", field], account=account)
+        if configured.returncode not in (0, 1):
+            raise Refusal("thyrsus-git-failed")
+        if configured.returncode == 1 or not configured.stdout.strip():
+            author_config.extend(("-c", field + "=" + default))
+
     receipt["branch"] = branch
     receipt["observed"] = {"worktree": True}
     for step, command in (("branch", ["switch", "--quiet", "-c", branch]),
@@ -703,46 +774,41 @@ def _propose(payload, profile, receipt):
     if difference.returncode != 1:
         raise Refusal("thyrsus-git-failed")
     receipt["mutationPerformed"] = True
-    if _git(repo, ["commit", "--quiet", "-m", message], account=account, capture=False).returncode != 0:
+    if _git(repo, [*author_config, "commit", "--quiet", "-m", message], account=account, capture=False).returncode != 0:
         raise Refusal("thyrsus-git-failed")
     receipt["attempt"].append({"step": "commit", "ok": True})
     # Local commits remain visible on failure. No remote rollback is invented.
-    if not _reachable():
-        raise Refusal("thyrsus-forge-unreachable")
-    metadata, _, status_code = _api(profile, "GET", lambda owner: _repo_api(repo, owner))
-    base = metadata.get("default_branch")
-    if not isinstance(base, str) or not base:
-        raise Refusal("thyrsus-forge-refused", http_status=status_code)
-    _push(repo, branch, profile, account=account)
+    _push(repo, branch, profile, namespace, repo_name, account=account)
     receipt["attempt"].append({"step": "push", "ok": True})
-    pull, owner, status_code = _api(profile, "POST", lambda owner: _repo_api(repo, owner) + "/pulls", {
+    pull, _, status_code = _api(profile, "POST", lambda _: repo_api + "/pulls", {
         "head": branch, "base": base, "title": message.splitlines()[0], "body": message,
     })
     number = pull.get("number")
     if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
         raise Refusal("thyrsus-forge-refused", http_status=status_code)
-    confirmed, owner, status_code = _api(profile, "GET", lambda owner: _repo_api(repo, owner) + "/pulls/" + str(number))
+    confirmed, _, status_code = _api(profile, "GET", lambda _: repo_api + "/pulls/" + str(number))
     head = confirmed.get("head")
     if confirmed.get("state") != "open" or not isinstance(head, dict) or head.get("ref") != branch:
         raise Refusal("thyrsus-pr-unobserved", http_status=status_code)
-    receipt["pr_url"] = "https://" + FORGE + "/" + quote(owner, safe="") + "/" + quote(repo.name, safe="") + "/pulls/" + str(number)
+    receipt["pr_url"] = "https://" + FORGE + _forge_repo_path(namespace, repo_name) + "/pulls/" + str(number)
     receipt["attempt"].append({"step": "pull-request", "ok": True})
 
 
 def _admit(payload, profile, receipt):
-    repo, _ = _worktree(payload.get("repo"), profile)
+    repo, account = _worktree(payload.get("repo"), profile)
     number = payload.get("pr")
     if isinstance(number, bool) or not re.fullmatch(r"[1-9][0-9]*", str(number)):
         raise Refusal("thyrsus-pr-invalid")
+    namespace, repo_name = _resolve_forge_repo(repo, account)
     if not _reachable():
         raise Refusal("thyrsus-forge-unreachable")
-    path = lambda owner: _repo_api(repo, owner) + "/pulls/" + str(number)
+    path = _repo_api(namespace, repo_name) + "/pulls/" + str(number)
     receipt["observed"] = {"worktree": True}
     receipt["mutationPerformed"] = None
-    _api(profile, "POST", lambda owner: path(owner) + "/merge", {"Do": "merge"})
+    _api(profile, "POST", lambda _: path + "/merge", {"Do": "merge"})
     receipt["mutationPerformed"] = True
     receipt["attempt"].append({"step": "merge", "ok": True})
-    pull, _, status_code = _api(profile, "GET", path)
+    pull, _, status_code = _api(profile, "GET", lambda _: path)
     merged_sha = pull.get("merge_commit_sha")
     if pull.get("merged") is not True or not isinstance(merged_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40,64}", merged_sha):
         raise Refusal("thyrsus-merge-unobserved", http_status=status_code)
@@ -913,10 +979,6 @@ def main_for(verb, arguments=None):
         if verb == "forge":
             receipt.update(token_present=_token_present(profile), reachable=_reachable())
             receipt["observed"] = {key: receipt[key] for key in ("forge", "token_present", "reachable")}
-            if profile != "homeserver":
-                receipt["observed"]["token_present_by_plane"] = {
-                    "root": _plane_present(ROOT_TOKEN), "owner": _plane_present(OWNER_TOKEN),
-                }
         elif verb == "propose":
             receipt["could-change"] = ["branch", "stage", "commit", "push", "pull-request"]
             _propose(payload, profile, receipt)
