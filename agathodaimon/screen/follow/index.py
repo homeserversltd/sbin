@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import select
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -16,6 +18,7 @@ sys.dont_write_bytecode = True
 try:
     from agathodaimon._envelope import EnvelopeError, attach, read
     from agathodaimon._nidus.path import appliance_runtime_path
+    from agathodaimon._nidus.unit import systemctl
     from agathodaimon.lib.owner_session import ScreenSupervisor, desktop_tool_command, select_backend, sway_argv
 finally:
     sys.dont_write_bytecode = _write_bytecode
@@ -23,6 +26,8 @@ finally:
 DRM_ROOT = Path("/sys/class/drm")
 HDMI_CONNECTOR = re.compile(r"^card[0-9]+-(HDMI-[A-Za-z0-9-]+)$")
 OUTPUT_SUBSCRIPTION = '["output"]'
+SUNSHINE_MARKER = "caduceus-screen-follow-sunshine-output"
+SUNSHINE_UNIT = "sunshine@screen.service"
 
 
 def _receipt(signal="none", *, observed=None, could_change_to=None, attempt=None,
@@ -190,6 +195,60 @@ def _supervisor_runner(socket, commands, capture):
     return wrapped_run
 
 
+def _open_sunshine_runtime(runtime, uid):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(runtime, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+            raise ValueError("sunshine-runtime-directory-unsafe")
+        return fd, info.st_gid
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _read_sunshine_marker(runtime_fd, uid):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(SUNSHINE_MARKER, flags, dir_fd=runtime_fd)
+    except FileNotFoundError:
+        return None, False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid not in (uid, 0):
+            raise ValueError("sunshine-marker-unsafe")
+        data = os.read(fd, 4097)
+        if len(data) > 4096:
+            raise ValueError("sunshine-marker-too-large")
+        owner_writable = info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o600
+        return data.decode("utf-8"), owner_writable
+    finally:
+        os.close(fd)
+
+
+def _write_sunshine_marker(runtime_fd, uid, gid, target):
+    temporary = "." + SUNSHINE_MARKER + "." + secrets.token_hex(8)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(temporary, flags, 0o600, dir_fd=runtime_fd)
+    try:
+        os.fchmod(fd, 0o600)
+        info = os.fstat(fd)
+        if info.st_uid != uid or info.st_gid != gid:
+            os.fchown(fd, uid, gid)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            fd = None
+            stream.write(target + "\n")
+        os.replace(temporary, SUNSHINE_MARKER, src_dir_fd=runtime_fd, dst_dir_fd=runtime_fd)
+    finally:
+        if fd is not None:
+            os.close(fd)
+        try:
+            os.unlink(temporary, dir_fd=runtime_fd)
+        except FileNotFoundError:
+            pass
+
+
 def _wait_for_output_event(socket):
     argv, _runtime, _uid = sway_argv(
         socket, ["-m", "-t", "subscribe", OUTPUT_SUBSCRIPTION]
@@ -272,7 +331,7 @@ def _run(dry_run):
     if not isinstance(socket, str) or not socket:
         return _receipt("sway-socket-unavailable")
     try:
-        _argv, runtime, _uid = sway_argv(socket, [])
+        _argv, runtime, owner_uid = sway_argv(socket, [])
     except (OSError, KeyError, TypeError, ValueError) as error:
         return _receipt("sway-owner-environment-unavailable:" + type(error).__name__)
     if not isinstance(runtime, str) or not runtime:
@@ -281,14 +340,18 @@ def _run(dry_run):
     follower, profile_state, profile_signal = _profile_follower()
     if profile_signal:
         return _receipt(profile_signal, observed={"connector": None, "sway": None, "profile": profile_state})
-    prior_environment = _configured_environment(socket, runtime, follower)
+    # A one-shot caller handles Sunshine after output readback; the legacy
+    # supervisor keeps its own follower behavior unchanged.
+    prior_environment = _configured_environment(socket, runtime, "none" if follower == "sunshine" else follower)
     signals = []
     _add_signal(signals, profile_signal)
+    runtime_fd = None
     try:
         commands = []
         capture = [False]
+        runner = _supervisor_runner(socket, commands, capture)
         try:
-            supervisor = ScreenSupervisor(run=_supervisor_runner(socket, commands, capture))
+            supervisor = ScreenSupervisor(run=runner)
         except (OSError, ImportError, ValueError) as error:
             _add_signal(signals, "screen-supervisor-load-failed:" + type(error).__name__)
             signal = signals[0] if signals else "screen-supervisor-load-failed"
@@ -369,6 +432,36 @@ def _run(dry_run):
                 "follower": follower,
             }
 
+        active_before = supervisor.active_names(current_sway["outputs"])
+        recorded_marker = None
+        sunshine_active = False
+        if follower == "sunshine":
+            try:
+                runtime_fd, runtime_gid = _open_sunshine_runtime(runtime, owner_uid)
+                recorded_marker, marker_owner_writable = _read_sunshine_marker(runtime_fd, owner_uid)
+            except (OSError, UnicodeError, ValueError) as error:
+                signal = "sunshine-marker-read-failed:" + type(error).__name__
+                return _receipt(signal, observed=observed, could_change_to=could_change_to,
+                                attempt={"attempted": False, "commands": commands, "output_subscription": wait},
+                                outputs_after=current_sway["outputs"])
+            try:
+                capture[0] = True
+                status = systemctl(
+                    "--user", "is-active", SUNSHINE_UNIT,
+                    runner=lambda argv: runner(argv, check=False, capture_output=True, text=True, timeout=15),
+                )
+                status_text = status.stdout.strip()
+                if not status_text:
+                    raise ValueError("sunshine-status-unavailable")
+                sunshine_active = status.returncode == 0 and status_text == "active"
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                signal = "sunshine-status-failed:" + type(error).__name__
+                return _receipt(signal, observed=observed, could_change_to=could_change_to,
+                                attempt={"attempted": False, "commands": commands, "output_subscription": wait},
+                                outputs_after=current_sway["outputs"])
+            finally:
+                capture[0] = False
+
         reported_errors = []
 
         supervisor.error_sink = reported_errors.append
@@ -392,10 +485,6 @@ def _run(dry_run):
             _add_signal(signals, "supervisor-error:" + message)
 
         target_after = supervisor.selected_physical_output or supervisor.VIRTUAL_OUTPUT
-        mutation_performed = any(
-            command.get("mutation") and command.get("returncode") is not None
-            for command in commands
-        )
         if outputs_after is not None:
             active = supervisor.active_names(outputs_after)
             if target_after not in active:
@@ -406,6 +495,30 @@ def _run(dry_run):
             if target_after == supervisor.VIRTUAL_OUTPUT and physical_after:
                 _add_signal(signals, "unexpected-physical-output-after-reconcile")
 
+        if follower == "sunshine" and not signals and outputs_after is not None:
+            recorded_output = recorded_marker.strip() if recorded_marker is not None else None
+            outputs_changed = active_before != supervisor.active_names(outputs_after)
+            if not sunshine_active or outputs_changed or (recorded_output is not None and recorded_output != target_after):
+                try:
+                    capture[0] = True
+                    systemctl(
+                        "--user", "restart", SUNSHINE_UNIT,
+                        runner=lambda argv: runner(argv, check=True, capture_output=True, text=True, timeout=15),
+                    )
+                except (OSError, subprocess.SubprocessError) as error:
+                    _add_signal(signals, "sunshine-restart-failed:" + type(error).__name__)
+                finally:
+                    capture[0] = False
+            if not signals and (recorded_marker != target_after + "\n" or not marker_owner_writable):
+                try:
+                    _write_sunshine_marker(runtime_fd, owner_uid, runtime_gid, target_after)
+                except (OSError, UnicodeError, ValueError) as error:
+                    _add_signal(signals, "sunshine-marker-write-failed:" + type(error).__name__)
+
+        mutation_performed = any(
+            command.get("mutation") and command.get("returncode") is not None
+            for command in commands
+        )
         signal = signals[0] if signals else "none"
         ok = signal == "none" and outputs_after is not None
         final_receipt = {
@@ -432,6 +545,8 @@ def _run(dry_run):
             mutation_performed=mutation_performed,
         )
     finally:
+        if runtime_fd is not None:
+            os.close(runtime_fd)
         _restore_environment(prior_environment)
 
 
