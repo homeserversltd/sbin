@@ -705,6 +705,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             if _profile() == "homesi":
                 sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator())
             sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "pin_lock.py").build_indicator())
+            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "sudo_mode.py").build_indicator())
             sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "power.py").build_indicator())
 
             # Keep the declared names so switching themes can restore their preferred icons.
