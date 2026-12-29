@@ -749,8 +749,9 @@ def _new_tab(payload, profile, receipt):
     receipt["repo_url"] = "https://" + FORGE + _forge_repo_path(owner, repo.name)
     receipt["next"] = [
         "Activate " + repo.name + " in Woodpecker",
-        "Add FORGEJO_TOKEN to its Woodpecker secrets",
-        "When the first Release is ready, add the tab in your HomeServer: press +, choose Make one, and add " + owner + "/" + repo.name + ".",
+        "Add FORGEJO_TOKEN to its Woodpecker secrets, then push or merge a change to main to build the first Release",
+        "When the first Release is ready, turn on Admin Mode on your HomeServer, press +, choose Add a tab, "
+        "under Install a custom tab paste " + receipt["repo_url"] + " into Git repository link, and press Install tab.",
     ]
     retry_ci = False
     if profile in _ci.HOME_SERVER:
