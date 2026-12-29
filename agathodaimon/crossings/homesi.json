@@ -172,7 +172,6 @@
     "storage/drive/remove",
     "storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note",
     "storage/shares/converge",
-    "storage/upload/ingress",
     "storage/vault/open/unlock",
     "storage/vault/policy/read",
     "storage/vault/policy/write",
@@ -450,10 +449,6 @@
       "sources-reseed"
     ],
     [
-      "upload",
-      "ingress"
-    ],
-    [
       "woodpecker",
       "agent"
     ],
@@ -488,8 +483,6 @@
     "/api/v1/face/screenshot",
     "/api/v1/face/volume",
     "/api/v1/face/workspace",
-    "/api/v1/file/ingress",
-    "/api/v1/file/ingress/:upload_id/complete",
     "/api/v1/hermes/checkin/schedule",
     "/api/v1/hermes/git-identity/read-the-git-author-name-and-email-for-hermes-and-owner",
     "/api/v1/hermes/git-identity/set-the-git-author-name-and-email-for-hermes-and-owner",

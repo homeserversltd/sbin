@@ -117,7 +117,6 @@
     "storage/backup/mirror/pull",
     "storage/disk/health",
     "storage/disk/wipe",
-    "storage/upload/ingress",
     "storage/vault/open/unlock",
     "storage/vault/policy/read",
     "storage/vault/policy/write",
@@ -247,10 +246,6 @@
     [
       "update",
       "sources-reseed"
-    ],
-    [
-      "upload",
-      "ingress"
     ]
   ],
   "routes": [
@@ -262,8 +257,6 @@
     "/api/v1/cert/trust-install",
     "/api/v1/console/restart",
     "/api/v1/exousia/verify",
-    "/api/v1/file/ingress",
-    "/api/v1/file/ingress/:upload_id/complete",
     "/api/v1/games/provider-keys",
     "/api/v1/games/sync",
     "/api/v1/gaming/provider-keys",

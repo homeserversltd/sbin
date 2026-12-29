@@ -2,9 +2,9 @@
   "hand": "envelope",
   "children": [],
   "sclerite": {
-    "name": "all",
+    "name": "nas",
     "features": {
-      "all": {
+      "nas": {
         "band": true,
         "verbs": [
           [
