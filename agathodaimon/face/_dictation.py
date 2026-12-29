@@ -34,62 +34,73 @@ _DICTATE_ROSTER_DOOR = "/api/v1/ruyi"
 _DICTATE_ROSTER_NOUN = "network/ruyi-staff-roster"
 _DICTATE_ROSTER_VERB = "list-the-ruyi-staves-of-the-lan-with-their-trust-by-reading-the-store-and-sweeping-the-peers"
 _DICTATE_ROSTER_SECONDS = 3
-_DICTATE_ROSTER_LIMIT = 4 * 1024 * 1024
+_DICTATE_ROSTER_LIMIT = 8 * 1024 * 1024
+_DICTATE_GATEWAY_PORT = 3014
 _DICTATE_PROMPT = "transcribe the speech with proper punctuation and capitalization."
 
 
 def _dictate_roster_seat() -> str:
-    """Mirror public harmonia registrant.rs:30-34,656-701,771-791;
-    stage-profile/groups.rs:256-263 owns caduceus.seat_port, with no default.
-    The existing scratch root redirects both config and the route observation.
-    """
-    config_path = appliance_runtime_path("config")
-    root = config_path.parents[2]
+    """Use the default-route gateway and only trust a port for that address."""
+    perspective_path = appliance_runtime_path("ruyi")
+    root = perspective_path.parents[2]
     try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        port = config.get("caduceus", {}).get("seat_port")
-    except (OSError, ValueError, AttributeError):
-        port = None
-    if type(port) is not int or not 0 < port < 65536:
-        raise FaceError("ruyi-seat-undeclared")
-    try:
-        perspective = json.loads((config_path.parent / "ruyi.json").read_text(encoding="utf-8"))
-        row = perspective.get("self", {})
-        gateway_mac = perspective.get("gateway_seat", {}).get("mac")
-        if isinstance(gateway_mac, str) and gateway_mac and row.get("mac") == gateway_mac:
-            return f"http://127.0.0.1:{port}{_DICTATE_ROSTER_DOOR}"
-    except (OSError, ValueError, AttributeError):
-        row = {}
+        perspective = json.loads(perspective_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        perspective = {}
+    if not isinstance(perspective, dict):
+        perspective = {}
+    row = perspective.get("self")
+    seat = perspective.get("gateway_seat")
+    local = False
+    if isinstance(row, dict) and isinstance(seat, dict):
+        gateway_mac = seat.get("mac")
+        local = isinstance(gateway_mac, str) and bool(gateway_mac) and row.get("mac") == gateway_mac
+
     try:
         routes = (root / "proc/net/route").read_text(encoding="ascii")
     except (OSError, UnicodeError):
-        raise FaceError("ruyi-default-gateway-unavailable")
+        routes = ""
+    selected = None
     for line in routes.splitlines()[1:]:
         fields = line.split()
-        if len(fields) < 3 or fields[1] != "00000000":
+        if len(fields) < 8 or fields[1] != "00000000" or fields[7] != "00000000":
             continue
         try:
             number = int(fields[2], 16)
-            if number == 0:
+            metric = int(fields[6])
+            if number == 0 or int(fields[3], 16) & 3 != 3 or not 0 <= metric <= 0xFFFFFFFF:
                 continue
             gateway = socket.inet_ntoa(number.to_bytes(4, "little"))
         except (ValueError, OverflowError):
             continue
-        local = row.get("ipv4") == gateway if isinstance(row, dict) else False
+        if selected is None or metric < selected[0]:
+            selected = (metric, gateway)
+
+    port = _DICTATE_GATEWAY_PORT
+    if selected is None:
+        if local:
+            return f"http://127.0.0.1:{port}{_DICTATE_ROSTER_DOOR}"
+        raise FaceError("ruyi-default-gateway-unavailable")
+    _, gateway = selected
+    if isinstance(seat, dict) and seat.get("ipv4") == gateway:
+        declared_port = seat.get("caduceus_port")
+        if type(declared_port) is int and 0 < declared_port < 65536:
+            port = declared_port
+    local = local or (isinstance(row, dict) and row.get("ipv4") == gateway)
+    if not local:
         # Mirror gateway_is_local, including secondary IPv4 addresses.
         try:
             addresses = nidus_run(
                 ["/usr/bin/ip", "-4", "-o", "addr", "show"], stdin=subprocess.DEVNULL,
                 discard_stderr=True, timeout=2,
             )
-            local = local or (addresses.returncode == 0 and any(
+            local = addresses.returncode == 0 and any(
                 word.split("/", 1)[0] == gateway for word in addresses.stdout.split()
-            ))
+            )
         except (OSError, subprocess.TimeoutExpired):
             pass  # An unavailable local-address observation does not invent a local seat.
-        host = "127.0.0.1" if local else gateway
-        return f"http://{host}:{port}{_DICTATE_ROSTER_DOOR}"
-    raise FaceError("ruyi-default-gateway-unavailable")
+    host = "127.0.0.1" if local else gateway
+    return f"http://{host}:{port}{_DICTATE_ROSTER_DOOR}"
 
 
 def _dictate_speech_server(environment: Mapping[str, str], tools: Mapping[str, str]) -> dict[str, Any]:
