@@ -75,7 +75,6 @@ def invoke_library(verb, value):
         if isinstance(value.get(name), str) and value.get(name)
     ]
     shelf = Path(__file__).resolve().parents[2]
-    cli_path = shelf / "agathodaimon" / "cli.py"
     python = os.environ.get("AGATHODAIMON_PYTHON") or "/var/lib/caduceus/venv/bin/python3"
     if not os.access(python, os.X_OK):
         python = "python3"
@@ -84,11 +83,12 @@ def invoke_library(verb, value):
     env["PYTHONPATH"] = os.pathsep.join(
         part for part in (str(shelf), existing_pythonpath) if part
     )
-    command = [python, str(cli_path), "lib", "bind_derived", verb]
+    command = [python, "-m", "agathodaimon.lib.bind_derived", verb]
     completed = nidus_run(
         command,
         input=json.dumps(value, separators=(",", ":")),
         env=env,
+        cwd=str(shelf),
         timeout=None,
     )
     child_stderr = (

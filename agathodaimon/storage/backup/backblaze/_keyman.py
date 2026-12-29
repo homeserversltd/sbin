@@ -1,6 +1,6 @@
 from __future__ import annotations
 from ._store import base64, hashlib, subprocess, json, urllib, KEYMAN, KeymanExportError, export_credential, Refusal, fail, skeleton_path, keyman_service
-from agathodaimon.lib.keyman_custody.custody import call as custody_call
+from agathodaimon.lib.keyman_custody import call as custody_call
 from agathodaimon._nidus.run import run as nidus_run
 
 SEED_ATTEMPTED = False

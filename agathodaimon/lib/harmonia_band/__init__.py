@@ -12,6 +12,8 @@ from uuid import uuid4
 from agathodaimon import _envelope
 from agathodaimon._nidus.refusal import Refusal
 
+from ._module_toggle import list_disabled, toggle
+
 _MAX_INPUT_BYTES = 64 * 1024
 _HARMONIA = "/usr/local/bin/harmonia"
 _SYSTEMD_RUN = "/usr/bin/systemd-run"

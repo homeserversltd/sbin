@@ -1,6 +1,6 @@
 """Authenticate using key from the envelope payload; never place a secret in argv."""
 from agathodaimon import _envelope
-from agathodaimon.network.tailscale import _stop, _core
+from agathodaimon.network.tailscaled import _core, _stop
 
 
 def main(argv=None):

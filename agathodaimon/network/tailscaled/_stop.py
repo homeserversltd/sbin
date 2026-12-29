@@ -4,7 +4,7 @@ import json
 from dataclasses import replace
 
 from agathodaimon import _envelope
-from agathodaimon.network.tailscale import _core
+from . import _core
 
 
 def _safe_request(action, request):

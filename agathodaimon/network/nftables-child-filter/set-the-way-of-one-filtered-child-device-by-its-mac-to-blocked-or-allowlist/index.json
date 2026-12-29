@@ -7,7 +7,7 @@
       "firewall": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/network/firewall/way/set"],
         "administrative": {
           "band": true,
           "verbs": [],

@@ -8,7 +8,7 @@
       "firewall": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/network/firewall/children/:mac/whitelist"],
         "administrative": {
           "band": false,
           "verbs": [],

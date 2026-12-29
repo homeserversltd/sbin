@@ -70,7 +70,7 @@ def _lan_interface(path: Path) -> str | None:
 
 def _resolver_addresses() -> tuple[str, ...]:
     try:
-        from agathodaimon.lib.unbound_dns.resolver import ResolverControl
+        from agathodaimon.lib.unbound_dns import ResolverControl
         presets = ResolverControl.PRESETS
         if not isinstance(presets, dict) or not presets:
             raise ValueError("resolver presets are unavailable")

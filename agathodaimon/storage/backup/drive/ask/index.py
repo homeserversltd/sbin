@@ -17,7 +17,7 @@ import time
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY, export_credential
 from agathodaimon._deed import send
 from agathodaimon._nidus.path import appliance_runtime_path
-from agathodaimon.lib.keyman_custody.custody import call as custody_call
+from agathodaimon.lib.keyman_custody import call as custody_call
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.storage.backup.mirror.pull.index import seat
 

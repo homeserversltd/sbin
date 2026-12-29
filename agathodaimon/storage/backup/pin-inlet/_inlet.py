@@ -15,7 +15,7 @@ from importlib import import_module
 from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
 from agathodaimon._nidus.lock import held
 from agathodaimon.network.identity._lock import identity_lock_path
-from agathodaimon.lib.keyman_custody.custody import call as custody_call
+from agathodaimon.lib.keyman_custody import call as custody_call
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.keyman_export.index import (
     KEYMAN, MISSING_KEY, KeymanExportError, export_credential,
@@ -61,7 +61,7 @@ def newkey(name, username, password):
             finally:
                 with source.getbuffer() as buffer:
                     buffer[:] = b"\0" * len(buffer)
-        from agathodaimon.lib.keyman_custody.common import _scrub
+        from agathodaimon.lib.keyman_custody import _scrub
         secrets = {password.decode("utf-8")}
         ok_key, mutation_key = _scrub({"ok": None, "mutationPerformed": None}, secrets)
         return (isinstance(answer, dict) and answer.get(ok_key) is True

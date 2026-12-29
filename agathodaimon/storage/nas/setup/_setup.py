@@ -23,7 +23,7 @@ from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.run import popen, run
 from agathodaimon.lib.keyman_export.index import KEYMAN, KeymanExportError, export_credential
-from agathodaimon.lib.keyman_custody.custody import call as custody_call
+from agathodaimon.lib.keyman_custody import call as custody_call
 from agathodaimon.storage.nas.runtime import (
     Refusal,
     ROLE,

@@ -7,7 +7,7 @@ import sys
 from io import StringIO
 from typing import Sequence
 
-from agathodaimon.lib.harmonia_band._module_toggle import list_disabled, toggle
+from agathodaimon.lib.harmonia_band import list_disabled, toggle
 
 
 def main(argv: Sequence[str] | None = None) -> int:

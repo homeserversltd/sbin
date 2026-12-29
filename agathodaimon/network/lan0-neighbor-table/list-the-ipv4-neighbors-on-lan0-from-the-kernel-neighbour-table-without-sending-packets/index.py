@@ -1,7 +1,7 @@
 """Read the IPv4 neighbor table on lan0. Fields: none."""
 
-from agathodaimon.network.neighbor import _table
+from agathodaimon.lib.lan0_neighbor_table import answer, read
 
 
 def main(argv=None):
-    return _table.answer(_table.read)
+    return answer(read)

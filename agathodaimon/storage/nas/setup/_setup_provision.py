@@ -9,7 +9,7 @@ import subprocess
 from typing import Any
 
 from agathodaimon.lib.keyman_export.index import export_credential, KEYMAN, KeymanExportError
-from agathodaimon.lib.keyman_custody.custody import call as custody_call
+from agathodaimon.lib.keyman_custody import call as custody_call
 from agathodaimon.storage.nas.runtime import _mapper_state, Refusal, runtime_path
 
 from ._setup_preflight import (

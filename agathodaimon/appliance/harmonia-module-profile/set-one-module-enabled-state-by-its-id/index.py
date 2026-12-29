@@ -2,7 +2,7 @@
 import json
 
 from agathodaimon import _envelope
-from agathodaimon.lib.harmonia_band._module_toggle import toggle
+from agathodaimon.lib.harmonia_band import toggle
 
 
 def main(argv=None):

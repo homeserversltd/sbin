@@ -19,7 +19,7 @@ from agathodaimon._nidus.lock import held, household_config_held
 from agathodaimon.network.identity._lock import identity_lock_path
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace_at
-from agathodaimon.lib.keyman_custody.common import _scrub
+from agathodaimon.lib.keyman_custody import _scrub
 
 _BAND = "keyman/secret/put"
 _PREFIX = "keyman-secret-"

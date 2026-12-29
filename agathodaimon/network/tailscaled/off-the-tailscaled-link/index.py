@@ -1,6 +1,6 @@
 """Bring Tailscale down."""
 from agathodaimon import _envelope
-from agathodaimon.network.tailscale import _stop, _core
+from agathodaimon.network.tailscaled import _core, _stop
 
 
 def main(argv=None):

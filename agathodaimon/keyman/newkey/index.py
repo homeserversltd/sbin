@@ -12,7 +12,7 @@ import time
 import warnings
 from typing import Any
 
-from agathodaimon.lib.keyman_custody.common import (
+from agathodaimon.lib.keyman_custody import (
     BACKEND,
     MAX_OUTPUT,
     PREFIX,
@@ -808,7 +808,7 @@ def main(argv=None):
             if replace:
                 child_argv.append("--replace")
             dispatch_begun = True
-            from agathodaimon.lib.keyman_custody.custody import call as custody_call
+            from agathodaimon.lib.keyman_custody import call as custody_call
             child_result = custody_call("newkey", _run_child, child_argv, body, deed_target=service)
             receipt = _backend_outcome(
                 child_result,
