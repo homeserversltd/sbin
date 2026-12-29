@@ -299,7 +299,7 @@ class AttendanceStaff:
     def session_mint(self, *, pin: str, challenge_id: str, signature: str) -> dict[str, object]:
         self._bound("session.mint"); item = self._consume("session.mint", challenge_id); key, thumbprint = _p256_key(item.context["document_public_key"])
         candidate = _Attendance("", thumbprint, key, self._epoch or "", self._token_factory()); self._verify(candidate, challenge_id, item, signature)
-        if not isinstance(pin, str) or not 4 <= len(pin) <= 128: raise AccessRefused()
+        if not isinstance(pin, str) or not 1 <= len(pin) <= 128: raise AccessRefused()
         try: derived = self._credential.verify_and_derive_caduceus(pin); same = hmac.compare_digest(_signer_public(derived), self._public or b"") and hmac.compare_digest(_signer_epoch(derived).encode(), (self._epoch or "").encode())
         except Exception: same = False; derived = None
         finally:
@@ -333,7 +333,7 @@ class AttendanceStaff:
 
     def pin_change(self, *, ticket: str, challenge_id: str, signature: str, capability: str, old_pin: str, new_pin: str) -> dict[str, object]:
         item = self._consume("pin.change", challenge_id, {"ticket":ticket,"action":PIN_ROTATION_ACTION,"target":PIN_ROTATION_TARGET}); attendance = self._active(ticket); self._verify(attendance, challenge_id, item, signature)
-        if not all(isinstance(pin,str) and 4 <= len(pin) <= 128 for pin in (old_pin,new_pin)): raise AccessRefused()
+        if not all(isinstance(pin,str) and 1 <= len(pin) <= 128 for pin in (old_pin,new_pin)): raise AccessRefused()
         with self._lock:
             self._reap(); cap = self._capabilities.pop(capability, None)
         if cap is None or (cap.parent_ticket, cap.action, cap.target) != (ticket, PIN_ROTATION_ACTION, PIN_ROTATION_TARGET):

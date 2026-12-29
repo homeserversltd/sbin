@@ -76,6 +76,7 @@ def _index(path: Path) -> dict:
     return json.loads(index.read_text(encoding="utf-8"))
 
 _UNSET = object()
+_MAX_PIPED_ENVELOPE_BYTES = 4 * 1024 * 1024
 
 
 def _intent_seat(path: Path) -> dict | None:
@@ -826,12 +827,19 @@ def _argv_envelope_has_pin(args: list[str]) -> bool:
 
 def _capture_piped_envelope() -> tuple[dict | None, bool, object]:
     """Buffer piped stdin once, scrub a PIN, then restore the consumer stream."""
+    data = bytearray()
     try:
         if sys.stdin.isatty():
             return None, False, None
-        raw = sys.stdin.read()
+        # Share the stop reader's byte accounting and single-byte lookahead.
+        _envelope._read_bytes(data, _MAX_PIPED_ENVELOPE_BYTES)
+        raw = data.decode(getattr(sys.stdin, "encoding", None) or "utf-8",
+                          getattr(sys.stdin, "errors", None) or "strict")
     except (AttributeError, OSError, UnicodeError):
         return None, False, None
+    finally:
+        _envelope.wipe_bytes(data)
+    del data
     envelope = None
     pin_present = False
     pin = None
@@ -1741,8 +1749,9 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         from agathodaimon._envelope import mark_gate_pin_present
         mark_gate_pin_present(pin_present)
     except ValueError as exc:
-        if str(exc) == "invalid-envelope-json":
-            _front_answer("invalid-envelope-json", "parse-envelope", path)
+        signal = str(exc)
+        if signal in ("invalid-envelope-json", "agathodaimon-envelope-input-too-large"):
+            _front_answer(signal, "parse-envelope", path)
         else:
             _front_answer("receipt-carries-no-request", "unwrap-receipt", path)
         return 2

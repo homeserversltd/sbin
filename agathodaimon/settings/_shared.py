@@ -191,7 +191,7 @@ def get_values(kind: str) -> dict[str, Any]:
                 try:
                     value = ast.literal_eval(text)
                     if isinstance(value, str):
-                        values[field] = ("dark" if value == "prefer-dark" else "light") if field == "color_scheme" else value
+                        values[field] = {"prefer-dark": "dark", "prefer-light": "light"}.get(value) if field == "color_scheme" else value
                 except (ValueError, SyntaxError): pass
         for field, key in (("cursor_size", "cursor-size"), ("text_scale", "text-scaling-factor")):
             good, text, _ = command(["gsettings", "get", "org.gnome.desktop.interface", key])
@@ -213,6 +213,9 @@ def get_values(kind: str) -> dict[str, Any]:
         state = _theme_compile.load_state()
         if not isinstance(state, dict):
             raise ValueError("invalid:appearance-state")
+        if values["color_scheme"] is None:
+            pack = _theme_compile.themes().get(state.get("theme"), {})
+            values["color_scheme"] = pack.get("color_scheme", "dark")
         for field in ("theme", "theme_color", "wallpaper"):
             if field in state:
                 values[field] = state[field]

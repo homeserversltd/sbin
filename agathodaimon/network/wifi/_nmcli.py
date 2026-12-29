@@ -232,10 +232,7 @@ def _wifi_devices(output: str) -> list[str]:
 def _radio_soft(device: str):
     if not _valid_radio_device(device):
         raise WifiRefused("wifi-device-invalid")
-    # The seat coordinate is moved by the shared runtime-path table; its
-    # fourth parent is the appliance root on both the body and scratch.
-    root = _envelope.appliance_runtime_path("seats").parents[3]
-    directory = root / "sys" / "class" / "net" / device / "phy80211"
+    directory = _envelope.appliance_runtime_path("sysfs") / "class" / "net" / device / "phy80211"
     try:
         return next(iter(sorted(directory.glob("rfkill*/soft"))), None)
     except OSError:
