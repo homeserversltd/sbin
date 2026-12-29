@@ -202,16 +202,18 @@ def create_hardlink(source: pathlib.Path, destination_dir: pathlib.Path, name: s
 
 
 @mutation("delete")
-def delete_path(path: pathlib.Path) -> dict:
-    """Apply the TUI's guarded file/directory deletion rule."""
+def delete_path(path: pathlib.Path, *, protect_last_copy: bool = False) -> dict:
+    """Delete a file or guarded directory; the TUI also protects last-copy files."""
     try:
-        mode = path.lstat().st_mode
+        metadata = path.lstat()
     except FileNotFoundError:
         return {"ok": False, "status": "refused", "reason": "target is not a file or directory"}
     except OSError as error:
         return {"ok": False, "status": "failed", "error": str(error)}
 
-    if stat.S_ISREG(mode):
+    if stat.S_ISREG(metadata.st_mode):
+        if protect_last_copy and metadata.st_nlink == 1:
+            return {"ok": False, "status": "refused", "reason": "file is the last copy"}
         try:
             path.unlink()
             logger.info(f"Deleted file: {path.name}")
@@ -219,7 +221,7 @@ def delete_path(path: pathlib.Path) -> dict:
         except OSError as error:
             logger.error(f"Error deleting file {path.name}: {error}")
             return {"ok": False, "status": "failed", "error": str(error)}
-    if not stat.S_ISDIR(mode):
+    if not stat.S_ISDIR(metadata.st_mode):
         return {"ok": False, "status": "refused", "reason": "target is not a file or directory"}
 
     refused = {"ok": False, "status": "refused", "reason": "directory contains non-hardlink content"}

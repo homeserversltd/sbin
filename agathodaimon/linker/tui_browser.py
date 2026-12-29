@@ -7,8 +7,6 @@ Default start directory:
 - /mnt/nas/torrents/complete if exists
 - else /mnt/nas/downloads/complete if exists
 - else current working directory
-
-After selection, prints 'LINKER_SELECTED:' followed by the absolute paths of selected files, one per line.
 """
 
 import pathlib
@@ -61,6 +59,9 @@ class LinkerTUI(App):
                     break
             if not found:
                 self.current_dir = pathlib.Path.cwd()
+        self.current_dir = self.current_dir.resolve()
+        nas_root = pathlib.Path("/mnt/nas")
+        self.navigation_root = nas_root if self.current_dir.is_relative_to(nas_root) else self.current_dir
         self.selected = set()
         self.cursor_index = 0
         self.items = []
@@ -81,7 +82,8 @@ class LinkerTUI(App):
         table.focus()
         # No need to assign a handler; Textual will call on_data_table_cursor_moved automatically
 
-    async def load_directory(self, path: pathlib.Path, preserve_cursor_index: Optional[int] = None):
+    async def load_directory(self, path: pathlib.Path, preserve_cursor_index: Optional[int] = None,
+                             *, focus_name: Optional[str] = None):
         """Loads directory contents into the DataTable, optionally preserving cursor position."""
         self.current_dir = path.resolve()
         logger.debug(f"[load_directory] Loading directory: {self.current_dir}")
@@ -153,6 +155,8 @@ class LinkerTUI(App):
                 logger.error(f"ERROR processing entry {entry.name}: {e}")
         
         # Restore cursor position if requested and valid, otherwise keep current index if possible
+        if focus_name is not None:
+            preserve_cursor_index = next((i for i, entry in enumerate(entries) if entry.name == focus_name), 0)
         if preserve_cursor_index is not None and 0 <= preserve_cursor_index < len(entries):
             self.cursor_index = preserve_cursor_index
         elif self.cursor_index >= len(entries) or self.cursor_index < 0:
@@ -162,8 +166,11 @@ class LinkerTUI(App):
         if entries:
             table.cursor_coordinate = (self.cursor_index, 0)
         
-        # Update header with current directory path
-        self.query_one(Header).sub_title = str(self.current_dir)
+        self.update_subtitle()
+
+    def update_subtitle(self):
+        pocket = f"  [pocket: {len(self.selected)}]" if self.selected else ""
+        self.sub_title = f"{self.current_dir}{pocket}"
 
     async def on_key(self, event: events.Key) -> None:
         """Handle key presses globally, block up/down/left/right arrows for navigation so only vim keys work."""
@@ -181,7 +188,6 @@ class LinkerTUI(App):
             table.cursor_coordinate = (self.cursor_index, 0)
         # Always sync after move
         self.cursor_index = table.cursor_coordinate[0]
-        print(f"[DEBUG] Highlighted row changed: {self.cursor_index}")
 
     def action_move_down(self):
         table = self.query_one(DataTable)
@@ -190,13 +196,16 @@ class LinkerTUI(App):
             table.cursor_coordinate = (self.cursor_index, 0)
         # Always sync after move
         self.cursor_index = table.cursor_coordinate[0]
-        print(f"[DEBUG] Highlighted row changed: {self.cursor_index}")
 
     def action_go_up(self):
-        parent = self.current_dir.parent
-        logger.debug(f"[go_up] Current: {self.current_dir}, Parent: {parent}")
-        if parent != self.current_dir:
-            asyncio.create_task(self.load_directory(parent))
+        child = self.current_dir
+        if child == self.navigation_root:
+            return
+        parent = child.parent
+        if parent.is_relative_to(self.navigation_root):
+            asyncio.create_task(self.load_directory(parent, focus_name=child.name))
+        else:
+            asyncio.create_task(self.load_directory(self.navigation_root, preserve_cursor_index=0))
 
     def action_enter_dir(self):
         if not self.items:
@@ -232,47 +241,57 @@ class LinkerTUI(App):
         if not self.items or self.cursor_index >= len(self.items):
             self.bell()
             return
-        result = delete_path(self.items[self.cursor_index])
+        result = delete_path(self.items[self.cursor_index], protect_last_copy=True)
         if result["ok"]:
             current_index = self.cursor_index
             if current_index >= len(self.items) - 1 and len(self.items) > 1:
                 current_index -= 1
             asyncio.create_task(self.load_directory(self.current_dir, preserve_cursor_index=current_index))
-        elif result["status"] == "failed":
+        else:
             self.bell()
+            if result["status"] == "refused":
+                self.notify(f"Delete refused: {result['reason']}.", severity="warning")
+
     @deploy_deed
     def action_deploy(self):
-        if not self.selected:
-            self.bell()
-            return
         destination_dir = self.current_dir.resolve()
         success_count = 0
         fail_count = 0
+        missing_count = 0
         items_to_deploy = list(self.selected)
         logger.info(f"Deploying {len(items_to_deploy)} selected items to: {destination_dir}")
         for source_path in items_to_deploy:
-            if not source_path.exists():
-                 logger.warning(f"Source {source_path} no longer exists. Skipping.")
-                 fail_count += 1
-                 continue
+            try:
+                source_path.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                logger.warning(f"Source {source_path} no longer exists. Skipping.")
+                missing_count += 1
+                self.selected.remove(source_path)
+                continue
+            except OSError as error:
+                logger.error(f"Failed to inspect source {source_path}: {error}")
+                fail_count += 1
+                continue
             success = create_hardlink(
-                source=source_path, 
-                destination_dir=destination_dir, 
-                name=None, 
-                conflict_strategy='rename' 
+                source=source_path,
+                destination_dir=destination_dir,
+                name=None,
+                conflict_strategy='rename'
             )
             if success:
                 success_count += 1
+                self.selected.remove(source_path)
                 logger.info(f"[OK] Hardlinked: {source_path.name}")
             else:
                 fail_count += 1
                 logger.error(f"[FAIL] Hardlinking: {source_path.name}")
-        summary = f"Deployment complete. Success: {success_count}, Failed: {fail_count}."
+        # Rename mode never skips a conflict; only missing sources are skipped.
+        summary = f"Deployed: {success_count}, skipped: {missing_count} (missing: {missing_count}), failed: {fail_count}."
         logger.info(summary)
         self.bell()
-        self.selected = set()
-        current_index = self.cursor_index
-        asyncio.create_task(self.load_directory(self.current_dir, preserve_cursor_index=current_index))
+        self.notify(summary, severity="warning" if fail_count or missing_count else "information")
+        if items_to_deploy:
+            asyncio.create_task(self.load_directory(self.current_dir, preserve_cursor_index=self.cursor_index))
 
     def action_quit(self):
         self.exit()
@@ -282,7 +301,6 @@ class LinkerTUI(App):
 
     def on_data_table_row_highlighted(self, event) -> None:
         self.cursor_index = event.cursor_row
-        print(f"[DEBUG] Highlighted row changed: {self.cursor_index}")
 
     def action_rename(self):
         if not self.items or self.cursor_index >= len(self.items):

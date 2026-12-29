@@ -11,17 +11,17 @@ DEFAULT_START_DIRS = [DEFAULT_TORRENTS_DIR, DEFAULT_DOWNLOADS_DIR]
 
 # Keybinds for the TUI
 TUI_KEYBINDS = [
-    ("h", "go_up", "Go up dir"),
-    ("j", "move_down", "Move down"),
-    ("k", "move_up", "Move up"),
-    ("l", "enter_dir", "Enter dir"),
+    ("h", "go_up", "Parent"),
+    ("j", "move_down", "Down"),
+    ("k", "move_up", "Up"),
+    ("l", "enter_dir", "Open"),
     ("space", "toggle_select", "Select"),
-    ("enter", "deploy", "Deploy"),
     ("d", "deploy", "Deploy"),
+    ("enter", "deploy", "Deploy"),
     ("p", "deploy", "Deploy"),
-    ("delete", "delete_link", "Delete Hardlink"),
-    ("r", "rename", "Rename folder"),
-    ("n", "new_dir", "New directory"),
+    ("delete", "delete_link", "Delete"),
+    ("r", "rename", "Rename"),
+    ("n", "new_dir", "Mkdir"),
     ("q", "quit", "Quit"),
 ]
 
