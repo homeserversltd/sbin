@@ -218,9 +218,17 @@ def _read_sunshine_marker(runtime_fd, uid):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid not in (uid, 0):
             raise ValueError("sunshine-marker-unsafe")
-        data = os.read(fd, 4097)
-        if len(data) > 4096:
+        chunks = []
+        size = 0
+        while size <= 4096:
+            chunk = os.read(fd, 4097 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        if size > 4096:
             raise ValueError("sunshine-marker-too-large")
+        data = b"".join(chunks)
         owner_writable = info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o600
         return data.decode("utf-8"), owner_writable
     finally:
@@ -545,9 +553,11 @@ def _run(dry_run):
             mutation_performed=mutation_performed,
         )
     finally:
-        if runtime_fd is not None:
-            os.close(runtime_fd)
-        _restore_environment(prior_environment)
+        try:
+            if runtime_fd is not None:
+                os.close(runtime_fd)
+        finally:
+            _restore_environment(prior_environment)
 
 
 def main(argv=None):
