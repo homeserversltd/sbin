@@ -215,6 +215,14 @@ def _help_result(path: Path) -> dict:
         result.update({"payload_fields": _intent_payload_fields(seat),
                        "exousia": _boolean_word(seat, "exousia"),
                        "dry-run": _boolean_word(seat, "dry-run")})
+    if result["path"] == "local-ai/slot":
+        try:
+            from agathodaimon.lib.local_ai import slot_parameter_help
+            slot_parameters = slot_parameter_help()
+        except Exception:
+            slot_parameters = None
+        if slot_parameters is not None:
+            result["slot_parameters"] = slot_parameters
     return result
 
 
