@@ -213,7 +213,7 @@ def _read_sunshine_marker(runtime_fd, uid):
     try:
         fd = os.open(SUNSHINE_MARKER, flags, dir_fd=runtime_fd)
     except FileNotFoundError:
-        return None, False
+        return None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid not in (uid, 0):
@@ -229,8 +229,7 @@ def _read_sunshine_marker(runtime_fd, uid):
         if size > 4096:
             raise ValueError("sunshine-marker-too-large")
         data = b"".join(chunks)
-        owner_writable = info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o600
-        return data.decode("utf-8"), owner_writable
+        return data.decode("utf-8")
     finally:
         os.close(fd)
 
@@ -446,7 +445,7 @@ def _run(dry_run):
         if follower == "sunshine":
             try:
                 runtime_fd, runtime_gid = _open_sunshine_runtime(runtime, owner_uid)
-                recorded_marker, marker_owner_writable = _read_sunshine_marker(runtime_fd, owner_uid)
+                recorded_marker = _read_sunshine_marker(runtime_fd, owner_uid)
             except (OSError, UnicodeError, ValueError) as error:
                 signal = "sunshine-marker-read-failed:" + type(error).__name__
                 return _receipt(signal, observed=observed, could_change_to=could_change_to,
@@ -517,7 +516,7 @@ def _run(dry_run):
                     _add_signal(signals, "sunshine-restart-failed:" + type(error).__name__)
                 finally:
                     capture[0] = False
-            if not signals and (recorded_marker != target_after + "\n" or not marker_owner_writable):
+            if not signals:
                 try:
                     _write_sunshine_marker(runtime_fd, owner_uid, runtime_gid, target_after)
                 except (OSError, UnicodeError, ValueError) as error:
