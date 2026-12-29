@@ -304,7 +304,7 @@ def _hestia_row(prior: dict[str, Any], supplied: dict[str, Any], seat: dict[str,
             continue
         spec = notes.get(name)
         if not isinstance(spec, dict):
-            raise ValueError("unknown-field:" + name)
+            continue
         if row.get("template") is None:
             row["template"] = seat.get("fields", {}).get("template", {}).get("default")
         field = spec.get("row_field", name.replace("-", "_"))

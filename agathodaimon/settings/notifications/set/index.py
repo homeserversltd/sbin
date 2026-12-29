@@ -11,10 +11,7 @@ def main(argv=None):
         if not isinstance(source, dict):
             source = {}
         changes = {field: request.payload[field] for field in source if field in request.payload}
-        rejected = next((field for field in source if field in _shared.FIELDS["notifications"] and field not in request.payload), None)
-        if rejected is not None:
-            result = {"ok": False, "firstMissingSignal": "unknown-field:" + rejected, "mutationPerformed": False}
-        elif not changes:
+        if not changes:
             result = {"ok": False, "firstMissingSignal": "no-fields-supplied", "mutationPerformed": False}
         else:
             receipt = _shared.Receipt("notifications", list(changes))

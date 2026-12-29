@@ -263,9 +263,6 @@ def main(name, known_fields):
         source = request.value.get('payload', {}) if request.envelope else request.value
         if not isinstance(source, dict):
             raise ssh.Refusal('payload-not-object')
-        unknown = next((field for field in source if field not in known_fields), None)
-        if unknown is not None:
-            raise ssh.Refusal('unknown-field:' + unknown)
         if name == 'config_set':
             result = config_set(request.payload, commands, witness)
         else:

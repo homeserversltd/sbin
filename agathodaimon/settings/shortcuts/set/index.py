@@ -8,13 +8,7 @@ from agathodaimon.settings.shortcuts import _acts as shortcuts
 def main(argv=None):
     try:
         request = read(known_fields=('from', 'to'))
-        source = request.value.get('payload', {}) if request.envelope else request.value
-        if not isinstance(source, dict):
-            source = {}
-        rejected = next((field for field in source if field not in request.payload), None)
-        if rejected is not None:
-            result = {'ok': False, 'firstMissingSignal': 'unknown-field:' + rejected, 'mutationPerformed': False}
-        elif 'from' not in request.payload or 'to' not in request.payload:
+        if 'from' not in request.payload or 'to' not in request.payload:
             result = {'ok': False, 'firstMissingSignal': 'invalid:request', 'mutationPerformed': False}
         else:
             try:

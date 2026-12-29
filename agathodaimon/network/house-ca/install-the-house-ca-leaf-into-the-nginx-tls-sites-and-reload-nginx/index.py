@@ -26,9 +26,6 @@ def main(argv=None):
         seat = ca._hestia_seat()
         if seat:
             served.extend(seat.get('notes', {}))
-        extras = [key for key in raw if key not in served]
-        if extras:
-            raise ValueError(('unknown-field:' + extras[0]) if seat else 'agathodaimon-hestia-seat-absent')
         notes = {key: raw[key] for key in served if key not in fields and key in raw}
         p = request.payload
         locations = p.get('locations')
@@ -47,7 +44,7 @@ def main(argv=None):
             receipt = ca.apply_nginx(portal, row.get('upstream'), certificate, key_path, row.get('aliases', []), tailnet_port=row.get('tailnet_port'), locations=row.get('locations'), max_body_size=row['max_body_size'], read_timeout=row['read_timeout'], row=row, dry_run=dry_run)
     except (_envelope.EnvelopeError, OSError, ValueError, TypeError, AttributeError, RuntimeError, ca.subprocess.CalledProcessError, ca.subprocess.TimeoutExpired) as error:
         text = str(error)
-        signal = text if text.startswith(('agathodaimon-hestia-', 'unknown-field:')) or text in ('agathodaimon-house-ca-busy', 'agathodaimon-nginx-input-invalid', 'agathodaimon-portal-tailnet-name-unavailable') else ('agathodaimon-house-ca-timeout' if isinstance(error, ca.subprocess.TimeoutExpired) else 'agathodaimon-house-ca-refused')
+        signal = text if text.startswith('agathodaimon-hestia-') or text in ('agathodaimon-house-ca-busy', 'agathodaimon-nginx-input-invalid', 'agathodaimon-portal-tailnet-name-unavailable') else ('agathodaimon-house-ca-timeout' if isinstance(error, ca.subprocess.TimeoutExpired) else 'agathodaimon-house-ca-refused')
         receipt = ca._refusal('error', signal)
         receipt['served_fields'] = served
     if request is not None:

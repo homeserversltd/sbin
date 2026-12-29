@@ -139,13 +139,7 @@ def _add(payload, receipt):
 def main(argv=None):
     try:
         request = read(known_fields=("row", "name", "command", "terminal"), secret=("name", "command"))
-        source = request.value.get("payload", {}) if request.envelope else request.value
-        if not isinstance(source, dict):
-            source = {}
-        rejected = next((key for key in source if key not in request.payload), None)
-        if rejected is not None:
-            result = {"ok": False, "firstMissingSignal": "unknown-field:" + rejected, "mutationPerformed": False}
-        elif not source:
+        if not request.payload:
             result = {"ok": False, "firstMissingSignal": "no-fields-supplied", "mutationPerformed": False}
         else:
             receipt = _shared.Receipt("default-apps", ["add"])
