@@ -1,4 +1,4 @@
-"""Woodpecker agent token custody and non-secret posture."""
+"""Woodpecker staff dispatch and agent token custody."""
 from __future__ import annotations
 
 import grp
@@ -109,6 +109,9 @@ def _deed(receipt, started):
 
 
 def main_for(verb, arguments=None):
+    if verb in ("api-token", "ensure-cartridge", "status"):
+        from agathodaimon.woodpecker._ci import run
+        return emit(run(verb, arguments))
     started = time.monotonic()
     receipt = {"ok": False,
                "firstMissingSignal": "none", "mutationPerformed": False}

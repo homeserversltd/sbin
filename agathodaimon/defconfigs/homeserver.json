@@ -12,7 +12,8 @@
     "homeserver-continuity",
     "linker",
     "transmission",
-    "tailscale"
+    "tailscale",
+    "woodpecker-server"
   ],
   "choices": {
     "transmission-pia-protocol": "openvpn"

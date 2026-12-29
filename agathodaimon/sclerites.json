@@ -11,6 +11,8 @@
     "thyrsus": {},
     "hermes": {},
     "woodpecker": {},
+    "woodpecker-cartridge": {},
+    "woodpecker-server": {"implies": ["woodpecker-cartridge"]},
     "kea": {
       "requires": [
         "gateway"

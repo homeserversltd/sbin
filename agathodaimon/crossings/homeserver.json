@@ -251,6 +251,9 @@
     "update/service/on",
     "update/service/status",
     "update/sources-reseed",
+    "woodpecker/api-token",
+    "woodpecker/ensure-cartridge",
+    "woodpecker/status",
     "xenos/test-tab"
   ],
   "verbs": [
@@ -537,6 +540,18 @@
     [
       "vpn",
       "rollback-stop"
+    ],
+    [
+      "woodpecker",
+      "api-token"
+    ],
+    [
+      "woodpecker",
+      "ensure-cartridge"
+    ],
+    [
+      "woodpecker",
+      "status"
     ]
   ],
   "routes": [
@@ -676,6 +691,9 @@
     "/api/v1/update/now",
     "/api/v1/update/service/status",
     "/api/v1/update/service/toggle",
+    "/api/v1/woodpecker/api-token",
+    "/api/v1/woodpecker/ensure-cartridge",
+    "/api/v1/woodpecker/status",
     "/api/v1/xenos/test-tab"
   ],
   "administrative": {
@@ -814,6 +832,8 @@
       "transmission/vpn/release-trip",
       "transmission/vpn/resolve",
       "transmission/vpn/rollback-stop",
+      "woodpecker/api-token",
+      "woodpecker/ensure-cartridge",
       "xenos/test-tab"
     ],
     "verbs": [
@@ -952,6 +972,14 @@
       [
         "vpn",
         "rollback-stop"
+      ],
+      [
+        "woodpecker",
+        "api-token"
+      ],
+      [
+        "woodpecker",
+        "ensure-cartridge"
       ]
     ],
     "routes": [
@@ -1021,6 +1049,8 @@
       "/api/v1/transmission/keys/replace",
       "/api/v1/transmission/keys/rotate",
       "/api/v1/transmission/up",
+      "/api/v1/woodpecker/api-token",
+      "/api/v1/woodpecker/ensure-cartridge",
       "DELETE /api/v1/network/dhcp/reservations/{reservation_id}",
       "DELETE /api/v1/network/firewall/children/{mac}",
       "POST /api/v1/access/pin/mode",

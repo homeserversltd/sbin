@@ -1,0 +1,6 @@
+{
+  "children": [],
+  "mutation_allowed": "seat",
+  "hand": "envelope",
+  "sclerite": {"name": "woodpecker-cartridge", "features": {"woodpecker-cartridge": {"band": true, "verbs": [["woodpecker", "status"]], "routes": ["/api/v1/woodpecker/status"]}}}
+}

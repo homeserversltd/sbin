@@ -196,7 +196,8 @@
     "update/service/status",
     "update/sources-reseed",
     "woodpecker/agent",
-    "woodpecker/agent-token"
+    "woodpecker/agent-token",
+    "woodpecker/status"
   ],
   "verbs": [
     [
@@ -458,6 +459,10 @@
     [
       "woodpecker",
       "agent-token"
+    ],
+    [
+      "woodpecker",
+      "status"
     ]
   ],
   "routes": [
@@ -550,7 +555,8 @@
     "/api/v1/update/service/status",
     "/api/v1/update/service/toggle",
     "/api/v1/woodpecker/agent",
-    "/api/v1/woodpecker/agent-token"
+    "/api/v1/woodpecker/agent-token",
+    "/api/v1/woodpecker/status"
   ],
   "administrative": {
     "bands": [

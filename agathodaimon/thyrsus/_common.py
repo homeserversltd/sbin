@@ -10,6 +10,7 @@ from pathlib import Path
 import pwd
 import re
 import shlex
+import shutil
 import signal
 import ssl
 import stat
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
@@ -27,7 +29,7 @@ from agathodaimon._envelope import (
     EnvelopeError, Request, appliance_runtime_path, attach, read,
 )
 from agathodaimon.lib.keyman_custody import REDACTED, _scrub, store_key
-from agathodaimon._nidus.path import rooted_path as _rooted
+from agathodaimon._nidus.path import rooted_path as _rooted, runtime_root
 from agathodaimon._nidus.receipt import emit, now_iso
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
@@ -41,6 +43,7 @@ WRITES = frozenset(("propose", "admit", "forge-token", "new-tab"))
 MAX_INPUT = 65536
 MAX_RESPONSE = 65536
 GIT = "/usr/bin/git"
+XENIA_SEED = "/usr/share/homeserver/xenia-seed/template"
 _REQUEST_FIELDS = {
     "propose": ("repo", "message", "branch"),
     "admit": ("repo", "pr"),
@@ -147,13 +150,13 @@ def _token_present(profile):
         return False
 
 
-def _credential_bytes(profile):
+def _credential_bytes(profile, *, keyman_only=False):
     username = bytearray()
     password = bytearray()
     exported_username = exported_password = None
     try:
         seat = _credential_seat()
-        if seat is None:
+        if seat is None or (keyman_only and seat != VAULT_TOKEN):
             raise Refusal("thyrsus-token-absent")
         if seat == VAULT_TOKEN:
             if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
@@ -193,9 +196,11 @@ def _connection():
     return http.client.HTTPSConnection(FORGE, timeout=5, context=ssl.create_default_context())
 
 
-def _api(profile, method, path, payload=None):
+def _api(profile, method, path, payload=None, *, expected_owner=None, keyman_only=False):
     # Read the selected credential for each API call; never forward its bytes.
-    with _credential(profile) as (owner, username, password):
+    with _credential(profile, keyman_only=keyman_only) as (owner, username, password):
+        if expected_owner is not None and owner != expected_owner:
+            raise Refusal("thyrsus-token-absent")
         connection = _connection()
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         response = None
@@ -419,10 +424,13 @@ def _forge_repo_path(namespace, repo_name):
     return "/" + quote(namespace, safe="") + "/" + quote(repo_name, safe="")
 
 
-def _push(repo, branch, profile, namespace, repo_name, *, account: pwd.struct_passwd | None = None):
+def _push(repo, branch, profile, namespace, repo_name, *, account: pwd.struct_passwd | None = None,
+          expected_owner=None, keyman_only=False, source_ref=None):
     if os.geteuid() == 0 and account is None:
         raise Refusal("thyrsus-repo-not-a-worktree")
-    with _credential(profile) as (_, username, password):
+    with _credential(profile, keyman_only=keyman_only) as (owner, username, password):
+        if expected_owner is not None and owner != expected_owner:
+            raise Refusal("thyrsus-token-absent")
         record = bytearray(b"username=")
         read_fd, write_fd = os.pipe()
         try:
@@ -447,7 +455,7 @@ def _push(repo, branch, profile, namespace, repo_name, *, account: pwd.struct_pa
                 "-c", "credential.helper=", "-c", "credential.helper=" + command,
                 "-c", "credential.useHttpPath=true", "-c", "core.askPass=",
                 "-c", "http.followRedirects=false", "-c", "http.sslVerify=true",
-                "push", "--quiet", "--", remote, branch + ":refs/heads/" + branch,
+                "push", "--quiet", "--", remote, (source_ref or branch) + ":refs/heads/" + branch,
             ], account=account, environment=environment, inherited=(read_fd,), capture=False, http_status=True)
             if result.returncode != 0:
                 if not _reachable():
@@ -466,160 +474,212 @@ def _repo_api(namespace, repo_name):
     return "/repos" + _forge_repo_path(namespace, repo_name)
 
 
-def _open_seed_dir(
-    repo: Path,
-    subdirs: tuple[str, ...],
-    account: pwd.struct_passwd | None,
-    *,
-    optional: bool = False,
-) -> int | None:
-    if os.geteuid() == 0 and account is None:
-        raise Refusal("new-tab-seed-invalid")
-    fd = -1
+_SEED_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_SEED_SIGNALS = frozenset(("new-tab-seed-unavailable", "new-tab-seed-invalid", "new-tab-into-invalid",
+                           "thyrsus-git-failed"))
+
+
+def _open_seed_directory(path):
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("seed-directory-not-absolute")
+    fd = os.open("/", _SEED_DIRECTORY_FLAGS)
     try:
-        if not repo.is_absolute():
-            raise Refusal("new-tab-seed-invalid")
-        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        fd = os.open("/", flags)
-        for part in repo.parts[1:]:
-            if not part or part in (".", ".."):
-                raise Refusal("new-tab-seed-invalid")
-            next_fd = os.open(part, flags, dir_fd=fd)
+        for part in path.parts[1:]:
+            child = os.open(part, _SEED_DIRECTORY_FLAGS, dir_fd=fd)
             os.close(fd)
-            fd = next_fd
-        info = os.fstat(fd)
-        if not stat.S_ISDIR(info.st_mode):
-            raise Refusal("new-tab-seed-invalid")
-        if account is not None and info.st_uid != account.pw_uid:
-            raise Refusal("new-tab-seed-invalid")
-        for part in subdirs:
-            try:
-                next_fd = os.open(part, flags, dir_fd=fd)
-            except FileNotFoundError:
-                if optional:
-                    return None
-                raise Refusal("new-tab-seed-invalid") from None
-            os.close(fd)
-            fd = next_fd
-            info = os.fstat(fd)
-            if not stat.S_ISDIR(info.st_mode):
-                raise Refusal("new-tab-seed-invalid")
-            if account is not None and info.st_uid != account.pw_uid:
-                raise Refusal("new-tab-seed-invalid")
-        result = fd
-        fd = -1
-        return result
-    except Refusal:
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
         raise
+
+
+def _copy_seed_directory(source, destination, depth=0):
+    if depth > 32:
+        raise Refusal("new-tab-seed-invalid")
+    for name in os.listdir(source):
+        if name.casefold() == ".git":
+            raise Refusal("new-tab-seed-invalid")
+        with contextlib.ExitStack() as stack:
+            source_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source)
+            stack.callback(os.close, source_fd)
+            info = os.fstat(source_fd)
+            if stat.S_ISDIR(info.st_mode):
+                os.mkdir(name, dir_fd=destination)
+                target_fd = os.open(name, _SEED_DIRECTORY_FLAGS, dir_fd=destination)
+                stack.callback(os.close, target_fd)
+                _copy_seed_directory(source_fd, target_fd, depth + 1)
+            elif stat.S_ISREG(info.st_mode):
+                with os.fdopen(os.dup(source_fd), "rb") as incoming, os.fdopen(os.open(
+                    name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o644 | (info.st_mode & 0o111), dir_fd=destination,
+                ), "wb") as outgoing:
+                    shutil.copyfileobj(incoming, outgoing)
+            else:
+                raise Refusal("new-tab-seed-invalid")
+
+
+def _seed_text(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise Refusal("new-tab-seed-invalid")
+        text = stream.read(2**22 + 1)
+    if not text or len(text) > 2**22:
+        raise Refusal("new-tab-seed-invalid")
+    return text
+
+
+def _render_seed(tab_id, display, owner):
+    name = "cartridge-" + tab_id
+    package_marker = "@@XENIA_PACKAGE_NAME@@"
+    tab_marker = "@@XENIA_TAB_ID@@"
+    outputs = {}
+    for filename in ("Cargo.toml", "Cargo.lock"):
+        template = _seed_text(filename + ".in")
+        if package_marker not in template or os.path.lexists(filename):
+            raise Refusal("new-tab-seed-invalid")
+        outputs[filename] = template.replace(package_marker, name)
+    css = _seed_text("static/pack.css")
+    if tab_marker not in css:
+        raise Refusal("new-tab-seed-invalid")
+    outputs["static/pack.css"] = css.replace(tab_marker, tab_id)
+    manifest = json.loads(_seed_text("cartridge.json"))
+    manifest.update(id=tab_id, display=display, proxy_route="/api/tabs/" + tab_id)
+    manifest["source"] = {"release_repo": owner + "/" + name, "ref": "main"}
+    manifest["install"]["bin"] = "/var/lib/xenia/" + tab_id + "/" + name
+    outputs["cartridge.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+
+    workflow = _seed_text(".woodpecker.yml")
+    if any("@@XENIA_" in text for text in (*outputs.values(), workflow)):
+        raise Refusal("new-tab-seed-invalid")
+    cargo = tomllib.loads(outputs["Cargo.toml"])
+    lock = tomllib.loads(outputs["Cargo.lock"])
+    roots = [p for p in lock["package"] if isinstance(p, dict) and p.get("name") == name and "source" not in p]
+    if cargo["package"]["name"] != name or len(roots) != 1:
+        raise Refusal("new-tab-seed-invalid")
+
+    for path, text in outputs.items():
+        flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        flags |= os.O_CREAT | os.O_EXCL if path in ("Cargo.toml", "Cargo.lock") else 0
+        fd = os.open(path, flags, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                raise Refusal("new-tab-seed-invalid")
+            stream.truncate(0)
+            stream.write(text)
+    for filename in ("Cargo.toml.in", "Cargo.lock.in"):
+        os.unlink(filename)
+
+
+def _seed_tab(seed, directory, tab_id, display, owner):
+    # This runs only in the custodian process, including copy, Git, and cleanup.
+    if os.geteuid() == 0:
+        raise Refusal("new-tab-seed-invalid")
+    try:
+        source = _open_seed_directory(Path(seed))
+    except (OSError, ValueError):
+        raise Refusal("new-tab-seed-unavailable") from None
+    with contextlib.ExitStack() as stack:
+        stack.callback(os.close, source)
+        try:
+            os.listdir(source)
+        except OSError:
+            raise Refusal("new-tab-seed-unavailable") from None
+        parent = _open_seed_directory(Path(directory))
+        stack.callback(os.close, parent)
+        if os.fstat(parent).st_uid != os.geteuid():
+            raise Refusal("new-tab-into-invalid")
+        name = "cartridge-" + tab_id
+        try:
+            os.mkdir(name, mode=0o700, dir_fd=parent)
+        except FileExistsError:
+            raise Refusal("new-tab-into-invalid") from None
+        made = None
+        try:
+            made = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            repo = os.open(name, _SEED_DIRECTORY_FLAGS, dir_fd=parent)
+            stack.callback(os.close, repo)
+            if not os.path.samestat(os.fstat(repo), made) or made.st_uid != os.geteuid():
+                raise Refusal("new-tab-into-invalid")
+            _copy_seed_directory(source, repo)
+            os.fchdir(repo)
+            local = Path(".")
+            if _git(local, ["init", "--quiet", "-b", "main", "--template="], capture=False).returncode:
+                raise Refusal("thyrsus-git-failed")
+            _render_seed(tab_id, display, owner)
+            for args in (
+                ["remote", "add", "origin", "https://" + FORGE + _forge_repo_path(owner, name) + ".git"],
+                ["add", "--all", "--force", "--"],
+                ["-c", "user.name=HomeServer", "-c", "user.email=owner@home.arpa", "commit", "--quiet", "-m", "New tab " + tab_id],
+            ):
+                if _git(local, args, capture=False).returncode:
+                    raise Refusal("thyrsus-git-failed")
+            head = _git(local, ["rev-parse", "--verify", "HEAD"])
+            if head.returncode or not re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", head.stdout.strip()):
+                raise Refusal("thyrsus-git-failed")
+            if not os.path.samestat(os.stat(name, dir_fd=parent, follow_symlinks=False), made):
+                raise Refusal("new-tab-into-invalid")
+            return head.stdout.decode("ascii").strip()
+        except BaseException as error:
+            signal_name = error.signal if isinstance(error, Refusal) else "new-tab-seed-invalid"
+            # A replaced or unobservable directory is not ours to remove.
+            try:
+                os.fchdir(parent)
+                if made is None or not os.path.samestat(os.stat(name, dir_fd=parent, follow_symlinks=False), made):
+                    raise OSError("seed-directory-changed")
+                shutil.rmtree(name, dir_fd=parent)
+                try:
+                    os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    raise Refusal(signal_name, rollback=True) from None
+                raise OSError("seed-directory-still-present")
+            except OSError:
+                raise Refusal(signal_name, rollback=False) from None
+
+
+def _seed_child():
+    try:
+        print(_seed_tab(*json.load(sys.stdin)))
+    except Refusal as error:
+        print(error.signal)
+        rollback = error.details.get("rollback")
+        raise SystemExit(3 if rollback is True else 4 if rollback is False else 2) from None
+    except (AttributeError, KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError):
+        print("new-tab-seed-invalid")
+        raise SystemExit(2) from None
+
+
+def _prepare_tab(seed, directory, tab_id, display, owner, account):
+    source_root = Path(__file__).resolve().parents[2]
+    command = [sys.executable, "-IB", "-c", "import sys; sys.path.insert(0, sys.argv[1]); "
+               "from agathodaimon.thyrsus._common import _seed_child; _seed_child()", str(source_root)]
+    try:
+        result = nidus_run.run(command, input=json.dumps([str(seed), str(directory), tab_id, display, owner]),
+                               timeout=None, discard_stderr=True, env=_git_environment(account),
+                               **_git_identity(account))
     except OSError:
         raise Refusal("new-tab-seed-invalid") from None
-    finally:
-        if fd >= 0:
-            os.close(fd)
-
-
-def _update_seed_file(
-    repo: Path,
-    relative: tuple[str, ...],
-    account: pwd.struct_passwd | None,
-    transform,
-    *,
-    optional: bool = False,
-) -> None:
-    if os.geteuid() == 0 and account is None:
-        raise Refusal("new-tab-seed-invalid")
-    dir_fd = _open_seed_dir(repo, relative[:-1], account, optional=optional)
-    if dir_fd is None:
-        return
-    fd = -1
-    try:
-        try:
-            fd = os.open(relative[-1], os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-        except FileNotFoundError:
-            if optional:
-                return
-            raise Refusal("new-tab-seed-invalid") from None
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise Refusal("new-tab-seed-invalid")
-        if account is not None and info.st_uid != account.pw_uid:
-            raise Refusal("new-tab-seed-invalid")
-        chunks = []
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        old_text = b"".join(chunks).decode("utf-8")
-        new_text = transform(old_text)
-        if new_text is None or new_text == old_text:
-            return
-        encoded = new_text.encode("utf-8")
-        os.lseek(fd, 0, os.SEEK_SET)
-        os.ftruncate(fd, 0)
-        view = memoryview(encoded)
-        written = 0
-        while written < len(view):
-            count = os.write(fd, view[written:])
-            if count <= 0:
-                raise OSError("short-write")
-            written += count
-    except Refusal:
-        raise
-    except (OSError, UnicodeError):
-        raise Refusal("new-tab-seed-invalid") from None
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        os.close(dir_fd)
-
-
-def _seed_tab(repo, tab_id, display, owner, *, account: pwd.struct_passwd | None = None):
-    if os.geteuid() == 0 and account is None:
-        raise Refusal("new-tab-seed-invalid")
-    repo_path = Path(repo)
-    name = "cartridge-" + tab_id
-
-    def update_manifest(text: str) -> str:
-        try:
-            manifest = json.loads(text)
-            manifest.update(id=tab_id, display=display, proxy_route="/api/tabs/" + tab_id)
-            manifest["source"] = {"release_repo": owner + "/" + name, "ref": "main"}
-            manifest["install"]["bin"] = "/var/lib/xenia/" + tab_id + "/" + name
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise Refusal("new-tab-seed-invalid") from None
-        return json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
-
-    _update_seed_file(repo_path, ("cartridge.json",), account, update_manifest)
-
-    def update_cargo(text: str) -> str:
-        if 'name = "cartridge-test"' not in text:
-            raise Refusal("new-tab-seed-invalid")
-        return text.replace('name = "cartridge-test"', 'name = "' + name + '"')
-
-    for filename in ("Cargo.toml", "Cargo.lock"):
-        _update_seed_file(repo_path, (filename,), account, update_cargo)
-
-    _update_seed_file(
-        repo_path,
-        ("static", "pack.css"),
-        account,
-        lambda text: text.replace('data-pane-panel="test"', 'data-pane-panel="' + tab_id + '"'),
-        optional=True,
-    )
-    # The example's GitHub mirror job is specific to its own public repository.
-    marker = "\n  - name: github-latest\n"
-    _update_seed_file(
-        repo_path,
-        (".woodpecker.yml",),
-        account,
-        lambda text: text.split(marker, 1)[0] + "\n" if marker in text else None,
-    )
+    except subprocess.SubprocessError:
+        raise Refusal("new-tab-seed-invalid", rollback=False) from None
+    if result.returncode:
+        signal_name = result.stdout.strip()
+        if signal_name not in _SEED_SIGNALS:
+            raise Refusal("new-tab-seed-invalid", rollback=False)
+        rollback = None if result.returncode == 2 else result.returncode == 3
+        raise Refusal(signal_name, rollback=rollback)
+    head = result.stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head):
+        raise Refusal("thyrsus-git-failed", rollback=False)
+    return head
 
 
 def _new_tab(payload, profile, receipt):
+    from agathodaimon.woodpecker import _ci
+
     tab_id = payload.get("id")
-    if not isinstance(tab_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]", tab_id):
+    if not isinstance(tab_id, str) or not _ci.SLUG.fullmatch(tab_id):
         raise Refusal("new-tab-id-invalid")
     into = payload.get("into")
     try:
@@ -641,48 +701,80 @@ def _new_tab(payload, profile, receipt):
         display = tab_id.replace("-", " ").title()
     if not isinstance(display, str) or not display.strip() or "\0" in display:
         raise Refusal("thyrsus-arguments-invalid")
-    with _credential(profile):
+    try:
+        seed = _rooted(XENIA_SEED)
+        if not stat.S_ISDIR(seed.lstat().st_mode):
+            raise OSError()
+    except (OSError, ValueError):
+        raise Refusal("new-tab-seed-unavailable") from None
+
+    # Production new-tab requires the vault. The existing relocated Forgejo
+    # credential seat remains usable with synthetic credentials in scratch only.
+    keyman_only = runtime_root() == Path("/")
+    with _credential(profile, keyman_only=keyman_only) as (owner, _, _token):
         pass
+    api_auth = {"expected_owner": owner, "keyman_only": keyman_only}
     if not _reachable():
         raise Refusal("forge-unreachable")
     try:
-        _api(profile, "GET", lambda owner: _repo_api(owner, repo.name))
+        _api(profile, "GET", lambda _: _repo_api(owner, repo.name), **api_auth)
     except Refusal as error:
-        if error.signal == "thyrsus-forge-unreachable":
-            raise Refusal("forge-unreachable") from None
         if error.signal != "thyrsus-forge-refused" or error.details.get("http_status") != 404:
             raise
     else:
         raise Refusal("new-tab-repo-exists")
-    receipt["attempt"].append({"step": "create-repository", "ok": None})
-    receipt["mutationPerformed"] = None
-    _, owner, _ = _api(profile, "POST", lambda owner: "/user/repos", {
-        "name": repo.name, "private": True, "default_branch": "main", "auto_init": False,
-    })
-    receipt["attempt"][-1]["ok"] = True
-    receipt["mutationPerformed"] = True
-    receipt["repo_url"] = "https://" + FORGE + "/" + quote(owner, safe="") + "/" + repo.name
+
+    try:
+        head = _prepare_tab(seed, directory, tab_id, display, owner, account)
+    except Refusal as error:
+        rollback = error.details.get("rollback")
+        if rollback is True:
+            receipt["attempt"].append({"step": "seed", "ok": False})
+        elif rollback is False:
+            receipt["mutationPerformed"] = None
+            receipt["path"] = str(repo)
+            receipt["attempt"].append({"step": "seed", "ok": None})
+        raise Refusal(error.signal) from None
     receipt["path"] = str(repo)
+    receipt["mutationPerformed"] = True
+    receipt["attempt"].extend({"step": step, "ok": True} for step in ("seed", "origin", "stage", "commit"))
+    receipt["attempt"].append({"step": "create-repository", "ok": None})
+    created, _, status_code = _api(profile, "POST", lambda _: "/user/repos", {
+        "name": repo.name, "private": True, "default_branch": "main", "auto_init": False,
+    }, **api_auth)
+    forge_id = created.get("id")
+    if type(forge_id) is not int or not 0 < forge_id < 2**63 or created.get("full_name") != owner + "/" + repo.name:
+        raise Refusal("thyrsus-forge-refused", http_status=status_code)
+    receipt["attempt"][-1]["ok"] = True
+    receipt["repo_url"] = "https://" + FORGE + _forge_repo_path(owner, repo.name)
     receipt["next"] = [
         "Activate " + repo.name + " in Woodpecker",
         "Add FORGEJO_TOKEN to its Woodpecker secrets",
         "When the first Release is ready, add the tab in your HomeServer: press +, choose Make one, and add " + owner + "/" + repo.name + ".",
     ]
-    if _git(directory, ["clone", "--quiet", "--branch", "main", "--", "https://github.com/homeserversltd/xenia-hello-world-example", str(repo)], account=account, capture=False).returncode:
-        raise Refusal("new-tab-clone-failed")
-    receipt["attempt"].append({"step": "clone-example", "ok": True})
-    _seed_tab(repo, tab_id, display, owner, account=account)
-    receipt["attempt"].append({"step": "seed", "ok": True})
-    for step, args in (
-        ("origin", ["remote", "set-url", "origin", receipt["repo_url"] + ".git"]),
-        ("stage", ["add", "--all", "--"]),
-        ("commit", ["-c", "user.name=HomeServer", "-c", "user.email=owner@home.arpa", "commit", "--quiet", "-m", "New tab " + tab_id]),
-    ):
-        if _git(repo, args, account=account, capture=False).returncode:
-            raise Refusal("thyrsus-git-failed")
-        receipt["attempt"].append({"step": step, "ok": True})
-    _push(repo, "main", profile, owner, repo.name, account=account)
+    retry_ci = False
+    if profile in _ci.HOME_SERVER:
+        ci = _ci.ensure_cartridge_for_tab(tab_id, forge_id, profile=profile, expected_owner=owner)
+        retry_ci = ci["firstMissingSignal"] == "woodpecker-empty-repo-activation-refused"
+        receipt.update(ci_activated=ci["ok"], ci_reason="woodpecker-ready-before-push" if ci["ok"] else ci["firstMissingSignal"])
+    else:
+        receipt["ci_reason"] = "woodpecker-homeserver-only"
+    if receipt["ci_activated"]:
+        receipt["next"] = receipt["next"][-1:]
+
+    _push(repo, "main", profile, owner, repo.name, account=account, source_ref=head, **api_auth)
     receipt["attempt"].append({"step": "push", "ok": True})
+    if retry_ci:
+        ci = _ci.ensure_cartridge_for_tab(tab_id, forge_id, profile=profile, expected_owner=owner)
+        if ci["ok"]:
+            try:
+                _ci.redeliver_initial_push(tab_id, owner, forge_id)
+            except _ci.Refusal as error:
+                receipt["ci_reason"] = error.signal
+            else:
+                receipt.update(ci_activated=True, ci_reason="woodpecker-push-webhook-queued", next=receipt["next"][-1:])
+        else:
+            receipt["ci_reason"] = ci["firstMissingSignal"]
 
 
 def _propose(payload, profile, receipt):
@@ -897,7 +989,7 @@ def main_for(verb, arguments=None):
     if verb == "forge":
         receipt.update(forge=FORGE, token_present=False, reachable=False)
     if verb == "new-tab":
-        receipt.update(repo_url=None, path=None, next=[])
+        receipt.update(repo_url=None, path=None, next=[], ci_activated=False, ci_reason="woodpecker-not-attempted")
     try:
         # Only carry a complete fallback. The input may supply names we cannot default.
         fallback = _primitive_request(verb, {}, for_refusal=True)
@@ -957,7 +1049,7 @@ def main_for(verb, arguments=None):
             receipt["could-change"] = ["merge"]
             _admit(payload, profile, receipt)
         elif verb == "new-tab":
-            receipt["could-change"] = ["create-repository", "clone-example", "seed", "commit", "push"]
+            receipt["could-change"] = ["seed", "commit", "create-repository", "push"]
             _new_tab(payload, profile, receipt)
         else:
             receipt["could-change"] = ["store-credential"]
