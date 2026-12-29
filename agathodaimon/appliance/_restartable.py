@@ -11,7 +11,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.privilege import account_switch_prefix
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.unit import systemctl
-from agathodaimon.xenos._launcher import REGISTER_PATH
+from agathodaimon.lib.xenos_register import REGISTER_PATH
 
 
 # Guard the literal systemctl operand, not the register's admission rules.

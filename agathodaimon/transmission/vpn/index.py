@@ -10,6 +10,36 @@ from agathodaimon.transmission import runtime as rt
 
 
 
+def load_provider_face(provider: str, protocol: str | None = None) -> Any:
+    """Validate the declared provider and load only that immediate child face."""
+    providers, _default = rt._provider_metadata()
+    if provider not in providers:
+        raise rt.TransmissionError("provider-unknown", "provider-resolution", {"providers": providers})
+    band = rt._provider_band_metadata(provider)
+    if protocol is not None and protocol not in band["protocols"]:
+        raise rt._vpn_field_error("protocol")
+    path = Path(__file__).resolve().parent / provider / "index.py"
+    if not path.is_file():
+        raise rt.TransmissionError("transmission-provider-band-unreadable", "provider-load")
+    module_name = "agathodaimon.face_transmission_vpn_" + provider
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise rt.TransmissionError("transmission-provider-band-unreadable", "provider-load")
+    module = importlib.util.module_from_spec(spec)
+    module.__package__ = "agathodaimon"
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        raise rt.TransmissionError("transmission-provider-band-unreadable", "provider-load") from None
+    for name in ("prepare_endpoint", "connect", "forward", "keepalive", "teardown", "select_protocol"):
+        if not callable(getattr(module, name, None)):
+            raise rt.TransmissionError("transmission-provider-face-incomplete", "provider-load")
+    if not callable(getattr(module, "dns_server", None)):
+        raise rt.TransmissionError("transmission-provider-face-incomplete", "provider-load")
+    return module
+
+
 def _hold_transition(request: Any) -> bool:
     if getattr(request, "transition", None) == "hold":
         return True

@@ -18,6 +18,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from agathodaimon.lib.owner_session import OWNER_HOME, OWNER_SESSION_TOOLS, OWNER_USER
+from agathodaimon.lib.sway_bindings import hypr_lua_lines
+
 
 FIELDS: dict[str, tuple[str, ...]] = {
     "display": ("resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync"),
@@ -38,9 +41,6 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "datetime": ("timezone", "ntp_enabled", "automatic_timezone", "time_format", "local_time"),
 }
 
-OWNER_USER = "owner"
-OWNER_HOME = Path("/home/owner")
-OWNER_SESSION_TOOLS = {"pactl", "wpctl", "pw-dump", "hyprctl", "dunstctl", "xdg-settings", "gsettings", "pw-play", "paplay"}
 SWAY_SESSION_UNAVAILABLE = "sway-session-unavailable"
 CURSOR_FIELDS = {"cursor_size", "cursor_theme"}
 APPEARANCE_THEME_FIELDS = frozenset({"color_scheme", "theme", "theme_color", "wallpaper"})
@@ -138,14 +138,6 @@ def monitor_orientation(value: Any) -> int:
     if text not in TRANSFORMS: raise ValueError("invalid:orientation")
     return TRANSFORMS[text]
 
-
-
-def hypr_lua_lines(path: Path) -> list[str]:
-    # Strip Lua comments, not comment-like text inside quoted strings.
-    tokens = r'''--\[(=*)\[.*?\]\1\]|--[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*' '''.strip()
-    text = re.sub(tokens, lambda match: (" " + "\n" * match[0].count("\n")) if match[0].startswith("--") else match[0],
-                  "".join(ini_read(path)), flags=re.DOTALL)
-    return text.splitlines()
 
 
 def _hypr_cursor_size() -> int | None:

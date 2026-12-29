@@ -19,6 +19,7 @@ from agathodaimon._nidus.refusal import named_signal
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import WriteError, write
+from agathodaimon.lib.owner_session import FaceError, owner_run, owner_session_environment, owner_spawn
 from agathodaimon.settings import _options, _shared, _sway_overrides
 from agathodaimon.settings.display import backends
 from agathodaimon.settings.energy import _hardware, screen_idle
@@ -139,13 +140,12 @@ def _logind_action(key: str) -> str | None:
 
 
 def _screen_environment() -> dict[str, str] | None:
-    from agathodaimon.face import _shared as face
     try:
-        environment, _ = face.owner_session_environment(
+        environment, _ = owner_session_environment(
             home=_shared.home(), require_sway=True, require_wayland=True,
             prefer_direct_keys=("SWAYSOCK", "WAYLAND_DISPLAY"),
         )
-    except face.FaceError:
+    except FaceError:
         return None
     return environment
 
@@ -480,19 +480,17 @@ _SCREEN_IDLE_LAUNCHER = str(Path(__file__).resolve().parent.parent / "caduceus-s
 
 
 def _screen_idle_running(environment: dict[str, str]) -> bool:
-    from agathodaimon.face import _shared as face
     uid = str(pwd.getpwnam(_shared.OWNER_USER).pw_uid)
-    result = face.owner_run(["pgrep", "-u", uid, "-x", "swayidle"], environment)
+    result = owner_run(["pgrep", "-u", uid, "-x", "swayidle"], environment)
     if result.returncode not in (0, 1):
         raise ValueError("swayidle-observation-failed")
     return result.returncode == 0
 
 
 def _restart_screen_idle(seconds: int, environment: dict[str, str], receipt: _shared.Receipt) -> None:
-    from agathodaimon.face import _shared as face
     uid = str(pwd.getpwnam(_shared.OWNER_USER).pw_uid)
     stop = ["pkill", "-u", uid, "-x", "swayidle"]
-    result = face.owner_run(stop, environment)
+    result = owner_run(stop, environment)
     receipt.commands.append({"argv": stop, "returncode": result.returncode})
     if result.returncode not in (0, 1): raise ValueError("swayidle-stop-failed")
     deadline = time.monotonic() + 3
@@ -500,7 +498,7 @@ def _restart_screen_idle(seconds: int, environment: dict[str, str], receipt: _sh
         if time.monotonic() >= deadline: raise ValueError("swayidle-stop-timeout")
         time.sleep(0.05)
     if seconds:
-        face.owner_spawn([_SCREEN_IDLE_LAUNCHER], environment)
+        owner_spawn([_SCREEN_IDLE_LAUNCHER], environment)
         receipt.commands.append({"argv": [_SCREEN_IDLE_LAUNCHER], "spawned": True})
         deadline = time.monotonic() + 3
         while not _screen_idle_running(environment):

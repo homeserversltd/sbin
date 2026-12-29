@@ -2,125 +2,17 @@
 from __future__ import annotations
 
 import json
-import os
-import pwd
-import selectors
-import stat
-import subprocess
-import time
 from decimal import Decimal, ROUND_HALF_UP
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Collection, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
+from agathodaimon.lib.owner_session import (
+    bounded_command as _bounded_command, select_backend, sway_argv as _sway_argv,
+    COMMAND_TIMEOUT, MAX_COMMAND_BYTES, MAX_ENV_BYTES, MAX_PROC_SCAN, MAX_RUNTIME_ENTRIES, OWNER,
+    _owner_processes, _owner_uid, _process_coordinates, _socket_is_owned, _sway_socket_for,
+)
 from agathodaimon.settings.display import policy
-
-OWNER = "owner"
-MAX_PROC_SCAN = 16384
-MAX_ENV_BYTES = 64 * 1024
-MAX_RUNTIME_ENTRIES = 128
-MAX_COMMAND_BYTES = 256 * 1024
-COMMAND_TIMEOUT = 3.0
-
-
-def _owner_uid() -> int:
-    return pwd.getpwnam(OWNER).pw_uid
-
-
-def _owner_processes(name: str | Collection[str]) -> list[int] | None:
-    names = {name} if isinstance(name, str) else set(name)
-    try:
-        uid = _owner_uid()
-        found: list[int] = []
-        with os.scandir("/proc") as proc:
-            for index, entry in enumerate(proc):
-                if index >= MAX_PROC_SCAN:
-                    return None
-                if not entry.name.isdigit():
-                    continue
-                pid = int(entry.name)
-                try:
-                    if os.stat(entry.path).st_uid != uid:
-                        continue
-                    with open(f"/proc/{pid}/comm", "rb") as stream:
-                        command = stream.read(128).decode("utf-8", "replace").strip()
-                except (OSError, ValueError):
-                    continue
-                if command in names:
-                    found.append(pid)
-        return sorted(found)
-    except (OSError, KeyError):
-        return None
-
-
-def _process_coordinates(pid: int) -> dict[str, str] | None:
-    """Read only Sway's IPC/runtime coordinates; never retain or return its environment."""
-    wanted = {b"SWAYSOCK", b"XDG_RUNTIME_DIR"}
-    try:
-        with open(f"/proc/{pid}/environ", "rb") as stream:
-            raw = stream.read(MAX_ENV_BYTES + 1)
-        if len(raw) > MAX_ENV_BYTES:
-            return None
-        coordinates: dict[str, str] = {}
-        for item in raw.split(b"\0"):
-            key, separator, value = item.partition(b"=")
-            if separator and key in wanted:
-                coordinates[key.decode("ascii")] = value.decode("utf-8")
-        return coordinates
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
-def _socket_is_owned(socket_path: Path, runtime: Path, uid: int, pid: int) -> bool:
-    try:
-        if not socket_path.is_absolute() or socket_path.parent != runtime:
-            return False
-        if any(part in {".", ".."} for part in socket_path.parts):
-            return False
-        if str(pid) not in socket_path.name.split(".") or str(uid) not in socket_path.name.split("."):
-            return False
-        metadata = socket_path.lstat()
-        return stat.S_ISSOCK(metadata.st_mode) and metadata.st_uid == uid
-    except OSError:
-        return False
-
-
-def _sway_socket_for(pid: int, uid: int) -> str | None:
-    runtime = Path(f"/run/user/{uid}")
-    try:
-        runtime_info = runtime.lstat()
-        if not stat.S_ISDIR(runtime_info.st_mode) or runtime_info.st_uid != uid:
-            return None
-    except OSError:
-        return None
-    coordinates = _process_coordinates(pid) or {}
-    if coordinates.get("XDG_RUNTIME_DIR") not in {None, str(runtime)}:
-        return None
-    advertised = coordinates.get("SWAYSOCK")
-    if advertised:
-        candidate = Path(advertised)
-        if _socket_is_owned(candidate, runtime, uid, pid):
-            return str(candidate)
-    matches: list[Path] = []
-    try:
-        with os.scandir(runtime) as entries:
-            for index, entry in enumerate(entries):
-                if index >= MAX_RUNTIME_ENTRIES:
-                    break
-                if "sway-ipc" not in entry.name or str(pid) not in entry.name.split("."):
-                    continue
-                candidate = Path(entry.path)
-                if _socket_is_owned(candidate, runtime, uid, pid):
-                    matches.append(candidate)
-    except OSError:
-        return None
-    return str(matches[0]) if len(matches) == 1 else None
-
-
-
-
-
-
 
 
 def _parse_json_list(result: Mapping[str, Any]) -> tuple[list[Any] | None, str | None]:
@@ -262,5 +154,4 @@ def apply_sway_mode(socket_path: str, connector: Mapping[str, Any], mode: Mappin
         "connectors": after.get("connectors", []),
     }
 
-from agathodaimon.settings._sway import (select_backend, _sway_argv, _bounded_command,
-                                        observe_sway, _escape_sway_name)
+from agathodaimon.settings._sway import observe_sway, _escape_sway_name

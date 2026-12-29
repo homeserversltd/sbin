@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from agathodaimon._envelope import EnvelopeError, attach, read
-from agathodaimon.gui.plugs.shortcuts import _expand, _logical_lines, _sway_bindings, _tokens
+from agathodaimon.lib.sway_bindings import expand_variables, logical_lines, sway_bindings, tokens_with_spans
 from agathodaimon.settings import _parity, _shared
 from agathodaimon.settings.display import backends
 
@@ -42,13 +42,13 @@ def _loaded() -> tuple[list[Path], bool]:
             return
         active.add(path)
         paths.append(path)
-        for line in _logical_lines(path.read_text(encoding='utf-8')):
-            tokens, _, _ = _tokens(line)
+        for line in logical_lines(path.read_text(encoding='utf-8')):
+            tokens, _, _ = tokens_with_spans(line)
             if len(tokens) >= 3 and tokens[0] == 'set' and tokens[1].startswith('$'):
                 variables[tokens[1][1:]] = ' '.join(tokens[2:])
             elif len(tokens) >= 2 and tokens[0] == 'include':
                 for raw in tokens[1:]:
-                    value = _expand(raw, variables)
+                    value = expand_variables(raw, variables)
                     if value.startswith('~/'):
                         value = str(_shared.home() / value[2:])
                     elif not os.path.isabs(value):
@@ -86,7 +86,7 @@ def _blocks(text: str) -> dict[str, tuple[str, str]]:
         binds = [line for line in lines[i + 1:j] if line.lstrip().startswith('bindsym ')]
         if len(binds) != 1:
             raise ValueError('shortcuts-override-invalid')
-        tokens, _, _ = _tokens(binds[0])
+        tokens, _, _ = tokens_with_spans(binds[0])
         index = 1
         while index < len(tokens) and tokens[index].startswith('--'):
             option = tokens[index]
@@ -127,7 +127,7 @@ def _key_id(value: str) -> tuple[frozenset[str], int]:
 
 def values() -> dict:
     paths, included = _loaded()
-    defaults = _sway_bindings(paths, detailed=True)
+    defaults = sway_bindings(paths, detailed=True)
     path = _override()
     blocks = _blocks(path.read_text(encoding='utf-8') if path.exists() else '')
     bindings = []
@@ -158,7 +158,7 @@ def set_shortcut(source, target):
     # Keycodes and --to-code can address the same physical key as a keysym.
     # Without an authoritative keymap we cannot certify that the target is free.
     if any(item['mode'] is None and
-           (item['type'] == 'bindcode' or any(_tokens(flag)[0] == ['--to-code'] for flag in item['flags']))
+           (item['type'] == 'bindcode' or any(tokens_with_spans(flag)[0] == ['--to-code'] for flag in item['flags']))
            for item in current['bindings']):
         raise ValueError('shortcuts-keycode-conflict-unknown')
     if target is not None:
@@ -199,7 +199,7 @@ def set_shortcut(source, target):
     remaining = original
     for _, chunk in blocks.values():
         remaining = remaining.replace(chunk, '', 1)
-    if any(_tokens(line)[0] for line in _logical_lines(remaining)):
+    if any(tokens_with_spans(line)[0] for line in logical_lines(remaining)):
         raise ValueError('shortcuts-override-unmanaged')
     planned = dict(blocks)
     planned.pop(source, None)

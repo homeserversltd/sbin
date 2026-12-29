@@ -1,7 +1,6 @@
 """Pull the HomeServer's primary NAS into this box's backup drive."""
 from __future__ import annotations
 
-import importlib.util
 import codecs
 import http.client
 import ipaddress
@@ -20,14 +19,10 @@ from datetime import datetime, timezone
 from agathodaimon import _envelope
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.lib.keyman_export.index import export_credential
+from agathodaimon.storage.backup import _nas_sync_guard as nas
 from agathodaimon.storage.nas import deed
 
 HERE = Path(__file__).resolve()
-spec = importlib.util.spec_from_file_location("nas_sync_guard", HERE.parents[2] / "nas-sync" / "_sync.py")
-if spec is None or spec.loader is None:
-    raise RuntimeError("nas-sync-guard-unavailable")
-nas = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(nas)
 
 
 def wipe(buf):
@@ -309,7 +304,7 @@ def pull(metadata):
             raise nas.Refusal("mirror-request-invalid")
         lock = nas.acquire_lock()
         nas.checked(result["checks"], "single-instance-lock")
-        dest, scratch = (context[4], True) if context else (Path("/mnt/nas_backup"), False)
+        dest, scratch = (context[4], True) if context else (nas.DESTINATION, False)
         if not scratch:
             source, _ = nas.mount_info(dest, nas.command)
             facts = nas.device_facts(source, nas.command)

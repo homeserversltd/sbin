@@ -3,7 +3,7 @@ import importlib
 import json
 
 from agathodaimon._envelope import EnvelopeError, attach, read
-from agathodaimon.gui.shell.index import discover_plugs
+from agathodaimon.lib.gtk_plug_registry import discover_plugs
 
 shared = importlib.import_module("agathodaimon.settings.gtk-settings-shell._shared")
 

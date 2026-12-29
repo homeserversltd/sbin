@@ -5,7 +5,7 @@ import re
 
 from agathodaimon import _envelope, carapace
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
-from agathodaimon.storage.vault.policy import _policy
+from agathodaimon.lib.vault_policy import decode_mountinfo, read_policy
 
 
 _PLANS = {
@@ -78,7 +78,7 @@ def _vault():
             with mountinfo.open(encoding="utf-8") as source:
                 mounted = any(
                     len(fields := line.partition(" - ")[0].split()) >= 5
-                    and _policy._decode_mountinfo(fields[4]) == str(physical_mount)
+                    and decode_mountinfo(fields[4]) == str(physical_mount)
                     for line in source
                 )
         result["mounted"] = mounted
@@ -90,7 +90,7 @@ def _vault():
                 return result
             fd = os.open(physical_mount, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                policy = _policy._read_policy(fd)
+                policy = read_policy(fd)
             finally:
                 os.close(fd)
             if policy is None:

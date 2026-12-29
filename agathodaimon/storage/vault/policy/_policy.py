@@ -10,14 +10,18 @@ from typing import Any, Sequence
 
 from agathodaimon import _envelope
 from agathodaimon._nidus import run as nidus_run, write as nidus_write
+from agathodaimon.lib.vault_policy import (
+    LEGACY_POLICY_SCHEMA as _LEGACY_POLICY_SCHEMA,
+    POLICY_MODE as _POLICY_MODE,
+    POLICY_NAME as _POLICY_NAME,
+    POLICY_SCHEMA as _POLICY_SCHEMA,
+    POLICY_UNLOCKS as _UNLOCKS,
+    decode_mountinfo as _decode_mountinfo,
+    read_policy as _read_policy,
+    read_regular_at as _read_file,
+)
 
-_POLICY_SCHEMA = "caduceus.vault_policy.v1"
-_LEGACY_POLICY_SCHEMA = "fulcrum.keyman.vault_policy.v1"
-_POLICY_MODE = "separate_luks_vault"
-_POLICY_NAME = ".keyman-vault-policy.json"
 _MAPPER = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
-_UNLOCKS = {"crypttab_keyfile", "manual_passphrase"}
-_OCTAL_ESCAPE = re.compile(r"\\([0-7]{3})")
 
 
 def _receipt(
@@ -47,10 +51,6 @@ def _receipt(
     if fstab_restored is not None:
         receipt["fstabRestored"] = fstab_restored
     return receipt
-
-
-def _decode_mountinfo(value: str) -> str:
-    return _OCTAL_ESCAPE.sub(lambda match: chr(int(match.group(1), 8)), value)
 
 
 def _find_mountpoint(mapper_path: str, mapper_stat: os.stat_result) -> str | None:
@@ -83,68 +83,6 @@ def _find_mountpoint(mapper_path: str, mapper_stat: os.stat_result) -> str | Non
                 matches.append(mountpoint)
 
     return matches[0] if len(matches) == 1 else None
-
-
-def _read_file(directory_fd: int, name: str) -> tuple[bytes, os.stat_result]:
-    fd = os.open(
-        name,
-        os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0),
-        dir_fd=directory_fd,
-    )
-    try:
-        metadata = os.fstat(fd)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise OSError("vault-file-not-regular")
-        chunks: list[bytes] = []
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        return b"".join(chunks), metadata
-    finally:
-        os.close(fd)
-
-
-def _reject_json_constant(value: str) -> None:
-    raise ValueError(f"vault-policy-invalid-json-constant:{value}")
-
-
-def _read_policy(
-    parent_fd: int,
-) -> tuple[dict[str, Any], os.stat_result | None, bytes] | None:
-    try:
-        content, metadata = _read_file(parent_fd, _POLICY_NAME)
-    except FileNotFoundError:
-        return (
-            {
-                "schema": _POLICY_SCHEMA,
-                "mode": _POLICY_MODE,
-                "unlock": "manual_passphrase",
-            },
-            None,
-            b"",
-        )
-    except OSError:
-        return None
-
-    try:
-        document = json.loads(content.decode("utf-8"), parse_constant=_reject_json_constant)
-    except (UnicodeDecodeError, ValueError):
-        return None
-    if not isinstance(document, dict):
-        return None
-    schema = document.get("schema")
-    observed_unlock = document.get("unlock")
-    if (
-        not isinstance(schema, str)
-        or schema not in {_POLICY_SCHEMA, _LEGACY_POLICY_SCHEMA}
-        or document.get("mode") != _POLICY_MODE
-        or not isinstance(observed_unlock, str)
-        or observed_unlock not in _UNLOCKS
-    ):
-        return None
-    return document, metadata, content
 
 
 def _write_all(fd: int, content: bytes) -> None:

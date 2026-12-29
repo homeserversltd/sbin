@@ -64,15 +64,18 @@ from agathodaimon.face._launcher import (
     _cache_input_observation, _safe_native_target, bounded_stderr_tail, launch, launcher_cache,
     launcher_cache_directory, refresh_launcher_cache,
 )
+from agathodaimon.lib.owner_session import (
+    DEFAULT_OWNER_HOME, FaceError, OWNER_USER, owner_home, owner_run,
+    owner_session_command, owner_session_environment, owner_spawn,
+)
 from agathodaimon.face._session import (
-    DEFAULT_OWNER_HOME, FaceError, OWNER_USER, _BENCHMARK_CONTEXT, _absolute_home,
+    _BENCHMARK_CONTEXT, _absolute_home,
     _benchmark_boot_entry, _benchmark_call, _benchmark_enabled, _carry_presentation_environment,
     _is_live_owned_socket, _owner, _owner_run, _owner_session_environment, _owner_systemctl,
     _owner_utility, _proc_sway_environments, _proc_sway_environments_observed,
     _process_boot_elapsed_ms, _require_string, _root_process_run, _runtime_dir,
     _runtime_socket_candidates, _runuser_command, _socket_path, _systemctl_environment,
-    _systemctl_environment_observed, _volume_owner_switch, invoke, owner_home, owner_run,
-    owner_session_command, owner_session_environment, owner_spawn, read_payload,
+    _systemctl_environment_observed, _volume_owner_switch, invoke, read_payload,
 )
 from agathodaimon.face._sway import (
     _SWAY_IPC_HEADER_SIZE, _SWAY_IPC_MAGIC, _SWAY_IPC_MAX_REPLY_BYTES, _SWAY_IPC_TIMEOUT_SECONDS,

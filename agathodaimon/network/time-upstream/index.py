@@ -7,13 +7,13 @@ import os
 from pathlib import Path
 import subprocess
 import time
-from importlib import import_module
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon.lib.household_time import receipt
 
-household = import_module("agathodaimon.settings.datetime.household-time._household")
+
 POOLS = "".join(f"pool {number}.debian.pool.ntp.org iburst\n" for number in range(4))
 
 
@@ -75,12 +75,12 @@ def upstream():
     try:
         _write_sources(content)
     except OSError:
-        return household.receipt("upstream", ok=False, changed=False, gateway=gateway,
-                                 answered=answered, mode=None,
-                                 first_missing_signal="agathodaimon-time-upstream-write-failed")
+        return receipt("upstream", ok=False, changed=False, gateway=gateway,
+                       answered=answered, mode=None,
+                       first_missing_signal="agathodaimon-time-upstream-write-failed")
     _reload_if_running()
-    return household.receipt("upstream", ok=True, changed=True, gateway=gateway,
-                             answered=answered, mode=mode, first_missing_signal=signal)
+    return receipt("upstream", ok=True, changed=True, gateway=gateway,
+                   answered=answered, mode=mode, first_missing_signal=signal)
 
 
 def main(argv=None):
@@ -88,7 +88,7 @@ def main(argv=None):
     try:
         request = read()
     except EnvelopeError as error:
-        value = household.receipt("invalid", ok=False, changed=False, first_missing_signal=str(error))
+        value = receipt("invalid", ok=False, changed=False, first_missing_signal=str(error))
         print(json.dumps(value, sort_keys=True))
         return 1
     value = attach(upstream(), request)

@@ -12,7 +12,7 @@ from typing import Any
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
-from agathodaimon.settings._cmd import owner_session_command
+from agathodaimon.lib.owner_session import desktop_tool_command
 
 HDMI_STATUS_ROOT = Path("/sys/class/drm")
 HDMI_PROFILE_PREFIX = "output:hdmi-stereo"
@@ -27,11 +27,11 @@ class FollowError(ValueError):
 
 def _command_for_owner(argv: list[str], *, metadata: bool = False) -> tuple[list[str], dict[str, str] | None]:
     if not metadata:
-        return owner_session_command(argv)
+        return desktop_tool_command(argv)
     # pw-metadata is not in the desktop helper's tool allowlist. Reuse its
     # owner wrapper and environment so this metadata read addresses the same
     # PipeWire session as pactl.
-    pactl_argv, environment = owner_session_command(["pactl"])
+    pactl_argv, environment = desktop_tool_command(["pactl"])
     if environment is None:
         return argv, None
     return [*pactl_argv[:-1], *argv], environment

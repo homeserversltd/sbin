@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
+import importlib
 import ipaddress
 import json
 import os
@@ -764,17 +764,9 @@ def _hestia_readback(host: str, port: int, root: Path) -> bool:
 
 
 def _certificate_module() -> Any:
-    path = Path(__file__).resolve().parent.parent / "cert" / "refresh" / "index.py"
-    spec = importlib.util.spec_from_file_location("agathodaimon.network.cert.refresh.native", path)
-    if spec is None or spec.loader is None:
-        raise Refused("tailscale-tailnet-certificate-refresh-unavailable")
-    module = importlib.util.module_from_spec(spec)
-    module_name = spec.name
-    sys.modules[module_name] = module
     try:
-        spec.loader.exec_module(module)
+        from agathodaimon.lib import cert_refresh as module
     except Exception as error:
-        sys.modules.pop(module_name, None)
         raise Refused("tailscale-tailnet-certificate-refresh-unavailable") from error
     if not callable(getattr(module, "prospective_mutable_inventory", None)) or not callable(getattr(module, "refresh_legacy_certificate", None)):
         raise Refused("tailscale-tailnet-certificate-refresh-unavailable")

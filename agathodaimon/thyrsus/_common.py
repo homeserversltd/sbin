@@ -27,6 +27,7 @@ from agathodaimon._envelope import (
     EnvelopeError, Request, appliance_runtime_path, attach, read,
 )
 from agathodaimon.lib.keyman_custody import REDACTED, _scrub, store_key
+from agathodaimon._nidus.path import rooted_path as _rooted
 from agathodaimon._nidus.receipt import emit, now_iso
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
@@ -59,21 +60,6 @@ class Refusal(Exception):
 def _zero(value):
     if isinstance(value, bytearray):
         value[:] = b"\0" * len(value)
-
-
-def _rooted(path):
-    # Use the same isolated-root coordinate as the staff's config/profile reader.
-    config = appliance_runtime_path("config")
-    root = config.parents[2]
-    target = root / path.lstrip("/")
-    scratch = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-    if scratch is not None:
-        requested = Path(scratch)
-        if (not requested.is_absolute() or requested != requested.resolve()
-                or requested == Path("/") or root != requested
-                or not target.parent.resolve().is_relative_to(requested)):
-            raise OSError("scratch-path-outside-root")
-    return target
 
 
 def _json_file(coordinate):

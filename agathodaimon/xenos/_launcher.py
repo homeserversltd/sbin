@@ -24,12 +24,11 @@ if __name__ == "__main__" and not _SOURCE.is_relative_to(Path("/var/lib/work")):
     os.environ.pop("CADUCEUS_ROOT", None)
     os.environ.pop("AGATHODAIMON_SCRATCH_ROOT", None)
 
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon.lib.xenos_register import REGISTER_PATH
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 
 XENIA_ROOT = Path("/var/lib/xenia")
-REGISTER_PATH = appliance_runtime_path("xenia")
 SEAT_ROOT = Path("/var/lib/xenia")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 PROC_ROOT = Path("/proc")

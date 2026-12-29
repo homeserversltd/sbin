@@ -57,6 +57,20 @@ def appliance_runtime_path(coordinate: str) -> Path:
     return root.joinpath(*relative)
 
 
+def rooted_path(path: str) -> Path:
+    """Resolve an absolute service path, retaining the legacy scratch containment guard."""
+    root = runtime_root()
+    target = root / path.lstrip("/")
+    scratch = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
+    if scratch is not None:
+        requested = Path(scratch)
+        if (not requested.is_absolute() or requested != requested.resolve()
+                or requested == Path("/") or root != requested
+                or not target.parent.resolve().is_relative_to(requested)):
+            raise OSError("scratch-path-outside-root")
+    return target
+
+
 def bridge_legacy_scratch_root() -> None:
     """Export the legacy alias at the front door for unconverted readers."""
     primary = os.environ.get("CADUCEUS_ROOT")

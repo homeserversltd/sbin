@@ -1,7 +1,6 @@
 """Run one owner-Sway screen-supervisor reconciliation pass."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -10,16 +9,14 @@ import signal
 import subprocess
 import sys
 import time
-from importlib.machinery import SourceFileLoader
 from pathlib import Path
-from types import SimpleNamespace
 
 _write_bytecode = sys.dont_write_bytecode
 sys.dont_write_bytecode = True
 try:
     from agathodaimon._envelope import EnvelopeError, attach, read
     from agathodaimon._nidus.path import appliance_runtime_path
-    from agathodaimon.settings.display import backends
+    from agathodaimon.lib.owner_session import ScreenSupervisor, desktop_tool_command, select_backend, sway_argv
 finally:
     sys.dont_write_bytecode = _write_bytecode
 
@@ -104,26 +101,6 @@ def _read_hdmi_connectors():
     }, None
 
 
-def _supervisor_path():
-    return Path(__file__).resolve().parents[2] / "screen-supervisor" / "sway-seat-screen-supervisor"
-
-
-def _load_supervisor():
-    path = _supervisor_path()
-    loader = SourceFileLoader("agathodaimon_screen_follow_supervisor", str(path))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    if spec is None:
-        raise ImportError("screen-supervisor-loader-unavailable")
-    module = importlib.util.module_from_spec(spec)
-    write_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = write_bytecode
-    return module
-
-
 def _observe_sway(supervisor):
     try:
         outputs = supervisor.get_outputs()
@@ -175,8 +152,7 @@ def _is_mutation_command(argv, is_sway):
     return False
 
 
-def _install_sway_run_wrapper(supervisor, socket, commands, capture):
-    original_subprocess = supervisor.subprocess
+def _supervisor_runner(socket, commands, capture):
     real_run = subprocess.run
 
     def wrapped_run(argv, *args, **kwargs):
@@ -184,10 +160,9 @@ def _install_sway_run_wrapper(supervisor, socket, commands, capture):
         is_sway = bool(requested and Path(requested[0]).name == "swaymsg")
         actual = argv
         if is_sway:
-            actual, _runtime, _uid = backends._sway_argv(socket, requested[1:])
+            actual, _runtime, _uid = sway_argv(socket, requested[1:])
         elif requested and Path(requested[0]).name == "systemctl":
-            from agathodaimon.settings._cmd import owner_session_command
-            actual, environment = owner_session_command(["pactl"])
+            actual, environment = desktop_tool_command(["pactl"])
             actual = [*actual[:-1], *requested]
             if environment is not None:
                 kwargs["env"] = environment
@@ -212,19 +187,11 @@ def _install_sway_run_wrapper(supervisor, socket, commands, capture):
             commands.append(entry)
         return result
 
-    supervisor.subprocess = SimpleNamespace(
-        run=wrapped_run,
-        Popen=subprocess.Popen,
-        DEVNULL=subprocess.DEVNULL,
-        PIPE=subprocess.PIPE,
-        SubprocessError=subprocess.SubprocessError,
-        TimeoutExpired=subprocess.TimeoutExpired,
-    )
-    return original_subprocess
+    return wrapped_run
 
 
 def _wait_for_output_event(socket):
-    argv, _runtime, _uid = backends._sway_argv(
+    argv, _runtime, _uid = sway_argv(
         socket, ["-m", "-t", "subscribe", OUTPUT_SUBSCRIPTION]
     )
     result = {
@@ -298,14 +265,14 @@ def _add_signal(signals, signal):
 
 
 def _run(dry_run):
-    selected = backends.select_backend()
+    selected = select_backend()
     if not isinstance(selected, dict) or selected.get("kind") != "sway":
         return _receipt("sway-session-unavailable")
     socket = selected.get("socket")
     if not isinstance(socket, str) or not socket:
         return _receipt("sway-socket-unavailable")
     try:
-        _argv, runtime, _uid = backends._sway_argv(socket, [])
+        _argv, runtime, _uid = sway_argv(socket, [])
     except (OSError, KeyError, TypeError, ValueError) as error:
         return _receipt("sway-owner-environment-unavailable:" + type(error).__name__)
     if not isinstance(runtime, str) or not runtime:
@@ -318,8 +285,10 @@ def _run(dry_run):
     signals = []
     _add_signal(signals, profile_signal)
     try:
+        commands = []
+        capture = [False]
         try:
-            supervisor = _load_supervisor()
+            supervisor = ScreenSupervisor(run=_supervisor_runner(socket, commands, capture))
         except (OSError, ImportError, ValueError) as error:
             _add_signal(signals, "screen-supervisor-load-failed:" + type(error).__name__)
             signal = signals[0] if signals else "screen-supervisor-load-failed"
@@ -329,9 +298,6 @@ def _run(dry_run):
                 could_change_to={"follower": follower},
             )
 
-        commands = []
-        capture = [False]
-        original_subprocess = _install_sway_run_wrapper(supervisor, socket, commands, capture)
         connector_before, connector_signal = _read_hdmi_connectors()
         sway_before, sway_signal = _observe_sway(supervisor)
         _add_signal(signals, connector_signal)
@@ -405,12 +371,7 @@ def _run(dry_run):
 
         reported_errors = []
 
-        def capture_supervisor_error(message):
-            if message != getattr(supervisor, "last_error", None):
-                reported_errors.append(str(message))
-                setattr(supervisor, "last_error", message)
-
-        setattr(supervisor, "report_error", capture_supervisor_error)
+        supervisor.error_sink = reported_errors.append
         reconcile_error = None
         try:
             capture[0] = True
@@ -420,16 +381,9 @@ def _run(dry_run):
         finally:
             capture[0] = False
 
-        outputs_after = None
-        sway_after_signal = None
-        connector_after = None
-        connector_after_signal = None
-        try:
-            sway_after, sway_after_signal = _observe_sway(supervisor)
-            outputs_after = sway_after.get("outputs") if sway_after.get("ok") else None
-            connector_after, connector_after_signal = _read_hdmi_connectors()
-        finally:
-            setattr(supervisor, "subprocess", original_subprocess)
+        sway_after, sway_after_signal = _observe_sway(supervisor)
+        outputs_after = sway_after.get("outputs") if sway_after.get("ok") else None
+        connector_after, connector_after_signal = _read_hdmi_connectors()
 
         _add_signal(signals, reconcile_error)
         _add_signal(signals, sway_after_signal)

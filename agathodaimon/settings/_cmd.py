@@ -9,29 +9,14 @@ import shutil
 import subprocess
 from typing import Sequence
 
-from agathodaimon._nidus.privilege import account_switch_prefix
-
-
-def owner_session_command(argv: Sequence[str]) -> tuple[list[str], dict[str, str] | None]:
-    command_argv = list(argv)
-    if os.geteuid() != 0 or not command_argv or command_argv[0] not in OWNER_SESSION_TOOLS:
-        return command_argv, None
-    account = pwd.getpwnam(OWNER_USER)
-    if os.geteuid() == account.pw_uid:
-        return command_argv, None
-    owner_uid = account.pw_uid
-    environment = os.environ.copy()
-    environment["XDG_RUNTIME_DIR"] = f"/run/user/{owner_uid}"
-    environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path=/run/user/{owner_uid}/bus"
-    environment["HOME"] = str(OWNER_HOME)
-    environment.update(USER=account.pw_name, LOGNAME=account.pw_name, SHELL=account.pw_shell)
-    return [*account_switch_prefix(account, runuser="runuser"), *command_argv], environment
+from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon.lib.owner_session import desktop_tool_command as owner_session_command
 
 
 def run_command(argv: Sequence[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
     command_argv, environment = owner_session_command(argv)
     try:
-        return subprocess.run(command_argv, input=input_text, capture_output=True, text=True, timeout=8, check=False, env=environment)
+        return nidus_run(command_argv, input=input_text, timeout=8, env=environment)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return subprocess.CompletedProcess(command_argv, 127, "", str(exc))
 

@@ -17,6 +17,13 @@
     "keyman_custody",
     "harmonia_band",
     "local_ai",
+    "sway_bindings",
+    "gtk_plug_registry",
+    "household_time",
+    "vault_policy",
+    "xenos_register",
+    "owner_session",
+    "cert_refresh",
     "sunshine"
   ],
   "sclerite": {

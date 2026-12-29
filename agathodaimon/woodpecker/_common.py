@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import grp
 import os
-from pathlib import Path
 import stat
 import time
 import uuid
@@ -11,8 +10,8 @@ import uuid
 from agathodaimon._nidus.receipt import emit
 from agathodaimon._nidus.write import rename_at
 from agathodaimon import _envelope
-from agathodaimon.thyrsus._common import _rooted
-from agathodaimon.unit import _control
+from agathodaimon._nidus.path import rooted_path
+from agathodaimon._nidus.unit import control
 
 TOKEN = "/etc/woodpecker-agent/token"
 UNIT = "woodpecker-agent.service"
@@ -50,7 +49,7 @@ def _token():
 
 
 def _store(token, receipt):
-    path = _rooted(TOKEN)
+    path = rooted_path(TOKEN)
     scratch = os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None
     # Only the named directory is created; its parent belongs to the system.
     try:
@@ -93,7 +92,7 @@ def _store(token, receipt):
 
 def _present():
     try:
-        fd = os.open(_rooted(TOKEN), os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(rooted_path(TOKEN), os.O_RDONLY | os.O_NOFOLLOW)
         try:
             info = os.fstat(fd)
             return stat.S_ISREG(info.st_mode) and info.st_size > 0
@@ -124,7 +123,7 @@ def main_for(verb, arguments=None):
             if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
                 receipt["restart"] = "skipped"
             else:
-                result = _control.control("restart", UNIT, "system")
+                result = control("restart", UNIT, "system")
                 receipt["restart"] = result
                 if not result["ok"]:
                     raise Refusal("woodpecker-unit-restart-failed")
@@ -137,7 +136,7 @@ def main_for(verb, arguments=None):
             if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
                 active = False
             else:
-                result = _control.control("status", UNIT, "system")
+                result = control("status", UNIT, "system")
                 active = result["readback"]["active_state"] == "active"
             receipt.update(token_present=present, unit_active=active)
         receipt["ok"] = True

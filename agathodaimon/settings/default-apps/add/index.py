@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import grp
-import importlib.util
+from importlib import import_module
 import json
 import os
 import pwd
@@ -21,13 +21,8 @@ DOMAINS = (("desktop-entry-database", False), ("kde-kservice", True), ("wofi-dru
 
 
 def _refresh():
-    path = Path(__file__).parents[1] / "desktop-cache" / "index.py"
-    spec = importlib.util.spec_from_file_location("_default_apps_cache", path)
-    if spec is None or spec.loader is None:
-        raise ValueError("desktop-cache-unavailable")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    answer = module.refresh(_shared.OWNER_USER, DOMAINS, home=_shared.home())
+    cache = import_module("agathodaimon.settings.default-apps._cache")
+    answer = cache.refresh(_shared.OWNER_USER, DOMAINS, home=_shared.home())
     if not answer.get("ok"):
         raise ValueError(answer.get("firstMissingSignal") or "desktop-cache-failed")
 

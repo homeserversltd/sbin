@@ -18,6 +18,7 @@ from agathodaimon._nidus.path import runtime_root
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon.lib.household_time import receipt
 from agathodaimon.settings._timezone_guard import require_timezone_change_allowed
 
 PROVIDER = "ip-api.com"
@@ -303,8 +304,3 @@ def set_timezone(candidate: str, *, immediate: bool = False, observe_set=None) -
     return receipt("set-timezone", ok=True, changed=True, requested_timezone=requested,
                    previously_applied_timezone=previous, applied_timezone=requested,
                    debounce_gated=False, post_apply=post_apply)
-
-
-def receipt(primitive: str, *, ok: bool, changed: bool, first_missing_signal: str = "none", **fields: Any) -> dict[str, Any]:
-    return {"primitive": primitive, "ok": ok, "changed": changed,
-            "firstMissingSignal": first_missing_signal, **fields}

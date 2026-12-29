@@ -1,7 +1,7 @@
 """Launch the settings program in the owner's existing Wayland session."""
 from pathlib import Path
 
-from agathodaimon.face._shared import (
+from agathodaimon.lib.owner_session import (
     DEFAULT_OWNER_HOME, FaceError, owner_session_environment, owner_spawn,
 )
 

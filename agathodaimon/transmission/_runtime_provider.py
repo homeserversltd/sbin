@@ -1,11 +1,9 @@
 """Provider selection, backend loading, and credential custody."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
-import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -254,32 +252,9 @@ def resolve_bound_provider(request: Any) -> tuple[str, list[str]]:
 
 
 def provider_face(provider: str, protocol: str | None = None) -> Any:
-    providers, _default = _provider_metadata()
-    if provider not in providers:
-        raise TransmissionError("provider-unknown", "provider-resolution", {"providers": providers})
-    band = _provider_band_metadata(provider)
-    if protocol is not None and protocol not in band["protocols"]:
-        raise _vpn_field_error("protocol")
-    path = Path(__file__).resolve().parent / "vpn" / provider / "index.py"
-    if not path.is_file():
-        raise TransmissionError("transmission-provider-band-unreadable", "provider-load")
-    module_name = "agathodaimon.face_transmission_vpn_" + provider
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise TransmissionError("transmission-provider-band-unreadable", "provider-load")
-    module = importlib.util.module_from_spec(spec)
-    module.__package__ = "agathodaimon"
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        raise TransmissionError("transmission-provider-band-unreadable", "provider-load") from None
-    for name in ("prepare_endpoint", "connect", "forward", "keepalive", "teardown", "select_protocol"):
-        if not callable(getattr(module, name, None)):
-            raise TransmissionError("transmission-provider-face-incomplete", "provider-load")
-    if not callable(getattr(module, "dns_server", None)):
-        raise TransmissionError("transmission-provider-face-incomplete", "provider-load")
-    return module
+    from .vpn.index import load_provider_face
+
+    return load_provider_face(provider, protocol)
 
 
 def portal_port() -> int:
