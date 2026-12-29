@@ -42,6 +42,18 @@ def _appliance_dir_custody(info):
         return False
 
 
+def _routines_dir_custody(info):
+    # The inherited Caduceus group must not gain write access here.
+    if info.st_uid != 0 or info.st_mode & 0o022:
+        return False
+    if info.st_gid == 0:
+        return True
+    try:
+        return info.st_gid == grp.getgrnam("caduceus").gr_gid
+    except KeyError:
+        return False
+
+
 def _read_routine(name):
     if not isinstance(name, str) or name not in _NAMES:
         raise ContinuityFailure("pid2-routine-custody-invalid")
@@ -53,7 +65,7 @@ def _read_routine(name):
             # Walk from the trusted runtime root and keep each parent pinned.
             for part, custody in (("etc", _root_custody),
                                   ("appliance", _appliance_dir_custody),
-                                  ("routines", _root_custody)):
+                                  ("routines", _routines_dir_custody)):
                 parent = os.open(part, directory_flags, dir_fd=parent)
                 opened.callback(os.close, parent)
                 if not custody(os.fstat(parent)):
