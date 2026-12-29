@@ -1,6 +1,7 @@
 """Receipt-backed display settings."""
 from __future__ import annotations
 from ._common import build_settings_widget
+from ._display_held_link import add_held_link
 PLUG={"id":"displays","title":"Displays","icon":"video-display-symbolic","order":30,"parent":None}
 _SCALE_HELP = ("Makes everything on the screen bigger at once: windows, text, icons and the pointer. "
                "To make only the text bigger, use Appearance → Text size.")
@@ -17,8 +18,11 @@ SPECS=[
 
 def build_widget():
     import gi
+    gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw
+    from gi.repository import Adw, GLib, GObject, Gtk
+
+    held_link = {"control": None, "headless": None}
 
     def describe(receipt):
         if receipt.get("headless") is True:
@@ -27,6 +31,9 @@ def build_widget():
         return ""
 
     def disable_headless(receipt):
+        held_link["headless"] = receipt.get("headless") is True
+        if held_link["control"] is not None:
+            held_link["control"].set_headless(held_link["headless"])
         if receipt.get("headless") is not True:
             return
         titles = {spec["title"] for spec in SPECS}
@@ -69,4 +76,5 @@ def build_widget():
             child = child.get_next_sibling()
 
     connect_scale(page)
+    held_link["control"] = add_held_link(page, Adw, Gtk, GLib, GObject, held_link["headless"])
     return page
