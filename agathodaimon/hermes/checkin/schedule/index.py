@@ -149,9 +149,13 @@ def _next_run(target_root, expression):
                "from cron.jobs import compute_next_run; "
                "print(compute_next_run({'kind':'cron','expr':sys.argv[2]}) or '')")
     home = target_root / "home/hermes"
+    owner = _owner(target_root)
+    switch = owner is not None and (os.geteuid(), os.getegid()) != owner
     result = run([str(target_root / "opt/hermes/venv/bin/python"), "-I", "-B", "-c", program,
                   str(target_root / "opt/hermes/hermes-agent"), expression],
                  input="", timeout=10, kill_group=True, discard_stderr=True,
+                 user=owner[0] if switch else None, group=owner[1] if switch else None,
+                 extra_groups=[] if switch else None,
                  env={"HOME": str(home), "HERMES_HOME": str(home / ".hermes"),
                       "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
     value = result.stdout.strip() if result.returncode == 0 else ""
