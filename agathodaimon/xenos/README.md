@@ -28,9 +28,11 @@ The POSIX shell entry point remains thin and resolves its adjacent Python launch
 
 ## Guest staff kit
 
-The guest staff kit consists of `guest/cli.py` and `guest/_envelope.py`. A guest
-band can use `from _envelope import read, attach` without an importable
-`agathodaimon` package.
+The guest staff kit consists of `templates/xenos-guest-staff/cli.py` and
+`templates/xenos-guest-staff/_envelope.py` at the `sbin` repository root. A
+guest band copies them into its `staff/` directory and can use
+`from _envelope import read, attach` without an importable `agathodaimon`
+package.
 
 ## Output boundary
 
