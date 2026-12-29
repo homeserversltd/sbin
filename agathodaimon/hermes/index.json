@@ -1,3 +1,3 @@
 {
-  "children": ["git-identity", "kanban", "matrix", "model"]
+  "children": ["checkin", "git-identity", "kanban", "matrix", "model"]
 }
