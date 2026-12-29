@@ -9,13 +9,11 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-import sys
-from importlib import import_module
 
 from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
 from agathodaimon._nidus.lock import held
-from agathodaimon.network.identity._lock import identity_lock_path
-from agathodaimon.lib.keyman_custody import call as custody_call
+from agathodaimon.lib.identity_lock import identity_lock_path
+from agathodaimon.lib.keyman_custody import call as custody_call, store_key
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.keyman_export.index import (
     KEYMAN, MISSING_KEY, KeymanExportError, export_credential,
@@ -49,25 +47,7 @@ def exists(root, name):
 
 
 def newkey(name, username, password):
-    previous = sys.stdin
-    try:
-        with io.BytesIO(password) as source, io.StringIO() as output, io.StringIO() as errors:
-            sys.stdin = source
-            try:
-                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-                    rc = import_module("agathodaimon.keyman.newkey.index").main(
-                        [name, "--username", username, "--pword", "-", "--replace"])
-                answer = json.loads(output.getvalue())
-            finally:
-                with source.getbuffer() as buffer:
-                    buffer[:] = b"\0" * len(buffer)
-        from agathodaimon.lib.keyman_custody import _scrub
-        secrets = {password.decode("utf-8")}
-        ok_key, mutation_key = _scrub({"ok": None, "mutationPerformed": None}, secrets)
-        return (isinstance(answer, dict) and answer.get(ok_key) is True
-                and answer.get(mutation_key) is True and rc == (0 if ok_key == "ok" else 1))
-    finally:
-        sys.stdin = previous
+    return store_key(name, password, username=username, replace=True).ok
 
 
 def delete(root, name):

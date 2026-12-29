@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from agathodaimon._nidus import unit
-from agathodaimon.network.identity._lock import identity_locked
+from agathodaimon.lib.identity_lock import identity_locked
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.lib.unbound_dns.index import CommandRunner, DnsError, DnsManager
 
@@ -111,7 +111,7 @@ class ResolverControl:
         if len(matches) != 1:
             raise DnsError("resolver-blocklist-include-ambiguous")
         addresses, dot = self._forward_values(text)
-        from agathodaimon.network.dns._blocklist import status_info
+        from ._blocklist import status_info
         blocklist = status_info()
         try:
             active = unit.systemctl("is-active", "--quiet", "unbound", runner=self.runner).returncode == 0
@@ -134,7 +134,7 @@ class ResolverControl:
         return {"ok": True, "action": "adblock", "enabled": enabled, "mutationPerformed": before != after, "reload": "reloaded", "firstMissingSignal": "none"}
 
     def update_blocklist(self) -> dict[str, Any]:
-        from agathodaimon.network.dns._blocklist import execute
+        from ._blocklist import execute
         return execute("converge")
 
     @identity_locked

@@ -164,9 +164,9 @@ def print_receipt(value: dict[str, Any], band: str, *, stamp_band: bool = False)
         print(encoded, flush=True)
     else:
         if stamp_band:
-            from agathodaimon.cli import _stamp_receipt
+            from agathodaimon._nidus.receipt import stamp_receipt
 
-            value = _stamp_receipt(value, band)
+            value = stamp_receipt(value, band)
         print(json.dumps(value, sort_keys=True, separators=(",", ":")), flush=True)
     return 0 if value.get("ok") is True else 1
 

@@ -4,8 +4,6 @@ from __future__ import annotations
 import contextlib
 from dataclasses import replace
 import http.client
-import importlib
-import io
 import json
 import os
 from pathlib import Path
@@ -28,7 +26,7 @@ from agathodaimon import _envelope
 from agathodaimon._envelope import (
     EnvelopeError, Request, appliance_runtime_path, attach, read,
 )
-from agathodaimon.lib.keyman_custody import REDACTED, _scrub
+from agathodaimon.lib.keyman_custody import REDACTED, _scrub, store_key
 from agathodaimon._nidus.receipt import emit, now_iso
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
@@ -827,23 +825,10 @@ def _set_token(token: bytearray | None, profile, receipt):
     if profile != "homeserver":
         if not re.fullmatch(rb"[0-9a-fA-F]{40}", token):
             raise Refusal("thyrsus-token-invalid")
-    # Keep Keyman's private, stdin-only handoff separate from Thyrsus intake.
-    with io.BytesIO(token) as source, io.StringIO() as output, io.StringIO() as errors:
-        previous = getattr(sys, "stdin")
-        try:
-            setattr(sys, "stdin", source)
-            setter = importlib.import_module("agathodaimon.keyman.newkey.index")
-            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-                status_code = setter.main([SERVICE, "--username", "owner", "--pword", "-", "--replace"])
-        finally:
-            setattr(sys, "stdin", previous)
-            with source.getbuffer() as buffer:
-                buffer[:] = b"\0" * len(buffer)
-        backend = json.loads(output.getvalue())
-    receipt["mutationPerformed"] = backend.get("mutationPerformed")
-    if status_code != 0 or backend.get("ok") is not True:
-        signal = backend.get("firstMissingSignal", "")
-        if signal.endswith(("non-root", "root-required", "uninitialized-system")):
+    outcome = store_key(SERVICE, token, username="owner", replace=True)
+    receipt["mutationPerformed"] = outcome.mutation
+    if not outcome.ok:
+        if outcome.signal.endswith(("non-root", "root-required", "uninitialized-system")):
             raise Refusal("thyrsus-vault-locked")
         raise Refusal("thyrsus-token-absent")
     receipt["attempt"].append({"step": "store-credential", "ok": True})

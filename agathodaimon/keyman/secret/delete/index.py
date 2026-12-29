@@ -11,11 +11,11 @@ from agathodaimon._deed import send
 from agathodaimon._nidus.json_splice import _skip_ws, object_members
 from agathodaimon._nidus.lock import held, household_config_held
 from agathodaimon._nidus.run import run as nidus_run
-from agathodaimon.network.identity._lock import identity_lock_path
+from agathodaimon.lib.identity_lock import identity_lock_path
 from agathodaimon.keyman.secret.list.index import (
     answer, config_directory, keyman_scratch_root, read_register, request_payload, user_entry,
 )
-from agathodaimon.keyman.secret.put.index import Refusal, _NAME, _replace_config
+from agathodaimon.lib.keyman_custody.secrets import Refusal, SECRET_NAME, replace_config
 from agathodaimon.lib.keyman_export.index import KEYMAN, KeymanExportError, _open_dir
 
 
@@ -109,7 +109,7 @@ def _delete(name, fields):
             if previous_mutation is False:
                 fields["mutationPerformed"] = None
             try:
-                _replace_config(fd, filename, raw, meta, updated)
+                replace_config(fd, filename, raw, meta, updated)
             except Refusal:
                 # A CAS refusal occurs before replacement. Vault custody may
                 # already have changed; don't report this as an untouched key.
@@ -126,7 +126,7 @@ def main(argv=None):
     signal = "none"
     try:
         name = _name(argv)
-        if not isinstance(name, str) or not _NAME.fullmatch(name):
+        if not isinstance(name, str) or not SECRET_NAME.fullmatch(name):
             raise Refusal("name-invalid")
         _delete(name, fields)
     except Refusal as error:

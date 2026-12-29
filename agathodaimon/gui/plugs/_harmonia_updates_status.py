@@ -6,7 +6,7 @@ import threading
 from http.client import HTTPException
 from time import monotonic
 from typing import Any
-from agathodaimon.cli import _shelf_version
+from agathodaimon._nidus.path import shelf_version
 from ._common import _HTTPRefusal, _background, _receipt_ok
 from functools import partial
 from dataclasses import dataclass
@@ -396,7 +396,7 @@ class UpdatesStatus:
         self.update_spinner.start()
         self.status_error_label.set_visible(False)
         self.show_update_message(f"Asking this {self.device} to update…")
-        watch = UpdateWatch(sequence, pressed_at, _shelf_version())
+        watch = UpdateWatch(sequence, pressed_at, shelf_version())
         threading.Thread(
             target=self.read_door,
             args=(HISTORY_DOOR, partial(self.finish_update_baseline, watch)),
@@ -462,7 +462,7 @@ class UpdatesStatus:
                 message += f" {updated} {unit} updated."
         else:
             message, style = "The update failed.", "error"
-        shelf_at_finish = _shelf_version()
+        shelf_at_finish = shelf_version()
         if (shelf_at_press != shelf_at_finish
                 and all(re.fullmatch(r"sha-[0-9a-fA-F]{40}", version)
                         for version in (shelf_at_press, shelf_at_finish))):

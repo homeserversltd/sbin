@@ -13,8 +13,8 @@ def main(argv=None, *, band: str | None = None):
     else:
         receipt = _envelope.attach(schedule_restart(request.payload.get("name")), request)
     if band is not None:
-        from agathodaimon.cli import _stamp_receipt
+        from agathodaimon._nidus.receipt import stamp_receipt
 
-        receipt = _stamp_receipt(receipt, band)
+        receipt = stamp_receipt(receipt, band)
     print(json.dumps(receipt, separators=(",", ":")))
     return 0 if receipt["ok"] else 1

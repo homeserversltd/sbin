@@ -18,9 +18,9 @@ def _receipt(first_missing_signal: str) -> dict[str, object]:
 
 def _emit(result: dict, band: str | None) -> int:
     if band is not None:
-        from agathodaimon.cli import _stamp_receipt
+        from agathodaimon._nidus.receipt import stamp_receipt
 
-        result = _stamp_receipt(result, band)
+        result = stamp_receipt(result, band)
     print(json.dumps(result, separators=(",", ":"), sort_keys=True))
     return 0
 

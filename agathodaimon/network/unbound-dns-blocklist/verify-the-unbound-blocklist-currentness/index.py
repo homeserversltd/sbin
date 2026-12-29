@@ -1,7 +1,7 @@
 """Verify the currentness of the configured Unbound blocklist."""
 import json
 from agathodaimon import _envelope
-from agathodaimon.network.dns._blocklist import execute
+from agathodaimon.lib.unbound_dns import execute_blocklist as execute
 
 
 def main(argv=None):

@@ -2,7 +2,7 @@
 import json
 from agathodaimon import _envelope
 from agathodaimon.lib.kea_dhcp.index import DhcpError, DhcpManager
-from agathodaimon.network.identity._lock import IDENTITY_LOCK, IdentityLockUnavailable
+from agathodaimon.lib.identity_lock import IDENTITY_LOCK, IdentityLockUnavailable
 
 
 ADD_FIELDS = ("hw_address", "ip_address", "hostname")

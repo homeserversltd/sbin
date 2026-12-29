@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from http.client import HTTPException
 from time import monotonic
 from typing import Any, Callable
-from agathodaimon.cli import _shelf_version
 from .notifications import _profile
 from ._attendance import GATE, PIN_REFUSALS
 from ._common import (

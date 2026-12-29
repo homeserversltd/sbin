@@ -7,7 +7,7 @@ from pathlib import Path
 from agathodaimon._envelope import EnvelopeError, read
 from agathodaimon._nidus.json_splice import load
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
-from agathodaimon.keyman.secret.put.index import Refusal, _NAME, _config_snapshot
+from agathodaimon.lib.keyman_custody.secrets import Refusal, SECRET_NAME, config_snapshot
 
 
 @contextmanager
@@ -25,7 +25,7 @@ def config_directory():
 
 def read_register(directory, filename):
     try:
-        raw, meta = _config_snapshot(directory, filename)
+        raw, meta = config_snapshot(directory, filename)
         document = load(raw)
     except OSError:
         raise Refusal("config-unavailable") from None
@@ -39,7 +39,7 @@ def read_register(directory, filename):
         raise Refusal("register-invalid")
     for entry in entries:
         name = entry.get("name") if isinstance(entry, dict) else None
-        if not isinstance(name, str) or not _NAME.fullmatch(name):
+        if not isinstance(name, str) or not SECRET_NAME.fullmatch(name):
             raise Refusal("register-invalid")
     return raw, meta, entries
 
@@ -82,10 +82,10 @@ def request_payload(*fields):
 
 
 def answer(verb, signal, **fields):
-    from agathodaimon.cli import _stamp_receipt
+    from agathodaimon._nidus.receipt import stamp_receipt
 
     ok = signal == "none"
-    print(json.dumps(_stamp_receipt({"ok": ok, **fields, "firstMissingSignal": signal},
+    print(json.dumps(stamp_receipt({"ok": ok, **fields, "firstMissingSignal": signal},
                                     "keyman/secret/" + verb), separators=(",", ":")))
     return 0 if ok else 1
 

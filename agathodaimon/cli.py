@@ -39,7 +39,8 @@ from agathodaimon import _chord, _envelope
 from agathodaimon._chord import _stage_changed as _stage_changed
 sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
-from agathodaimon._nidus.path import bridge_legacy_scratch_root
+from agathodaimon._nidus.path import bridge_legacy_scratch_root, shelf_version
+from agathodaimon._nidus.receipt import stamp_receipt, stream_receipt_seat
 from agathodaimon.carapace import _load_feature_tree, _resolve_profile, normalize_profile
 from agathodaimon import _load_trace
 from agathodaimon._seat import ForeignSeat, dump_intent_projection, read_intent_seats, read_seats
@@ -59,23 +60,8 @@ _crossing_peer = ContextVar("staff_crossing_peer", default=None)
 _output_limit = ContextVar("staff_output_limit", default=None)
 
 def _stamp_receipt(receipt, target):
-    if (not target or not isinstance(receipt, dict)
-            or not isinstance(receipt.get("ok"), bool)
-            or receipt.get("schema") == "caduceus.chord.receipt.v1"):
-        return receipt
-    receipt["schema"] = "caduceus.staff.receipt.v1"
-    parts = target.split("/")
-    receipt.setdefault("stop", {"noun": "/".join(parts[:-1]) if len(parts) > 1 else parts[0],
-                                "verb": parts[-1] if len(parts) > 1 else ""})
-    receipt.setdefault("observed", None)
-    receipt.setdefault("could_change_to", None)
-    receipt.setdefault("attempt", None)
-    signal = receipt.get("firstMissingSignal", receipt.get("first_missing_signal"))
-    receipt.setdefault("final_receipt", {"ok": receipt["ok"], "firstMissingSignal": signal})
-    seat = _request_state.get().seat
-    if seat is not None:
-        receipt.setdefault("seat", seat)
-    return receipt
+    return stamp_receipt(receipt, target, seat=_request_state.get().seat)
+
 
 ALIASES = {"cert": ("network", "cert"), "vault": ("storage", "vault"), "upload": ("storage", "upload"), "nas": ("storage", "nas"), "backup": ("storage", "backup"), "forgejo": ("storage", "backup", "forgejo"), "time": ("settings", "datetime")}
 SERVICE_ALIASES = {
@@ -274,38 +260,7 @@ def _slash_target(raw_path: str) -> Path | None:
 
 
 def _shelf_version() -> str:
-    for candidate in (ROOT.parent / "VERSION", ROOT / "VERSION"):
-        try:
-            if candidate.is_file():
-                return candidate.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeError):
-            continue
-    # The content seat is read-only. The override permits isolated observations.
-    git_dir = Path(os.environ.get("AGATHODAIMON_CONTENT_SEAT", "/opt/sbin/source")) / ".git"
-    try:
-        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
-        if head.startswith("ref: "):
-            ref = head[5:]
-            if not ref.startswith("refs/") or any(part in {"", ".", ".."} for part in ref.split("/")):
-                return "unknown"
-            try:
-                head = (git_dir / ref).read_text(encoding="utf-8").strip()
-            except FileNotFoundError:
-                head = ""
-                try:
-                    with (git_dir / "packed-refs").open(encoding="utf-8") as packed:
-                        for line in packed:
-                            fields = line.split()
-                            if len(fields) == 2 and fields[1] == ref:
-                                head = fields[0]
-                                break
-                except (OSError, UnicodeError):
-                    pass
-        if re.fullmatch(r"[0-9a-fA-F]{40}", head):
-            return "sha-" + head.lower()
-    except (OSError, UnicodeError, ValueError):
-        pass
-    return "unknown"
+    return shelf_version(ROOT)
 
 
 def _fresh_envelope(band: str) -> dict:
@@ -1468,7 +1423,8 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
         stream = False
         raw_stdout = False
     if stream or raw_stdout:
-        return _main(args, folder, seats, intents, warm_crossing=warm_crossing)
+        with stream_receipt_seat(_request_state.get().seat):
+            return _main(args, folder, seats, intents, warm_crossing=warm_crossing)
     destination = sys.stdout
     limit = _output_limit.get()
     output = _StampOutput(destination, limit)

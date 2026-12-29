@@ -9,11 +9,11 @@ from urllib.parse import quote_from_bytes
 
 from agathodaimon._envelope import wipe_bytes
 from agathodaimon._nidus.lock import held
-from agathodaimon.network.identity._lock import identity_lock_path
+from agathodaimon.lib.identity_lock import identity_lock_path
 from agathodaimon.keyman.secret.list.index import (
     config_directory, keyman_scratch_root, read_register, user_entry,
 )
-from agathodaimon.keyman.secret.put.index import Refusal, _NAME
+from agathodaimon.lib.keyman_custody.secrets import Refusal, SECRET_NAME
 from agathodaimon.lib.keyman_export.index import KEYMAN, MISSING_KEY, KeymanExportError, _export
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -65,7 +65,7 @@ def main(argv=None):
         if (sys.argv[1:] != ["keyman", "secret", "run", *args] or
                 sys.stdout.fileno() != sys.__stdout__.fileno()):
             raise Refusal("local-cli-required")
-        if len(args) < 4 or args[2] != "--" or not _NAME.fullmatch(args[0]):
+        if len(args) < 4 or args[2] != "--" or not SECRET_NAME.fullmatch(args[0]):
             raise Refusal("request-invalid")
         if not _ENV_NAME.fullmatch(args[1]) or args[1] in _RESERVED:
             raise Refusal("env-invalid")

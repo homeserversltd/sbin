@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from agathodaimon.cli import _stamp_receipt
+from agathodaimon._nidus.receipt import stamp_receipt
 from agathodaimon.transmission import runtime as rt
 from agathodaimon.transmission.keys import index as keys
 
@@ -28,7 +28,7 @@ def main(argv: Any = None) -> int:
         failed = rt.failure_receipt(failure, result.get("provider"))
         result.update(failed)
     result = rt.finish(result, request, successful_read=result.get("ok") is True)
-    result = _stamp_receipt(result, "transmission/vpn/configured")
+    result = stamp_receipt(result, "transmission/vpn/configured")
     print(json.dumps(result, sort_keys=True, separators=(",", ":")), flush=True)
     if result.get("ok") is not True:
         return 255

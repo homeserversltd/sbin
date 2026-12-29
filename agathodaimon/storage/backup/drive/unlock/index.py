@@ -1,17 +1,15 @@
 """Unlock a local NAS backup drive without exporting credentials between bodies."""
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import stat
-import sys
 import time
 from importlib import import_module
 from pathlib import Path
 
 from agathodaimon import _envelope
+from agathodaimon.lib.keyman_custody import store_key
 from agathodaimon.lib.keyman_export.index import MISSING_KEY, KeymanExportError, export_credential
 from agathodaimon.storage.nas import runtime
 
@@ -77,27 +75,13 @@ def _test(part, password):
 
 
 def _store(password):
-    previous = sys.stdin
-    try:
-        with io.BytesIO(password) as source, io.StringIO() as output, io.StringIO() as errors:
-            sys.stdin = source
-            try:
-                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-                    rc = import_module("agathodaimon.keyman.newkey.index").main(
-                        ["nas_backup", "--username", "nas_backup", "--pword", "-", "--replace"])
-                answer = json.loads(output.getvalue())
-            finally:
-                with source.getbuffer() as buffer:
-                    buffer[:] = b"\0" * len(buffer)
-        from agathodaimon.lib.keyman_custody import _scrub
-        ok_key, mutation_key = _scrub({"ok": None, "mutationPerformed": None}, {password.decode("utf-8")})
-        if not (isinstance(answer, dict) and answer.get(ok_key) is True
-                and answer.get(mutation_key) is True and rc == (0 if ok_key == "ok" else 1)):
-            _fail("backup-drive-key-store-failed")
-    except (ValueError, UnicodeError, OSError, RuntimeError):
+    # The mapper still needs the original. Keep the old stdin reader's
+    # single trailing-newline rule for the vault copy only.
+    value = bytearray(password)
+    if value.endswith(b"\n"):
+        del value[-1:]
+    if not store_key("nas_backup", value, username="nas_backup", replace=True).ok:
         _fail("backup-drive-key-store-failed")
-    finally:
-        sys.stdin = previous
 
 
 def _routine():

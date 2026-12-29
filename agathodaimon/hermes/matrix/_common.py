@@ -4,7 +4,6 @@ from __future__ import annotations
 from contextlib import closing
 import grp
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
-from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -18,7 +17,11 @@ from urllib.parse import urlsplit
 
 from agathodaimon._envelope import wipe_bytes
 from agathodaimon._nidus.lock import HOUSEHOLD_CONFIG_LOCK, held, held_dir
-from agathodaimon.network.identity._lock import identity_lock_path
+from agathodaimon.lib.identity_lock import identity_lock_path
+from agathodaimon.lib.keyman_custody import store_key
+from agathodaimon.lib.keyman_custody.secrets import (
+    Refusal as SecretPutRefusal, config_snapshot, edit_register, existing_key, register_entries,
+)
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import atomic_replace_at
@@ -329,17 +332,17 @@ def _whoami(homeserver: str, token: bytearray) -> str:
     return value
 
 
-def _register_token(put, path: Path, *, add: bool) -> None:
+def _register_token(path: Path, *, add: bool) -> None:
     with held_dir(HOUSEHOLD_CONFIG_LOCK, path=path.parent) as directory:
-        raw, info = put._config_snapshot(directory, path.name)
-        section, entries, matched = put._register(raw, _SERVICE)
+        raw, info = config_snapshot(directory, path.name)
+        section, entries, matched = register_entries(raw, _SERVICE)
         if matched is not None:
             entry = entries[matched]
             if entry["name"] != _SERVICE or entry.get("builtin") is not False:
                 raise ValueError("Matrix Keyman entry is not owner-managed")
         elif add:
             entries.append({"name": _SERVICE, "about": "Hermes Matrix access token", "builtin": False})
-            updated = put._edited_config(raw, section, entries).encode("utf-8")
+            updated = edit_register(raw, section, entries).encode("utf-8")
             if _file_version(info) != _file_version(_lstat(directory, path.name)):
                 raise OSError("appliance config changed during Matrix token registration")
             atomic_replace_at(directory, path.name, updated, stat.S_IMODE(info.st_mode),
@@ -349,20 +352,20 @@ def _register_token(put, path: Path, *, add: bool) -> None:
 def _store_token(token: bytearray, receipt: dict) -> bool:
     if os.geteuid() != 0 or os.environ.get("KEYMAN_ROOT") is not None:
         return False
-    put = import_module("agathodaimon.keyman.secret.put.index")
     path = appliance_runtime_path("config")
     try:
         with held("keyman-secret-put", path=identity_lock_path().parent / "keyman-secret-put.lock"):
-            _register_token(put, path, add=False)
+            _register_token(path, add=False)
             # A pre-seated Matrix key is allowed, but not a case alias or a link.
-            put._existing_key(_SERVICE, owner=True)
-            ok, _, mutation = put._newkey(_SERVICE, token, {token.decode("ascii")})
-            receipt["mutationPerformed"] |= mutation is True
-            if not ok:
+            existing_key(_SERVICE, owner=True)
+            # Keep the original for the dotenv write; custody consumes its copy.
+            outcome = store_key(_SERVICE, bytearray(token), username="secret", replace=True)
+            receipt["mutationPerformed"] |= outcome.mutation is True
+            if not outcome.ok:
                 return False
             receipt["token_stored_in_vault"] = True
-            _register_token(put, path, add=True)
-    except put.Refusal:
+            _register_token(path, add=True)
+    except SecretPutRefusal:
         return False
     return True
 

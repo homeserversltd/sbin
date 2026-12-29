@@ -4,11 +4,11 @@ import sys
 
 from agathodaimon._envelope import wipe_bytes
 from agathodaimon._nidus.lock import held
-from agathodaimon.network.identity._lock import identity_lock_path
+from agathodaimon.lib.identity_lock import identity_lock_path
 from agathodaimon.keyman.secret.list.index import (
     config_directory, keyman_scratch_root, read_register, user_entry,
 )
-from agathodaimon.keyman.secret.put.index import Refusal, _NAME
+from agathodaimon.lib.keyman_custody.secrets import Refusal, SECRET_NAME
 from agathodaimon.lib.keyman_export.index import KEYMAN, MISSING_KEY, KeymanExportError, _export
 
 
@@ -25,7 +25,7 @@ def main(argv=None):
             raise Refusal("local-cli-required")
         if len(args) != 1:
             raise Refusal("request-invalid")
-        if not _NAME.fullmatch(args[0]):
+        if not SECRET_NAME.fullmatch(args[0]):
             raise Refusal("name-invalid")
         # Use the real stdout buffer, not the staff receipt stamper's capture.
         # Refuse a substituted stream rather than routing around it.

@@ -12,9 +12,9 @@ from agathodaimon._load_trace import _caduceus_base_url
 
 def _emit(value, band):
     if band is not None:
-        from agathodaimon.cli import _stamp_receipt
+        from agathodaimon._nidus.receipt import stamp_receipt
 
-        value = _stamp_receipt(value, band)
+        value = stamp_receipt(value, band)
     print(json.dumps(value))
     return 0 if value.get("ok") is True else 1
 
