@@ -13,6 +13,7 @@
     "sway",
     "pactl",
     "desktop",
+    "hdmi-hold",
     "local-ai",
     "keyman",
     "nas",
@@ -28,6 +29,7 @@
     "openvpn",
     "wireguard",
     "tailscale",
+    "rebis",
     "pid2-unit",
     "console-restart",
     "sunshine",
@@ -35,6 +37,8 @@
     "gtk4",
     "clock-follower",
     "woodpecker",
+    "woodpecker-agent",
+    "woodpecker-server",
     "hermes"
   ],
   "choices": {

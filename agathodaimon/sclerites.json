@@ -11,6 +11,7 @@
     "thyrsus": {},
     "hermes": {},
     "woodpecker": {},
+    "woodpecker-agent": {},
     "woodpecker-cartridge": {},
     "woodpecker-server": {"implies": ["woodpecker-cartridge"]},
     "kea": {
@@ -40,6 +41,7 @@
     "sway": {},
     "pactl": {},
     "desktop": {},
+    "hdmi-hold": {},
     "nmcli": {},
     "bluetooth-radio": {},
     "local-ai": {},
@@ -106,6 +108,7 @@
       ]
     },
     "tailscale": {},
+    "rebis": {},
     "pid2-unit": {},
     "homeserver-continuity": {
       "requires": ["gateway"]

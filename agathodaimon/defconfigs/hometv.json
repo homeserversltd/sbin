@@ -5,12 +5,14 @@
     "sway",
     "pactl",
     "desktop",
+    "hdmi-hold",
     "gtk4",
     "keyman",
     "backup-drive",
     "clock-follower",
     "pid2-unit",
-    "tailscale"
+    "tailscale",
+    "rebis"
   ],
   "choices": {}
 }

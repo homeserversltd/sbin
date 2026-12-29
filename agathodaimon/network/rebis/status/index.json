@@ -2,9 +2,9 @@
   "children": [],
   "hand": "envelope",
   "sclerite": {
-    "name": "all",
+    "name": "rebis",
     "features": {
-      "all": {
+      "rebis": {
         "band": true,
         "verbs": [],
         "routes": [],

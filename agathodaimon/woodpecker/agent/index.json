@@ -2,5 +2,5 @@
   "hand": "envelope",
   "children": [],
   "mutation_allowed": "seat",
-  "sclerite": {"name": "woodpecker", "features": {"woodpecker": {"band": true, "verbs": [["woodpecker", "agent"]], "routes": ["/api/v1/woodpecker/agent"]}}}
+  "sclerite": {"name": "woodpecker-agent", "features": {"woodpecker-agent": {"band": true, "verbs": [["woodpecker", "agent"]], "routes": ["/api/v1/woodpecker/agent"]}}}
 }
