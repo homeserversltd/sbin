@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 
-from agathodaimon import _envelope
+from agathodaimon._envelope import _pin_bearing_exousia, _redact_declared
 from agathodaimon._seat import dump_intent_projection
 
 
@@ -235,16 +235,22 @@ def _walk_chord_inner(
     payload = envelope.get("payload")
     dry_run = isinstance(payload, dict) and payload.get("dry-run") is True
 
-    from agathodaimon._envelope import _pin_bearing_exousia, _redact_declared, _redact_pin_carriers
-    echoed = _envelope.echo_undeclared(envelope)
-    request = json.dumps(_redact_declared(_redact_pin_carriers(echoed), runtime.secret_names), separators=(",", ":"))
+    could_change_to = None
 
-    def preflight_refusal(reason, **extra):
-        if not dry_run:
+    def chord_receipt(ok, signal, failed, *, executed=False):
+        return {"schema": "caduceus.chord.receipt.v1", "ok": ok, "routine_id": routine_id,
+                "stages": rows, "failedStage": failed, "firstMissingSignal": signal,
+                "observed": {"routine_id": routine_id, "stageCount": len(rows)} if executed else None,
+                "could_change_to": could_change_to,
+                "attempt": {"attempted": bool(rows),
+                            "stages": [{"stage_id": row["stage_id"], "outcome": row["outcome"]}
+                                       for row in rows]},
+                "final_receipt": {"ok": ok, "firstMissingSignal": signal, "failedStage": failed}}
+
+    def preflight_refusal(reason, *, log_deed=True, **extra):
+        if log_deed and not dry_run:
             _chord_deed(routine_id, [], False, False, reason, started)
-        print(json.dumps({"schema": "caduceus.chord.receipt.v1", "ok": False, "routine_id": routine_id,
-                          "request": request, "stages": [], "failedStage": None,
-                          "firstMissingSignal": reason, **extra}))
+        print(json.dumps({**chord_receipt(False, reason, None), **extra}))
         return 1
 
     if _pin_bearing_exousia(envelope):
@@ -258,17 +264,28 @@ def _walk_chord_inner(
                                                if name in _CHORD_PART_NAMES})
         serve, rescue, final = _validate_chord(declaration, runtime)
         ring = declaration.get("ouroboros")
-        payload_seat = seat.get("payload") if seat is not None else None
-        required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
-        # Required is a presence check, including for nullable values.
-        if isinstance(required, list):
-            for key in required:
-                if not isinstance(payload, dict) or key not in payload:
-                    return preflight_refusal("caduceus-one-name-required-field-missing",
-                                             firstMissingField=key, observed={"missing_field": key})
     except (OSError, ValueError, _ChordError) as exc:
         reason = str(exc) if isinstance(exc, _ChordError) else "chord-stage-invalid"
         return preflight_refusal(reason)
+
+    phases = [("serve", serve), ("rescue", rescue), ("finally", final)]
+    if ring is not None:
+        def ring_stage(sid, settle, deadline):
+            return {"stage_id": sid, "snake": ring["observe"],
+                    "arguments": {**ring.get("arguments", {}), "settle": settle}, "deadline_seconds": deadline}
+        phases = [("observe", [ring_stage("observe", False, ring["deadline_seconds"])]),
+                  ("serve", serve), ("rescue", rescue),
+                  ("reobserve", [ring_stage("reobserve", True, ring["reobserve_deadline_seconds"])]),
+                  ("finally", final)]
+    could_change_to = {"stages": [stage["stage_id"] for _, stages in phases for stage in stages]}
+
+    payload_seat = seat.get("payload") if seat is not None else None
+    required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
+    # Required is a presence check, including for nullable values.
+    if isinstance(required, list):
+        for key in required:
+            if not isinstance(payload, dict) or key not in payload:
+                return preflight_refusal("caduceus-one-name-required-field-missing", firstMissingField=key)
     if isinstance(payload, dict) and "dry-run" in payload:
         ring_stages = ([{"stage_id": "observe", "snake": ring["observe"]}] if ring is not None else [])
         for stage in ring_stages + serve + rescue + final:
@@ -280,10 +297,7 @@ def _walk_chord_inner(
             seat = runtime.intent_seat(target.parent) if target is not None else None
             reason = ("agathodaimon-dry-run-undeclared" if runtime.boolean_word(seat, "dry-run") is True
                       else "chord-dry-run-undeclared-stage")
-            print(json.dumps({"schema": "caduceus.chord.receipt.v1", "ok": False, "routine_id": routine_id,
-                              "request": request, "stages": [], "failedStage": None,
-                              "firstMissingSignal": reason, "firstMissingField": stage["stage_id"]}))
-            return 1
+            return preflight_refusal(reason, log_deed=False, firstMissingField=stage["stage_id"])
     blocked = False
     settled_by = None
     last_executed = None
@@ -303,15 +317,6 @@ def _walk_chord_inner(
         if previous_phase == "serve" or (ring is not None and previous_phase == "observe"):
             blocked = True
 
-    phases = [("serve", serve), ("rescue", rescue), ("finally", final)]
-    if ring is not None:
-        def ring_stage(sid, settle, deadline):
-            return {"stage_id": sid, "snake": ring["observe"],
-                    "arguments": {**ring.get("arguments", {}), "settle": settle}, "deadline_seconds": deadline}
-        phases = [("observe", [ring_stage("observe", False, ring["deadline_seconds"])]),
-                  ("serve", serve), ("rescue", rescue),
-                  ("reobserve", [ring_stage("reobserve", True, ring["reobserve_deadline_seconds"])]),
-                  ("finally", final)]
     for phase, stages in phases:
         for stage in stages:
             consume_between_stages()
@@ -466,8 +471,7 @@ def _walk_chord_inner(
         if isinstance(row["receipt"], dict):
             row["receipt"] = _redact_declared({key: value for key, value in row["receipt"].items()
                                                if key not in {"raw_envelope", "envelope"}}, runtime.secret_names)
-    answer = {"schema": "caduceus.chord.receipt.v1", "ok": ok, "routine_id": routine_id,
-              "request": request, "stages": rows, "failedStage": failed, "firstMissingSignal": signal}
+    answer = chord_receipt(ok, signal, failed, executed=True)
     if change_known or changed:
         answer["changed"] = changed
     if settled_by is not None:
