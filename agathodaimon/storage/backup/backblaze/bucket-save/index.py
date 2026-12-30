@@ -1,3 +1,4 @@
+"""Save a Backblaze bucket's backup items and Forgejo manager settings."""
 from agathodaimon.storage.backup.backblaze.shared import main_for
 from agathodaimon.storage.backup.backblaze._store import valid_items, normalize_skips, fail
 

@@ -1,3 +1,4 @@
+"""Show the planned Debian package changes without applying them."""
 from agathodaimon.settings.packages._common import main as _main
 
 

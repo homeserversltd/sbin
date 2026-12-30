@@ -1,4 +1,5 @@
 {
+  "description": "Swap the primary and backup NAS disk roles and verify both attachments.",
   "children": [],
   "sclerite": {
     "name": "nas",

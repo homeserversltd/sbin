@@ -22,3 +22,11 @@ def main(argv=None):
         return 2
     LinkerTUI(start_dir=arguments.start_dir).run()
     return 0
+
+
+CLI_HELP = {
+    "invocation_mode": "argv",
+    "usage": "agathodaimon linker tui [START_DIR]",
+    "argv": ["[START_DIR]"],
+    "requires": ["terminal"],
+}

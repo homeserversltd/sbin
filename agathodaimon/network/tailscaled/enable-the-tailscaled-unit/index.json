@@ -1,4 +1,5 @@
 {
+  "description": "Enable the Tailscale systemd unit.",
   "children": [],
   "hand": "envelope",
   "mutation_allowed": "seat",

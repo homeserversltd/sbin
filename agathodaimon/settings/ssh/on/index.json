@@ -1,4 +1,5 @@
 {
+  "description": "Enable SSH exposure, start the SSH unit, and verify the resulting state.",
   "children": [],
   "mutation_allowed": "seat",
   "sclerite": {

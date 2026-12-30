@@ -1,3 +1,4 @@
+"""Read the IPv4 default gateway from the kernel route table."""
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
 import socket

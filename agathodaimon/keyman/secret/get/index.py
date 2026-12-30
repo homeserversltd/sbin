@@ -56,3 +56,11 @@ def main(argv=None):
             wipe_bytes(secret)
     print("keyman-secret-" + signal, file=sys.stderr)
     return 1
+
+
+CLI_HELP = {
+    "invocation_mode": "argv",
+    "usage": "agathodaimon keyman secret get NAME",
+    "argv": ["NAME"],
+    "requires": ["local root", "registered user-managed key"],
+}

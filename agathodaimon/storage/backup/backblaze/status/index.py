@@ -1,3 +1,4 @@
+"""Report backup status for configured Backblaze buckets."""
 from agathodaimon.storage.backup.backblaze.shared import main_for
 from agathodaimon.storage.backup.backblaze._store import rows, bucket_name
 from agathodaimon.storage.backup.backblaze._units import unit_status, unit_running

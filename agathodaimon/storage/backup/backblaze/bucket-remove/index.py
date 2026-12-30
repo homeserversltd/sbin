@@ -1,3 +1,4 @@
+"""Remove a Backblaze bucket from the local backup configuration."""
 from agathodaimon.storage.backup.backblaze.shared import main_for
 from agathodaimon.storage.backup.backblaze._store import rows
 from agathodaimon.storage.backup.backblaze._units import release_result

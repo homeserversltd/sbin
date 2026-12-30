@@ -1,4 +1,5 @@
 {
+  "description": "Start Transmission with its VPN hold in place and verify that it is up.",
   "children": [],
   "sclerite": {
     "name": "transmission",

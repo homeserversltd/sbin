@@ -1,3 +1,4 @@
+"""List Restic snapshots for one or all configured Backblaze buckets."""
 import subprocess
 
 from agathodaimon.storage.backup.backblaze.shared import main_for

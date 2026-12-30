@@ -1,3 +1,4 @@
+"""Check whether the stored credentials can authorize the configured Backblaze bucket."""
 from agathodaimon.storage.backup.backblaze.shared import main_for
 from agathodaimon.storage.backup.backblaze._store import row_for, fail
 from agathodaimon.storage.backup.backblaze._keyman import credentials, authorize

@@ -75,21 +75,31 @@ class _IntentNumber:
     literal: str
 
 
-def dump_intent_projection(value: Any, *, separators: tuple[str, str] = (", ", ": ")) -> str:
+def dump_intent_projection(value: Any, *, separators: tuple[str, str] | None = None,
+                           indent: int | None = None) -> str:
     """Render projected help without narrowing Caduceus's arbitrary-precision numbers."""
+    if separators is None:
+        separators = ("," if indent is not None else ", ", ": ")
     item_sep, key_sep = separators
+    padding = " " * (indent or 0)
 
-    def encode(item: Any) -> str:
+    def container(left: str, right: str, parts: list[str], depth: int) -> str:
+        if indent is None or not parts:
+            return left + item_sep.join(parts) + right
+        prefix = "\n" + padding * (depth + 1)
+        return left + prefix + (item_sep + prefix).join(parts) + "\n" + padding * depth + right
+
+    def encode(item: Any, depth: int) -> str:
         if isinstance(item, _IntentNumber):
             return item.literal
         if isinstance(item, dict):
-            return "{" + item_sep.join(json.dumps(key) + key_sep + encode(child)
-                                       for key, child in item.items()) + "}"
+            return container("{", "}", [json.dumps(key) + key_sep + encode(child, depth + 1)
+                                        for key, child in item.items()], depth)
         if isinstance(item, list):
-            return "[" + item_sep.join(encode(child) for child in item) + "]"
+            return container("[", "]", [encode(child, depth + 1) for child in item], depth)
         return json.dumps(item)
 
-    return encode(value)
+    return encode(value, 0)
 
 
 def _invalid_json_constant(value: str) -> None:

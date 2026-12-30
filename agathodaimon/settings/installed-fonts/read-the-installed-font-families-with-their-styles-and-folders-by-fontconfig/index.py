@@ -1,3 +1,4 @@
+"""List installed font families, styles, and folders reported by Fontconfig."""
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
 import os

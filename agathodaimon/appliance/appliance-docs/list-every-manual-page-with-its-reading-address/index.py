@@ -1,3 +1,4 @@
+"""List the current appliance profile's manual pages and their reading addresses."""
 import heapq
 import json
 import os

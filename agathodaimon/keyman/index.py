@@ -22,3 +22,11 @@ def main(argv=None):
                       "firstMissingSignal": "none", "noun": "keyman", "verbs": verbs,
                       "mutationPerformed": False}, separators=(",", ":")))
     return 0
+
+
+CLI_HELP = {
+    "invocation_mode": "argv",
+    "usage": "agathodaimon keyman --help",
+    "argv": [],
+    "requires": [],
+}

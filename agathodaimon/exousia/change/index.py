@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Verify the current admin PIN and replace it with a new PIN."""
 import json
 import sys
 

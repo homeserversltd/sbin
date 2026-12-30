@@ -1,3 +1,4 @@
+"""Place a spooled upload at its destination under the NAS root."""
 from __future__ import annotations
 
 import json

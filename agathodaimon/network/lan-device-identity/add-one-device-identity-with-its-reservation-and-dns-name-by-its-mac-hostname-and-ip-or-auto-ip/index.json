@@ -1,4 +1,5 @@
 {
+  "description": "Add a LAN device's DHCP reservation and DNS name using a supplied or automatically selected IP address.",
   "children": [],
   "mutation_allowed": "seat",
   "sclerite": {

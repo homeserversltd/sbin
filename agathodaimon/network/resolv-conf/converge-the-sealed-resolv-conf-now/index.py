@@ -1,3 +1,4 @@
+"""Bring resolv.conf into agreement with the sealed resolver configuration."""
 from importlib import import_module
 
 _common = import_module("agathodaimon.network.resolv-conf._common")

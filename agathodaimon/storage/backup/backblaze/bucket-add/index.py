@@ -1,3 +1,4 @@
+"""Register a Backblaze bucket after validating its credentials."""
 from agathodaimon.storage.backup.backblaze.shared import main_for
 from agathodaimon.storage.backup.backblaze._store import fail, rows, keyman_service, valid_bucket
 from agathodaimon.storage.backup.backblaze._keyman import authorize, seed

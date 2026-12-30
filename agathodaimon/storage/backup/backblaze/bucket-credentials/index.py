@@ -1,3 +1,4 @@
+"""Validate and replace the credentials for a registered Backblaze bucket."""
 from agathodaimon.storage.backup.backblaze.shared import main_for
 from importlib import import_module
 

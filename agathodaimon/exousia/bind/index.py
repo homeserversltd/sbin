@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Bind the appliance credentials through the Exousia credential library."""
 import sys
 
 from agathodaimon.exousia._common import run

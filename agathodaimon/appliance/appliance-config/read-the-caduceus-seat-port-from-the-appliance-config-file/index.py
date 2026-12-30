@@ -1,3 +1,4 @@
+"""Read the Caduceus seat port from the appliance configuration."""
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
 import os

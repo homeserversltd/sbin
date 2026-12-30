@@ -1,4 +1,5 @@
 {
+  "description": "Disable SSH exposure, stop the SSH unit, and verify the resulting state.",
   "children": [],
   "mutation_allowed": "seat",
   "sclerite": {

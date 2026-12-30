@@ -1,3 +1,4 @@
+"""Collect the hardware and software facts shown on the appliance About page."""
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
 import os

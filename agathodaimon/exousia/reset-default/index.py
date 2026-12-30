@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Reset the appliance admin PIN to its provisioned default."""
 import json
 import re
 import sys

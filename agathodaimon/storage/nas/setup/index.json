@@ -1,4 +1,5 @@
 {
+  "description": "Plan, encrypt, format, and attach a disk for its selected NAS role.",
   "children": ["plan", "key-create", "format", "seat", "rollback", "prefire"],
   "sclerite": {
     "name": "nas",

@@ -185,6 +185,19 @@ def _help_source(tree: ast.Module) -> ast.Module:
     return tree
 
 
+def _static_cli_help(tree: ast.Module) -> dict:
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "CLI_HELP" for target in node.targets
+        ) and isinstance(node.value, ast.Dict):
+            try:
+                value = ast.literal_eval(node.value)
+            except (TypeError, ValueError, SyntaxError):
+                continue
+            return {key: value[key] for key in ("invocation_mode", "usage", "argv", "requires") if key in value}
+    return {}
+
+
 def _help_result(path: Path) -> dict:
     declaration = _index(path)
     seat = _intent_seat(path)
@@ -192,9 +205,12 @@ def _help_result(path: Path) -> dict:
     kind = "chord" if _is_chord(path, declaration, seat) else "stop"
     doc = ""
     fields = []
+    cli_help = {}
     if source.is_file():
         tree = ast.parse(source.read_text(encoding="utf-8"))
         doc = (ast.get_docstring(tree) or "").split("\n\n", 1)[0]
+        if seat is None:
+            cli_help = _static_cli_help(tree)
         for node in (ast.walk(_help_source(tree)) if seat is None else ()):
             if not isinstance(node, ast.Call):
                 continue
@@ -221,6 +237,8 @@ def _help_result(path: Path) -> dict:
                    (node.targets if isinstance(node, ast.Assign) else [node.target]))
                for node in tree.body):
             kind = "fused"
+    if kind == "chord" and not doc:
+        doc = declaration.get("description") or (seat.get("description") if seat is not None else "") or ""
     result = {"schema": "agathodaimon.cli.help.v1", "path": path.relative_to(ROOT).as_posix(),
               "kind": kind, "description": doc, "ok": True, "mutationPerformed": False,
               "payload_fields": [{"name": name,
@@ -250,13 +268,16 @@ def _help_result(path: Path) -> dict:
             extra = None
         if isinstance(extra, dict):
             result.update(extra)
+    if declaration.get("sclerite", {}).get("features") == {}:
+        result["crossing"] = False
+    result.update(cli_help)
     return result
 
 
 def _help(path: Path) -> None:
     result = _help_result(path)
     encode = dump_intent_projection if "exousia" in result else json.dumps
-    print(encode(result))
+    print(encode(result, indent=2))
 
 def _slash_target(raw_path: str) -> Path | None:
     parts = tuple(part for part in raw_path.split("/") if part)
@@ -800,33 +821,62 @@ def _crossing_resolved_target(args: list[str]) -> str | None:
     return resolve_verb_target(ROOT, args)
 
 
-def _lit_children(path: Path) -> list[str]:
-    """Project callable forks, using the static report for help when available."""
+def _lit_targets(*, include_local_cli: bool) -> set[tuple[str, ...]]:
+    """Find discovery targets without changing the crossing admission catalogue."""
     profile, profile_ok = _profile_for_crossing()
     publication = _crossing_publication(profile) if profile_ok else None
+    targets = set()
+    if publication is not None:
+        bands, verbs, _, _, _ = publication
+        candidates = bands | {_crossing_resolved_target(list(pair)) for pair in verbs}
+        targets.update(tuple(target.split("/")) for target in candidates
+                       if target and _slash_target(target) is not None)
+
+    active = set()
+    if include_local_cli and profile_ok:
+        try:
+            active = _resolve_profile(profile, _load_feature_tree())
+        except (OSError, ValueError):
+            pass
+
+    def collect(path: Path, parts: tuple[str, ...]) -> None:
+        declaration = _index(path)
+        children = declaration.get("children", [])
+        sclerite = declaration.get("sclerite", {})
+        if parts and sclerite.get("features") == {}:
+            # Local noun shims have help, not an act; they light through their descendants.
+            if not children and sclerite.get("name") in active and (path / "index.py").is_file():
+                targets.add(parts)
+        elif parts and publication is None and ((path / "index.py").is_file() or _is_chord(path, declaration)):
+            targets.add(parts)
+        for child in children:
+            if child != "lib" and _CROSSING_PART.fullmatch(child):
+                collect(path / child, (*parts, child))
+
+    if active or publication is None:
+        collect(ROOT, ())
+    return targets
+
+
+def _target_children(path: Path, targets: set[tuple[str, ...]]) -> list[str]:
     prefix = path.relative_to(ROOT).parts
-    if publication is None:
-        if prefix[:1] == ("lib",):
-            return []
+    return [child for child in _children(path) if child != "lib" and any(
+        target[:len(prefix) + 1] == (*prefix, child) for target in targets
+    )]
 
-        def leads_to_callable(candidate: Path) -> bool:
-            if _slash_target(candidate.relative_to(ROOT).as_posix()) is not None:
-                return True
-            return any(leads_to_callable(candidate / child) for child in _children(candidate)
-                       if _CROSSING_PART.fullmatch(child))
 
-        return [child for child in _children(path) if child != "lib"
-                and _CROSSING_PART.fullmatch(child) and leads_to_callable(path / child)]
-    bands, verbs, _, _, _ = publication
-    targets = {band for band in bands if _slash_target(band) is not None}
-    for pair in verbs:
-        target = _crossing_resolved_target(list(pair))
-        if target and _slash_target(target) is not None:
-            targets.add(target)
-    return [child for child in _children(path)
-            if child != "lib" and any(
-                tuple(target.split("/"))[:len(prefix) + 1] == (*prefix, child)
-                for target in targets)]
+def _lit_children(path: Path, *, include_local_cli: bool = True) -> list[str]:
+    return _target_children(path, _lit_targets(include_local_cli=include_local_cli))
+
+
+def _lit_aliases(targets: set[tuple[str, ...]]) -> tuple[dict, dict]:
+    def filtered(aliases: dict) -> dict:
+        return {name: parts for name, parts in aliases.items() if parts and any(
+            target[:len(parts)] == tuple(parts) for target in targets
+        )}
+
+    declaration = _index(ROOT)
+    return filtered(declaration.get("aliases", {})), filtered(declaration.get("service_aliases", {}))
 
 
 def _refuse_crossing(profile: str, requested: str) -> int:
@@ -1205,6 +1255,18 @@ def _trace_operation(target: str | None, remainder: list[str]) -> str:
     return "agathodaimon.staff.cli.operation"
 
 
+def _cli_prog() -> list[str]:
+    source = ROOT / "cli.py"
+    invoked = Path(sys.argv[0]) if sys.argv else source
+    if invoked.name != source.name:
+        try:
+            if invoked.resolve() == source:
+                return [invoked.name]
+        except (OSError, RuntimeError):
+            pass
+    return ["python3", str(source)]
+
+
 def _front_answer(signal: str, step: str, path: Path | None = None,
                   word: str | None = None, observed_extra=None,
                   sensitive: bool = False, **extra) -> None:
@@ -1214,6 +1276,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
     walked = []
     cursor = ROOT
     stopped = word
+    aliases = {}
     try:
         if path is not None:
             cursor = path.parent if path.is_file() else path
@@ -1223,7 +1286,11 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
             walked = list(cursor.relative_to(ROOT).parts)
             if remainder and (not complete or "/" not in request.args[0]):
                 stopped = remainder[0]
-        children = _lit_children(cursor)
+        include_local_cli = step != "crossing" and _crossing_peer.get() is None
+        targets = _lit_targets(include_local_cli=include_local_cli)
+        children = _target_children(cursor, targets)
+        if not walked:
+            aliases, _ = _lit_aliases(targets)
         resolved = (cursor / "index.py").is_file() or _is_chord(cursor)
         help_result = _help_result(cursor) if resolved else {}
         fields = help_result.get("payload_fields")
@@ -1256,7 +1323,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
         option_value = False
     nearest = None
     if isinstance(stopped, str):
-        matches = difflib.get_close_matches(stopped, children, n=1)
+        matches = difflib.get_close_matches(stopped, [*children, *aliases], n=1)
         nearest = matches[0] if matches else None
     noun = "/".join(walked[:-1] if resolved and len(walked) > 1 else walked)
     verb = walked[-1] if resolved and len(walked) > 1 else ""
@@ -1271,12 +1338,14 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
               "stop": {"noun": noun, "verb": verb}, "observed": observed,
               "could_change_to": choices, "attempt": {"attempted": False, "step": step},
               "final_receipt": {"ok": False, "firstMissingSignal": signal}}
-    command = "python3 " + shlex.quote(str(ROOT / "cli.py"))
-    result["next_commands"] = [
-        " ".join([command, *(shlex.quote(part) for part in walked), shlex.quote(child), "--help"])
-        for child in children
-    ] or [" ".join([command, *(shlex.quote(part) for part in walked), "--help"])
-          if resolved else command + " --help"]
+    command = _cli_prog()
+    if nearest is not None:
+        result["next_commands"] = [shlex.join([*command, *walked, nearest, "--help"]),
+                                   shlex.join([*command, *walked, "--help"])]
+    else:
+        result["next_commands"] = [shlex.join([*command, *walked, child, "--help"]) for child in children]
+        if not result["next_commands"]:
+            result["next_commands"] = [shlex.join([*command, *(walked if resolved else []), "--help"])]
     result.update(extra)
     if request.seat is not None:
         result["seat"] = request.seat
@@ -1566,11 +1635,12 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
 def _chord_part_names_drift(seat):
     if not isinstance(seat, dict):
         return None
-    names = set()
-    for key in ("required", "optional"):
-        values = seat.get(key)
-        if isinstance(values, list):
-            names.update(value for value in values if isinstance(value, str))
+    fields = seat.get("fields")
+    if isinstance(fields, dict):
+        names = set(fields)
+    else:
+        names = {value for key in ("required", "optional")
+                 if isinstance(values := seat.get(key), list) for value in values if isinstance(value, str)}
     if names == _chord._CHORD_PART_NAMES:
         return None
     return {"seat_only": sorted(names - _chord._CHORD_PART_NAMES),
@@ -1588,7 +1658,7 @@ def _slash_options_next(args: list[str]) -> list[str]:
     parts = args[0].split("/")
     if not all(_CROSSING_PART.fullmatch(part) for part in parts):
         parts = []
-    command = ["python3", str(ROOT / "cli.py"), *parts]
+    command = [*_cli_prog(), *parts]
     if not parts:
         return [shlex.join([*command, "--help"])]
     seat = _intent_seat(ROOT.joinpath(*parts))
@@ -1692,8 +1762,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
     if wrapped_argv_pin or _argv_envelope_has_pin(args):
         return _refuse_administrative("exousia-pin-required")
     if not args or args == ["--help"]:
-        census = {"folder": str(folder),
-                  "loaded": [{"id": seat_id, "schema_version": seat["schema_version"]}
+        census = {"loaded": [{"id": seat_id, "schema_version": seat["schema_version"]}
                              for seat_id, seat in seats.items() if seat["state"] == "loaded"],
                   "absent": [seat_id for seat_id, seat in seats.items() if seat["state"] == "absent"]}
         drift = _chord_part_names_drift(seats.get("caduceus.chord.v1", {}).get("seat"))
@@ -1701,12 +1770,16 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             for entry in census["loaded"]:
                 if entry["id"] == "caduceus.chord.v1":
                     entry["drift"] = drift
-        result = {"schema":"agathodaimon.cli.spine.v1","nouns":_lit_children(ROOT),"seats":census}
+        targets = _lit_targets(include_local_cli=True)
+        aliases, service_aliases = _lit_aliases(targets)
+        result = {"schema": "agathodaimon.cli.spine.v1", "front_door": "caduceus",
+                  "nouns": _target_children(ROOT, targets), "aliases": aliases,
+                  "service_aliases": service_aliases, "seats": census}
         loaded = intents[0] if intents is not None else {}
         result["intents"] = {"loaded_count": len(loaded)}
         if intents is not None and intents[1]:
             result["intents"]["invalid"] = intents[1]
-        print(json.dumps(result, separators=(",", ":"))); return 0
+        print(json.dumps(result, indent=2) if args else json.dumps(result, separators=(",", ":"))); return 0
     if args == ["--version"]:
         print(_shelf_version()); return 0
     if slash_help:
@@ -1719,12 +1792,12 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             path /= part
         children = _lit_children(path)
         if not (path / "index.py").is_file() and not _is_chord(path):
-            print(json.dumps({"noun": " ".join(parts), "verbs": children})); return 0
+            print(json.dumps({"noun": " ".join(parts), "verbs": children}, indent=2)); return 0
         result = _help_result(path)
         if children:
             result["verbs"] = children
         encode = dump_intent_projection if "exousia" in result else json.dumps
-        print(encode(result)); return 0
+        print(encode(result, indent=2)); return 0
     if slash and len(args) == 1:
         stream_target = _slash_target(args[0])
         if (stream_target is not None and stream_target.is_file()
@@ -1817,11 +1890,15 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         return 2
     path = ROOT / cli_target
     declared_children = _children(path)
-    children=_lit_children(path); has_index=(path/"index.py").is_file()
+    has_index = (path / "index.py").is_file()
     chord = not has_index and _is_chord(path)
     if not has_index and not chord:
+        def noun_help() -> int:
+            print(json.dumps({"noun": " ".join(path.relative_to(ROOT).parts),
+                              "verbs": _lit_children(path)}, indent=2))
+            return 0
         if remainder == ["--help"]:
-            print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
+            return noun_help()
         if not remainder:
             try:
                 _capture_piped_envelope(parse=False)
@@ -1830,12 +1907,12 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
                 return 2
         if remainder or (isinstance(sys.stdin, _EnvelopeStdin) and sys.stdin.getvalue()):
             _front_answer("agathodaimon-noun-has-no-act", "walk-noun", path, remainder[0] if remainder else None); return 2
-        print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
+        return noun_help()
     if not chord and remainder == ["--help"] and declared_children:
         result = _help_result(path)
-        result["verbs"] = children
+        result["verbs"] = _lit_children(path)
         encode = dump_intent_projection if "exousia" in result else json.dumps
-        print(encode(result))
+        print(encode(result, indent=2))
         return 0
     if remainder == ["--help"]: _help(path); return 0
     try:

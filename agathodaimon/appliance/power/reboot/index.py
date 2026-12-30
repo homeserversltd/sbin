@@ -1,3 +1,4 @@
+"""Schedule an appliance reboot."""
 from agathodaimon.appliance.power._schedule import main as schedule_power
 
 
