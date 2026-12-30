@@ -6,21 +6,11 @@
     "features": {
       "all": {
         "band": true,
-        "verbs": [
-          [
-            "service",
-            "reload"
-          ]
-        ],
+        "verbs": [],
         "routes": [],
         "administrative": {
           "band": true,
-          "verbs": [
-            [
-              "service",
-              "reload"
-            ]
-          ],
+          "verbs": [],
           "routes": []
         }
       },

@@ -6,7 +6,7 @@
     "features": {
       "drive": {
         "band": true,
-        "verbs": [["shares", "converge"]],
+        "verbs": [],
         "routes": ["/api/v1/storage/shares/converge"],
         "administrative": {
           "band": true,

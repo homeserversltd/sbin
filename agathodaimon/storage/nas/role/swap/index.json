@@ -5,9 +5,9 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [["role", "swap"]],
+        "verbs": [],
         "routes": ["/api/v1/storage/nas/role/swap"],
-        "administrative": {"band": true, "verbs": [["role", "swap"]], "routes": ["/api/v1/storage/nas/role/swap"]}
+        "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/nas/role/swap"]}
       }
     }
   }

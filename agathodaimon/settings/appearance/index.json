@@ -5,23 +5,13 @@
     "features": {
       "desktop": {
         "band": false,
-        "verbs": [
-          [
-            "settings",
-            "appearance"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/settings/appearance"
         ],
         "administrative": {
           "band": false,
-          "verbs": [
-            [
-              "settings",
-              "appearance"
-            ]
-          ],
+          "verbs": [],
           "routes": [
             "/api/v1/settings/appearance"
           ]

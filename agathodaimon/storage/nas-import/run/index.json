@@ -6,7 +6,7 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [["nas-import", "run"]],
+        "verbs": [],
         "routes": ["/api/v1/storage/nas-import/run"],
         "administrative": {
           "band": true,

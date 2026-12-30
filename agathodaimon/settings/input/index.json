@@ -5,12 +5,7 @@
     "features": {
       "desktop": {
         "band": false,
-        "verbs": [
-          [
-            "settings",
-            "input"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/settings/input"
         ],

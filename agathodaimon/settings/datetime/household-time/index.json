@@ -10,12 +10,7 @@
     "features": {
       "all": {
         "band": false,
-        "verbs": [
-          [
-            "time",
-            "household-time"
-          ]
-        ],
+        "verbs": [],
         "routes": [],
         "administrative": {
           "band": false,

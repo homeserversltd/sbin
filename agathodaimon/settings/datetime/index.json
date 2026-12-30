@@ -10,23 +10,13 @@
     "features": {
       "settings": {
         "band": false,
-        "verbs": [
-          [
-            "settings",
-            "datetime"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/settings/datetime"
         ],
         "administrative": {
           "band": false,
-          "verbs": [
-            [
-              "settings",
-              "datetime"
-            ]
-          ],
+          "verbs": [],
           "routes": [
             "/api/v1/settings/datetime"
           ]

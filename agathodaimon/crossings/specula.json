@@ -337,14 +337,6 @@
       "restart"
     ],
     [
-      "drive",
-      "add"
-    ],
-    [
-      "drive",
-      "remove"
-    ],
-    [
       "exousia",
       "bind"
     ],
@@ -415,18 +407,6 @@
     [
       "forgejo",
       "skip-check"
-    ],
-    [
-      "kanban",
-      "beat"
-    ],
-    [
-      "key",
-      "probe"
-    ],
-    [
-      "key",
-      "rekey"
     ],
     [
       "keyman",
@@ -513,18 +493,6 @@
       "setup"
     ],
     [
-      "nas-import",
-      "run"
-    ],
-    [
-      "nas-sync",
-      "hold"
-    ],
-    [
-      "nas-sync",
-      "release"
-    ],
-    [
       "network",
       "linker"
     ],
@@ -535,106 +503,6 @@
     [
       "notify",
       "post"
-    ],
-    [
-      "partlabel",
-      "assign"
-    ],
-    [
-      "role",
-      "observe"
-    ],
-    [
-      "role",
-      "swap"
-    ],
-    [
-      "schedule",
-      "disable"
-    ],
-    [
-      "service",
-      "disable"
-    ],
-    [
-      "service",
-      "enable"
-    ],
-    [
-      "service",
-      "reload"
-    ],
-    [
-      "service",
-      "restart"
-    ],
-    [
-      "service",
-      "start"
-    ],
-    [
-      "service",
-      "status"
-    ],
-    [
-      "service",
-      "stop"
-    ],
-    [
-      "settings",
-      "appearance"
-    ],
-    [
-      "settings",
-      "datetime"
-    ],
-    [
-      "settings",
-      "default-apps"
-    ],
-    [
-      "settings",
-      "display"
-    ],
-    [
-      "settings",
-      "energy"
-    ],
-    [
-      "settings",
-      "input"
-    ],
-    [
-      "settings",
-      "keyboard"
-    ],
-    [
-      "settings",
-      "notifications"
-    ],
-    [
-      "settings",
-      "region"
-    ],
-    [
-      "settings",
-      "samba"
-    ],
-    [
-      "settings",
-      "shortcuts"
-    ],
-    [
-      "settings",
-      "sound"
-    ],
-    [
-      "settings",
-      "ssh"
-    ],
-    [
-      "shares",
-      "converge"
     ],
     [
       "thyrsus",
@@ -655,10 +523,6 @@
     [
       "thyrsus",
       "propose"
-    ],
-    [
-      "time",
-      "household-time"
     ],
     [
       "transmission",
@@ -711,22 +575,6 @@
     [
       "upload",
       "ingress"
-    ],
-    [
-      "vpn",
-      "configured"
-    ],
-    [
-      "vpn",
-      "release-trip"
-    ],
-    [
-      "vpn",
-      "resolve"
-    ],
-    [
-      "vpn",
-      "rollback-stop"
     ],
     [
       "woodpecker",
@@ -1090,10 +938,7 @@
       "storage/shares/converge",
       "storage/vault/policy/read",
       "storage/vault/policy/write",
-      "thyrsus/admit",
       "thyrsus/forge-token",
-      "thyrsus/new-tab",
-      "thyrsus/propose",
       "transmission/down",
       "transmission/keys",
       "transmission/onness",
@@ -1103,7 +948,6 @@
       "transmission/vpn/rollback-stop",
       "woodpecker/agent-token",
       "woodpecker/api-token",
-      "woodpecker/ensure-cartridge",
       "xenos/test-tab"
     ],
     "verbs": [
@@ -1122,14 +966,6 @@
       [
         "forgejo",
         "skip-check"
-      ],
-      [
-        "key",
-        "probe"
-      ],
-      [
-        "key",
-        "rekey"
       ],
       [
         "keyman",
@@ -1160,124 +996,12 @@
         "list"
       ],
       [
-        "nas-sync",
-        "hold"
-      ],
-      [
-        "nas-sync",
-        "release"
-      ],
-      [
-        "partlabel",
-        "assign"
-      ],
-      [
-        "role",
-        "swap"
-      ],
-      [
-        "schedule",
-        "disable"
-      ],
-      [
-        "service",
-        "disable"
-      ],
-      [
-        "service",
-        "enable"
-      ],
-      [
-        "service",
-        "reload"
-      ],
-      [
-        "service",
-        "restart"
-      ],
-      [
-        "service",
-        "start"
-      ],
-      [
-        "service",
-        "status"
-      ],
-      [
-        "service",
-        "stop"
-      ],
-      [
-        "settings",
-        "appearance"
-      ],
-      [
-        "settings",
-        "datetime"
-      ],
-      [
-        "settings",
-        "default-apps"
-      ],
-      [
-        "settings",
-        "display"
-      ],
-      [
-        "settings",
-        "energy"
-      ],
-      [
-        "settings",
-        "keyboard"
-      ],
-      [
-        "settings",
-        "notifications"
-      ],
-      [
-        "settings",
-        "region"
-      ],
-      [
-        "settings",
-        "shortcuts"
-      ],
-      [
-        "settings",
-        "sound"
-      ],
-      [
-        "thyrsus",
-        "admit"
-      ],
-      [
         "thyrsus",
         "forge-token"
       ],
       [
-        "thyrsus",
-        "new-tab"
-      ],
-      [
-        "thyrsus",
-        "propose"
-      ],
-      [
         "transmission",
         "onness"
-      ],
-      [
-        "vpn",
-        "release-trip"
-      ],
-      [
-        "vpn",
-        "resolve"
-      ],
-      [
-        "vpn",
-        "rollback-stop"
       ],
       [
         "woodpecker",
@@ -1286,10 +1010,6 @@
       [
         "woodpecker",
         "api-token"
-      ],
-      [
-        "woodpecker",
-        "ensure-cartridge"
       ]
     ],
     "routes": [
@@ -1365,17 +1085,13 @@
       "/api/v1/storage/nas/setup",
       "/api/v1/storage/shares/converge",
       "/api/v1/storage/vault/auto-decrypt",
-      "/api/v1/thyrsus/admit",
       "/api/v1/thyrsus/forge-token",
-      "/api/v1/thyrsus/new-tab",
-      "/api/v1/thyrsus/propose",
       "/api/v1/transmission/down",
       "/api/v1/transmission/keys/replace",
       "/api/v1/transmission/keys/rotate",
       "/api/v1/transmission/up",
       "/api/v1/woodpecker/agent-token",
       "/api/v1/woodpecker/api-token",
-      "/api/v1/woodpecker/ensure-cartridge",
       "DELETE /api/v1/network/dhcp/reservations/{reservation_id}",
       "DELETE /api/v1/network/firewall/children/{mac}",
       "POST /api/v1/access/pin/mode",

@@ -5,12 +5,7 @@
     "features": {
       "all": {
         "band": false,
-        "verbs": [
-          [
-            "settings",
-            "ssh"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/settings/ssh/status"
         ],

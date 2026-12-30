@@ -5,23 +5,13 @@
     "features": {
       "desktop": {
         "band": false,
-        "verbs": [
-          [
-            "settings",
-            "sound"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/settings/sound"
         ],
         "administrative": {
           "band": false,
-          "verbs": [
-            [
-              "settings",
-              "sound"
-            ]
-          ],
+          "verbs": [],
           "routes": [
             "/api/v1/settings/sound"
           ]

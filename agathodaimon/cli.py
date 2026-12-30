@@ -38,6 +38,8 @@ if STAFF_SITE_PACKAGES.is_dir() and str(STAFF_SITE_PACKAGES) not in sys.path:
     sys.path.append(str(STAFF_SITE_PACKAGES))
 from agathodaimon import _chord, _envelope
 from agathodaimon._chord import _stage_changed as _stage_changed
+from agathodaimon._crossing_target import ALIASES, SERVICE_ALIASES, PART as _CROSSING_PART
+from agathodaimon._crossing_target import children as _children, read_index as _index, resolve_verb_target
 sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.path import bridge_legacy_scratch_root, shelf_version
@@ -64,18 +66,6 @@ _output_limit = ContextVar("staff_output_limit", default=None)
 def _stamp_receipt(receipt, target):
     return stamp_receipt(receipt, target, seat=_request_state.get().seat)
 
-
-ALIASES = {"cert": ("network", "cert"), "vault": ("storage", "vault"), "upload": ("storage", "upload"), "nas": ("storage", "nas"), "backup": ("storage", "backup"), "forgejo": ("storage", "backup", "forgejo"), "time": ("settings", "datetime")}
-SERVICE_ALIASES = {
-    "staff-daemon": ("python", "staff-daemon"),
-    "ssh-exposure": ("settings", "ssh"),
-    "desktop-cache": ("settings", "default-apps", "desktop-cache"),
-}
-
-def _index(path: Path) -> dict:
-    index = path / "index.json"
-    if not index.is_file(): return {}
-    return json.loads(index.read_text(encoding="utf-8"))
 
 _UNSET = object()
 _MAX_PIPED_ENVELOPE_BYTES = 4 * 1024 * 1024
@@ -137,8 +127,6 @@ def _declares_dry_run(path: Path, index: dict) -> bool:
         return False
     seat = _intent_seat(path)
     return seat is None or seat.get("dry-run") is True
-
-def _children(path: Path) -> list[str]: return list(_index(path).get("children", []))
 
 def _load(path: Path):
     rel = path.relative_to(ROOT); safe = "agathodaimon.face_" + "_".join(rel.parts[:-1])
@@ -579,7 +567,6 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
         sys.stdin = original_stdin
 
 _CROSSING_SCHEMA = "appliance.crossings.v1"
-_CROSSING_PART = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 _CROSSING_ROUTE_SEGMENT = r"(?:[a-z0-9][a-z0-9_.-]*|:[a-z][a-z0-9_]*)"
 _CROSSING_API_ROUTE = re.compile(
     rf"^/api/v1/{_CROSSING_ROUTE_SEGMENT}(?:/{_CROSSING_ROUTE_SEGMENT})*$"
@@ -773,24 +760,7 @@ def _crossing_request(args: list[str]) -> tuple[str, str | tuple[str, str] | Non
 
 def _crossing_resolved_target(args: list[str]) -> str | None:
     """Resolve a legacy noun-verb pair through the same declared aliases as main."""
-    if len(args) != 2 or not all(_CROSSING_PART.fullmatch(part) for part in args):
-        return None
-    service_alias = args[0] == "service" and args[1] in SERVICE_ALIASES
-    alias = SERVICE_ALIASES[args[1]] if service_alias else ALIASES.get(args[0], (args[0],))
-    remainder = [] if service_alias else args[1:]
-    path = ROOT
-    try:
-        for part in alias:
-            if part not in _children(path):
-                return None
-            path /= part
-        while remainder and remainder[0] in _children(path):
-            path /= remainder.pop(0)
-    except (ValueError, OSError, json.JSONDecodeError):
-        return None
-    if remainder:
-        return None
-    return path.relative_to(ROOT).as_posix()
+    return resolve_verb_target(ROOT, args)
 
 
 def _lit_children(path: Path) -> list[str]:

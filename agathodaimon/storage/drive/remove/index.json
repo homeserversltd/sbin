@@ -7,7 +7,7 @@
     "features": {
       "drive": {
         "band": true,
-        "verbs": [["drive", "remove"]],
+        "verbs": [],
         "routes": ["/api/v1/storage/drive/remove"],
         "administrative": {
           "band": true,

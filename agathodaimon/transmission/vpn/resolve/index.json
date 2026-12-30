@@ -3,7 +3,7 @@
   "children": [],
   "mutation_allowed": "seat",
   "sclerite": {"name": "transmission", "features": {"transmission": {
-    "band": true, "verbs": [["vpn", "resolve"]], "routes": [],
-    "administrative": {"band": true, "verbs": [["vpn", "resolve"]], "routes": []}
+    "band": true, "verbs": [], "routes": [],
+    "administrative": {"band": true, "verbs": [], "routes": []}
   }}}
 }

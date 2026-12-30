@@ -2,7 +2,7 @@
   "hand": "envelope",
   "children": [],
   "sclerite": {"name": "transmission", "features": {"transmission": {
-    "band": true, "verbs": [["vpn", "rollback-stop"]], "routes": [],
-    "administrative": {"band": true, "verbs": [["vpn", "rollback-stop"]], "routes": []}
+    "band": true, "verbs": [], "routes": [],
+    "administrative": {"band": true, "verbs": [], "routes": []}
   }}}
 }

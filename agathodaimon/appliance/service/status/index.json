@@ -7,21 +7,11 @@
     "features": {
       "all": {
         "band": true,
-        "verbs": [
-          [
-            "service",
-            "status"
-          ]
-        ],
+        "verbs": [],
         "routes": [],
         "administrative": {
           "band": true,
-          "verbs": [
-            [
-              "service",
-              "status"
-            ]
-          ],
+          "verbs": [],
           "routes": []
         }
       },

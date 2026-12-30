@@ -10,23 +10,13 @@
     "features": {
       "desktop": {
         "band": false,
-        "verbs": [
-          [
-            "settings",
-            "default-apps"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/settings/default-apps"
         ],
         "administrative": {
           "band": false,
-          "verbs": [
-            [
-              "settings",
-              "default-apps"
-            ]
-          ],
+          "verbs": [],
           "routes": [
             "/api/v1/settings/default-apps"
           ]

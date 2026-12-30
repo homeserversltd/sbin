@@ -6,7 +6,7 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [["role", "observe"]],
+        "verbs": [],
         "routes": ["/api/v1/storage/nas/role/observe"],
         "administrative": {"band": false, "verbs": [], "routes": []}
       }

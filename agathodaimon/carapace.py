@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Any, Mapping
 
 ROOT = Path(__file__).resolve().parent
+if __package__ in (None, "") and str(ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(ROOT.parent))
+
+from agathodaimon._crossing_target import PART, resolve_verb_target
+
 FEATURES_PATH = ROOT / "sclerites.json"
 DEFCONFIG_DIR = ROOT / "defconfigs"
 CROSSINGS_DIR = ROOT / "crossings"
@@ -29,7 +34,6 @@ def normalize_profile(profile: Any) -> Any:
 
 
 CROSSING_SCHEMA = "appliance.crossings.v1"
-PART = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 ROUTE_SEGMENT = r"(?:[a-z0-9][a-z0-9_.-]*|:[a-z][a-z0-9_]*)"
 API_ROUTE = re.compile(rf"^/api/v1/{ROUTE_SEGMENT}(?:/{ROUTE_SEGMENT})*$")
 ADMIN_ROUTE_SEGMENT = rf"(?:{ROUTE_SEGMENT}|\{{[a-z][a-z0-9_]*\}})"
@@ -353,6 +357,15 @@ def _derive(profile: str, selected: set[str], owners: Mapping[str, Mapping[str, 
         raise CarapaceError(f"{profile}: lib band cannot cross")
     if not admin_bands.issubset(bands) or not admin_verbs.issubset(verbs):
         raise CarapaceError(f"{profile}: administrative bands/aliases are not published")
+    for noun, verb in sorted(verbs):
+        target = resolve_verb_target(ROOT, (noun, verb))
+        if target is None or not (ROOT / target).is_dir():
+            raise CarapaceError(f"{profile}: crossing alias {noun} {verb} cannot resolve to a directory")
+        path = ROOT / target
+        # A published band can name an intent-seat chord even in a source-only
+        # checkout. The runtime, not this generator, verifies the seat's act.
+        if not ((path / "index.py").is_file() or "serve" in _read_json(path / "index.json") or target in bands):
+            raise CarapaceError(f"{profile}: crossing alias {noun} {verb} resolves to non-callable {target}")
     for route in admin_routes:
         if API_ROUTE.fullmatch(route) is not None and route not in routes:
             raise CarapaceError(f"{profile}: administrative route is not published: {route}")

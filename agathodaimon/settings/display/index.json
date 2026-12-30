@@ -12,23 +12,13 @@
     "features": {
       "desktop": {
         "band": false,
-        "verbs": [
-          [
-            "settings",
-            "display"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/settings/display"
         ],
         "administrative": {
           "band": false,
-          "verbs": [
-            [
-              "settings",
-              "display"
-            ]
-          ],
+          "verbs": [],
           "routes": [
             "/api/v1/settings/display"
           ]

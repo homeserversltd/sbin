@@ -6,23 +6,13 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [
-          [
-            "nas-sync",
-            "release"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/storage/backup/nas-sync/release"
         ],
         "administrative": {
           "band": true,
-          "verbs": [
-            [
-              "nas-sync",
-              "release"
-            ]
-          ],
+          "verbs": [],
           "routes": [
             "/api/v1/storage/backup/nas-sync/release"
           ]

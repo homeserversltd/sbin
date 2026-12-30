@@ -199,14 +199,6 @@
   ],
   "verbs": [
     [
-      "drive",
-      "add"
-    ],
-    [
-      "drive",
-      "remove"
-    ],
-    [
       "exousia",
       "bind"
     ],
@@ -271,10 +263,6 @@
       "workspace"
     ],
     [
-      "kanban",
-      "beat"
-    ],
-    [
       "keyman",
       "newkey"
     ],
@@ -311,90 +299,6 @@
       "post"
     ],
     [
-      "service",
-      "disable"
-    ],
-    [
-      "service",
-      "enable"
-    ],
-    [
-      "service",
-      "reload"
-    ],
-    [
-      "service",
-      "restart"
-    ],
-    [
-      "service",
-      "start"
-    ],
-    [
-      "service",
-      "status"
-    ],
-    [
-      "service",
-      "stop"
-    ],
-    [
-      "settings",
-      "appearance"
-    ],
-    [
-      "settings",
-      "datetime"
-    ],
-    [
-      "settings",
-      "default-apps"
-    ],
-    [
-      "settings",
-      "display"
-    ],
-    [
-      "settings",
-      "energy"
-    ],
-    [
-      "settings",
-      "input"
-    ],
-    [
-      "settings",
-      "keyboard"
-    ],
-    [
-      "settings",
-      "notifications"
-    ],
-    [
-      "settings",
-      "region"
-    ],
-    [
-      "settings",
-      "samba"
-    ],
-    [
-      "settings",
-      "shortcuts"
-    ],
-    [
-      "settings",
-      "sound"
-    ],
-    [
-      "settings",
-      "ssh"
-    ],
-    [
-      "shares",
-      "converge"
-    ],
-    [
       "thyrsus",
       "admit"
     ],
@@ -413,10 +317,6 @@
     [
       "thyrsus",
       "propose"
-    ],
-    [
-      "time",
-      "household-time"
     ],
     [
       "unit",
@@ -646,10 +546,7 @@
       "storage/shares/converge",
       "storage/vault/policy/read",
       "storage/vault/policy/write",
-      "thyrsus/admit",
       "thyrsus/forge-token",
-      "thyrsus/new-tab",
-      "thyrsus/propose",
       "woodpecker/agent-token"
     ],
     "verbs": [
@@ -670,88 +567,8 @@
         "slot"
       ],
       [
-        "service",
-        "disable"
-      ],
-      [
-        "service",
-        "enable"
-      ],
-      [
-        "service",
-        "reload"
-      ],
-      [
-        "service",
-        "restart"
-      ],
-      [
-        "service",
-        "start"
-      ],
-      [
-        "service",
-        "status"
-      ],
-      [
-        "service",
-        "stop"
-      ],
-      [
-        "settings",
-        "appearance"
-      ],
-      [
-        "settings",
-        "datetime"
-      ],
-      [
-        "settings",
-        "default-apps"
-      ],
-      [
-        "settings",
-        "display"
-      ],
-      [
-        "settings",
-        "energy"
-      ],
-      [
-        "settings",
-        "keyboard"
-      ],
-      [
-        "settings",
-        "notifications"
-      ],
-      [
-        "settings",
-        "region"
-      ],
-      [
-        "settings",
-        "shortcuts"
-      ],
-      [
-        "settings",
-        "sound"
-      ],
-      [
-        "thyrsus",
-        "admit"
-      ],
-      [
         "thyrsus",
         "forge-token"
-      ],
-      [
-        "thyrsus",
-        "new-tab"
-      ],
-      [
-        "thyrsus",
-        "propose"
       ],
       [
         "woodpecker",
@@ -791,10 +608,7 @@
       "/api/v1/storage/drive/remove",
       "/api/v1/storage/shares/converge",
       "/api/v1/storage/vault/auto-decrypt",
-      "/api/v1/thyrsus/admit",
       "/api/v1/thyrsus/forge-token",
-      "/api/v1/thyrsus/new-tab",
-      "/api/v1/thyrsus/propose",
       "/api/v1/woodpecker/agent-token",
       "POST /api/v1/access/pin/mode",
       "POST /api/v1/config/patch",

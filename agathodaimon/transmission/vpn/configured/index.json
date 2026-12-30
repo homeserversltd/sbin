@@ -4,7 +4,7 @@
   "children": [],
   "mutation_allowed": "seat",
   "sclerite": {"name": "transmission", "features": {"transmission": {
-    "band": true, "verbs": [["vpn", "configured"]], "routes": [],
+    "band": true, "verbs": [], "routes": [],
     "administrative": {"band": false, "verbs": [], "routes": []}
   }}}
 }
