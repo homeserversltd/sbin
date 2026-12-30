@@ -1,7 +1,7 @@
 """Open local Noesis from the settings sidebar header."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 PLUG = None
 NOESIS_URL = "http://127.0.0.1/"
@@ -9,10 +9,10 @@ ICON = "web-browser-symbolic"
 TOOLTIP = "Open Noesis"
 
 
-def build_indicator() -> Any:
-    from gi.repository import Gio, GLib, Gtk
+def build_indicator(show_failure: Callable[[Any, str], None]) -> Any:
+    from gi.repository import Adw, Gio, GLib, Gtk
 
-    button = Gtk.Button(icon_name=ICON, tooltip_text=TOOLTIP)
+    button = Gtk.Button(child=Adw.ButtonContent(icon_name=ICON, label="Noesis"), tooltip_text=TOOLTIP)
     button.update_property([Gtk.AccessibleProperty.LABEL], [TOOLTIP])
     in_flight = False
 
@@ -21,7 +21,7 @@ def build_indicator() -> Any:
         try:
             Gio.AppInfo.launch_default_for_uri_finish(result)
         except GLib.Error:
-            button.set_tooltip_text("Could not open Noesis in your browser.")
+            show_failure(button, "Could not open Noesis in your browser.")
         else:
             button.set_tooltip_text(TOOLTIP)
         finally:

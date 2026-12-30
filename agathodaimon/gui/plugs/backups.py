@@ -151,7 +151,7 @@ def read_model() -> dict[str, Any]:
 
 def _refusal(receipt: dict[str, Any]) -> str:
     if _common._refusal_signal(receipt) in PIN_REFUSALS:
-        return "Admin Mode needs to be renewed. Press Yes to try pairing again."
+        return "Confirm your Appliance PIN again to pair this drive. Press Yes to retry."
     device = _device_noun()
     return {
         "backup-pair-drive-absent": f"Plug a backup drive into {device}, then try again.",
@@ -201,9 +201,9 @@ def run_pair(ask: dict[str, Any], choose: Callable[[list[dict[str, Any]]], str |
             body["device"] = selected
             continue
         if signal in ("nas-drive-not-blank", "backup-pair-drive-needs-format") and not flash_sent:
-            message = ("This drive has files. Erasing it removes those files. Enter your PIN to erase it and use it for backups."
+            message = ("This drive has files. Erasing it removes those files. Enter your Appliance PIN to erase it and use it for backups."
                        if signal == "nas-drive-not-blank" else
-                       "This drive must be formatted for backups. Enter your PIN to format it.")
+                       "This drive must be formatted for backups. Enter your Appliance PIN to format it.")
             if confirm(message) is True:
                 body["flash"] = True
                 flash_sent = True
@@ -319,7 +319,7 @@ def _copy_status(receipt: dict[str, Any], *, fallback: str = _COPY_UNCONFIRMED) 
 
 def _link_refusal(signal: str) -> str:
     if signal in PIN_REFUSALS:
-        return "Admin Mode needs to be renewed. Reopen Settings and try again."
+        return "Confirm your Appliance PIN again. Reopen Settings and try again."
     return {
         "box-sync-link-pin-wrong": "That HomeServer PIN did not match. Try again.",
         "box-sync-link-pin-required": "Enter your HomeServer PIN.",
@@ -466,6 +466,8 @@ def _info_button(Gtk: Any, label: str, text: str) -> Any:
 def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: dict[str, str],
                             prompt_pin: Callable[[], str | None],
                             on_saved: Callable[[_FolderSelection], None], on_closed: Callable[[], None]) -> Any:
+    from gi.repository import Gio
+
     device = _device_noun()
     dialog = Adw.Dialog(title="Choose folders", content_width=560, content_height=560)
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18,
@@ -484,8 +486,10 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
 
     another = Adw.PreferencesGroup(title="Another folder")
     groups.append(another)
-    entry = Adw.EntryRow(title="Full path of another folder", use_markup=False)
+    entry = Adw.EntryRow(title="Folder path", use_markup=False)
+    browse = Gtk.Button(label="Browse…", valign=Gtk.Align.CENTER)
     add = Gtk.Button(label="Add", valign=Gtk.Align.CENTER)
+    entry.add_suffix(browse)
     entry.add_suffix(add)
     another.add(entry)
     answer = Adw.ActionRow(use_markup=False, visible=False)
@@ -506,12 +510,13 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
     typed_rows: dict[str, tuple[Any, Any]] = {}
     path_start = ""
     busy, closed = True, False
+    picking = None
 
     def update_controls() -> None:
         if busy and (focus := dialog.get_focus()) is not None and focus.is_ancestor(entry):
             # Let GtkText receive focus-out before its row becomes insensitive.
             dialog.set_focus(None)
-        for widget in (usual, entry, add):
+        for widget in (usual, entry, add, browse):
             widget.set_sensitive(not busy)
         for _row, remove in typed_rows.values():
             remove.set_sensitive(not busy)
@@ -567,7 +572,7 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
         if rows is None:
             list_note.set_text("Could not list folders. Close and reopen to try again.")
         elif not rows:
-            list_note.set_text(f"None of the usual folders were found on {device}. Type a full path below.")
+            list_note.set_text(f"None of the usual folders were found on {device}. Browse for a folder below.")
         else:
             list_note.set_visible(False)
             for key, full_path in rows:
@@ -578,6 +583,41 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
         busy = False
         update_controls()
         return False
+
+    def browse_folder(_widget: Any) -> None:
+        nonlocal picking
+        root = page.get_root()
+        if busy or closed or picking is not None or not isinstance(root, Gtk.Window):
+            return
+        picker = Gtk.FileDialog(title="Choose a backup folder", modal=True)
+        if path_start:
+            picker.set_initial_folder(Gio.File.new_for_path(path_start))
+        picking = Gio.Cancellable()
+
+        def picked(source: Any, result: Any) -> None:
+            nonlocal picking
+            picking = None
+            if closed:
+                return
+            try:
+                path = source.select_folder_finish(result).get_path()
+            except GLib.Error as error:
+                if (error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED)
+                        or error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.CANCELLED)):
+                    return
+                message = "Could not open the folder chooser. Try again."
+            else:
+                if path is not None:
+                    entry.set_text(path)
+                    answer.set_visible(False)
+                    return
+                message = "Choose a folder on this device."
+            answer_icon.set_from_icon_name("dialog-warning-symbolic")
+            answer.set_title("Folder not chosen")
+            answer.set_subtitle(message)
+            answer.set_visible(True)
+
+        picker.select_folder(root, picking, picked)
 
     def add_folder(_widget: Any) -> None:
         nonlocal busy
@@ -648,9 +688,12 @@ def _present_folder_chooser(Adw: Any, GLib: Any, Gtk: Any, page: Any, folders: d
     def dismissed(_dialog: Any) -> None:
         nonlocal closed
         closed = True
+        if picking is not None:
+            picking.cancel()
         on_closed()
 
     entry.connect("entry-activated", add_folder)
+    browse.connect("clicked", browse_folder)
     add.connect("clicked", add_folder)
     cancel.connect("clicked", lambda *_: dialog.close())
     save.connect("clicked", save_selection)
@@ -972,7 +1015,7 @@ def build_widget() -> Any:
         return result[0]
 
     def prompt_pin() -> str | None:
-        return GATE.prompt_pin(page, "Enter your PIN to enter Admin Mode.")
+        return GATE.prompt_pin(page, "Enter your Appliance PIN to continue.")
 
     def choose(candidates: list[dict[str, Any]]) -> str | None:
         return choose_drive(page, candidates, _size)

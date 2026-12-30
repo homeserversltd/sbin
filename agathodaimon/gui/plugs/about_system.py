@@ -99,6 +99,8 @@ def build_widget():
         for field, name in facts:
             value = (local[field].strip() or missing) if field in local else "Loading…"
             row, key_label, value_label = make_row(name, value)
+            if field in ("hostname", "local_ip"):
+                value_label.set_selectable(True)
             rows.append(row)
             labels[field] = (row, key_label, value_label)
         line.append(heading)

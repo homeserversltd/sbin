@@ -598,7 +598,21 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 child.set_vexpand(True)
                 box.append(child)
                 child = box
-            self.window.set_content(child)
+            overlay = Adw.ToastOverlay(child=child)
+            self.window.set_content(overlay)
+
+        def show_header_failure(self, button: Any, message: str) -> None:
+            button.set_tooltip_text(message)
+            if not button.get_mapped():
+                return
+            overlay = button.get_ancestor(Adw.ToastOverlay)
+            if overlay is not None:
+                overlay.add_toast(Adw.Toast(title=message))
+                return
+            alert = Adw.AlertDialog(heading=message)
+            alert.add_response("close", "Close")
+            alert.set_close_response("close")
+            alert.present(button)
 
         def show_settings(self, warning: str = "") -> None:
             if self.standalone is not None:
@@ -622,7 +636,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                                                 vscrollbar_policy=Gtk.PolicyType.AUTOMATIC, vexpand=True)
             sidebar_scroll.set_child(listing)
             app_title = _app_title()
-            sidebar_bar = Adw.HeaderBar(show_end_title_buttons=False)
+            sidebar_bar = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
             sidebar_bar.set_title_widget(Gtk.Box())
             sidebar_page = Adw.NavigationPage.new(_toolbar(Adw, sidebar_bar, sidebar_scroll), app_title)
             split.set_sidebar(sidebar_page)
@@ -701,11 +715,11 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                     open_notifications,
                 )
                 sidebar_bar.pack_end(indicator)
-            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator())
+            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator(
+                self.show_header_failure))
             if _profile() == "homesi":
-                sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator())
-            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "pin_lock.py").build_indicator())
-            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "sudo_mode.py").build_indicator())
+                sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator(
+                    self.show_header_failure))
             sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "power.py").build_indicator())
 
             # Keep the declared names so switching themes can restore their preferred icons.

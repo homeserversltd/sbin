@@ -11,7 +11,7 @@ from typing import Any, Callable
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
 
-from . import _common
+from . import _common, pin_lock, sudo_mode
 from ._attendance import ATTENDANCE_REFUSALS, GATE
 
 PLUG_ID = "keys"
@@ -31,9 +31,8 @@ _REBIS_STATUS = "/api/v1/network/rebis/status"
 _ADMIN_PASSWORD_TIMEOUT = 310  # The door has a 300-second deadline.
 _ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the password change."
 _PIN_CHANGE_UNCONFIRMED = "Could not confirm the Appliance PIN change."
-_OWNER_PASSWORD_DESCRIPTION = (
-    "Signs you in as the device owner (SSH, sudo, and local services such as Sunshine and Hermes Dashboard when installed)."
-)
+_OWNER_PASSWORD_DESCRIPTION = "Signs you in as the owner and unlocks the encrypted vault."
+_PIN_DESCRIPTION = "Confirms sensitive settings changes."
 _AUTO_UNLOCK_DESCRIPTION = ("On: the vault opens automatically at startup. Off: after shutdown or restart, "
                             "it stays locked until you unlock it with your password.")
 _AUTO_UNLOCK_UNCONFIRMED = "Could not confirm the auto-unlock change."
@@ -41,7 +40,7 @@ _NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
 _ABOUT_MAX = 200
 _SAVE_UNCONFIRMED = "Could not confirm the save."
 _DELETE_UNCONFIRMED = "Could not confirm the deletion."
-_ATTENDANCE_NEEDED = "The appliance PIN was not accepted. Nothing was changed."
+_ATTENDANCE_NEEDED = "The Appliance PIN was not accepted. Nothing was changed."
 
 
 def _post(path: str, payload: dict[str, Any], timeout: int) -> tuple[bool, dict[str, Any]]:
@@ -196,7 +195,7 @@ def submit_admin_password(old_pw: str, new_pw: str, parent: Any = None) -> dict[
 
         signal = _common._refusal_signal(receipt)
         if signal in ATTENDANCE_REFUSALS:
-            message = "The device did not accept the appliance PIN."
+            message = "The device did not accept the Appliance PIN."
         elif ok and _common._receipt_ok(receipt) and not signal and receipt.get("converged") is not False:
             changed = receipt.get("changed") is True
             return {"ok": True, "changed": changed, "message": (
@@ -249,9 +248,8 @@ def _add_admin_password_row(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any
 
         dialog, content = _form_dialog(Adw, Gtk, "Change Owner Password")
         fields = Adw.PreferencesGroup(title="Your new password", description=(
-            "Updates your device owner login, Keyman admin key store, and local owner services "
-            "(such as Sunshine and Hermes Dashboard when installed). Your Admin PIN and encrypted vault "
-            "unlock passphrase are separate layers. Keep your Appliance Skeleton Key sticker on the box somewhere safe."
+            "Your new Owner Password replaces the password you use to sign in and unlock the encrypted vault. "
+            "It does not change your Appliance PIN. Keep your Appliance Skeleton Key sticker somewhere safe."
         ))
         current, new, confirm = entries = tuple(_password_row(Adw, Gtk, title) for title in (
             "Current Password", "New Password", "Confirm New Password",
@@ -883,6 +881,110 @@ def _add_keyring(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> Callable[[bool | N
     return vault_loaded
 
 
+def _add_security_row(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any, *,
+                      title: str, description: str, enable: str, disable: str, warn_on: bool,
+                      read: Callable[[], bool], write: Callable[[Any, bool], dict[str, Any] | None]) -> None:
+    row = Adw.ActionRow(title=title, subtitle="Checking this setting…", use_markup=False, selectable=False)
+    button = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER, sensitive=False)
+    button.update_property([Gtk.AccessibleProperty.LABEL], [f"Change {title}"])
+    row.add_suffix(button)
+    row.set_activatable_widget(button)
+    group.add(row)
+    current: bool | None = None
+    busy = False
+    confirmation = None
+
+    def render(note: str = "") -> None:
+        state = "Unavailable" if current is None else ("On" if current else "Off")
+        row.set_subtitle(f"{state} · {description}" + (f"\n{note}" if note else ""))
+        button.set_sensitive(current is not None and not busy)
+
+    def refresh(*_args: Any, expected: bool | None = None, note: str = "") -> None:
+        nonlocal busy
+        if busy:
+            return
+        busy = True
+        button.set_sensitive(False)
+
+        def loaded(value: bool | None, error: str | None) -> bool:
+            nonlocal current, busy
+            current = value if error is None else None
+            busy = False
+            if expected is not None and current is not expected:
+                render("The requested change could not be confirmed.")
+            else:
+                render(note)
+            return False
+
+        _common._background(GLib, read, loaded)
+
+    def clicked(_button: Any) -> None:
+        nonlocal confirmation
+        if busy or current is None or confirmation is not None or not page.get_mapped():
+            return
+        desired = not current
+        action = "Turn on" if desired else "Turn off"
+        dialog = Adw.AlertDialog(heading=f"{action}: {title}?", body=enable if desired else disable)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("apply", action)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.set_response_appearance("apply", Adw.ResponseAppearance.DESTRUCTIVE if desired == warn_on
+                                       else Adw.ResponseAppearance.SUGGESTED)
+        confirmation = dialog
+
+        def responded(_dialog: Any, response: str) -> None:
+            nonlocal confirmation, busy
+            confirmation = None
+            if response != "apply" or not page.get_mapped():
+                return
+            busy = True
+            render("Changing this setting…")
+
+            def finished(receipt: dict[str, Any] | None, error: str | None) -> bool:
+                nonlocal busy
+                busy = False
+                if error is None and receipt is not None and _common._receipt_ok(receipt):
+                    refresh(expected=desired)
+                else:
+                    note = ("Appliance PIN not confirmed. Nothing was changed."
+                            if receipt is None and error is None else "Could not confirm the change.")
+                    refresh(note=note)
+                return False
+
+            _common._background(GLib, lambda: write(page, desired), finished)
+
+        dialog.connect("response", responded)
+        dialog.present(page)
+
+    def unmapped(_page: Any) -> None:
+        nonlocal confirmation
+        if confirmation is not None:
+            dialog, confirmation = confirmation, None
+            dialog.force_close()
+
+    button.connect("clicked", clicked)
+    page.connect("map", refresh)
+    page.connect("unmap", unmapped)
+
+
+def _add_access_security(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
+    group = _common._group(Adw, page, "Access and Security")
+    _add_security_row(
+        Adw, GLib, Gtk, page, group, title="Require Appliance PIN", description=_PIN_DESCRIPTION,
+        enable="Sensitive settings changes will require Appliance PIN confirmation.",
+        disable="Sensitive settings changes will no longer require Appliance PIN confirmation.",
+        warn_on=False, read=pin_lock.read_required, write=pin_lock.write_required,
+    )
+    _add_security_row(
+        Adw, GLib, Gtk, page, group, title="Passwordless sudo",
+        description="Lets the owner run administrator commands without entering the Owner Password.",
+        enable="Administrator commands can run without asking for the Owner Password.",
+        disable="Administrator commands will require the Owner Password again.",
+        warn_on=True, read=sudo_mode.read_mode, write=sudo_mode.write_mode,
+    )
+
+
 def build_widget() -> Any:
     import gi
 
@@ -893,12 +995,12 @@ def build_widget() -> Any:
     page = _common._page(Adw, PLUG)
     vault = _common._group(Adw, page, "Encrypted Vault")
     vault.set_description(
-        "This device keeps an encrypted vault on its drive to protect your keys and credentials. "
-        "The same password signs you in as the owner and opens the vault."
+        "This device keeps an encrypted vault on its drive to protect your keys and credentials."
     )
     vault_loaded = _add_keyring(Adw, GLib, Gtk, page)
     refresh = _add_vault_rows(Adw, GLib, Gtk, page, vault, vault_loaded)
     _add_admin_password_row(Adw, GLib, Gtk, page, vault)
     _add_appliance_pin_group(Adw, GLib, Gtk, page)
+    _add_access_security(Adw, GLib, Gtk, page)
     page.connect("map", refresh)
     return page

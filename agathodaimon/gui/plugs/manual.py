@@ -1,10 +1,10 @@
-"""This device's manual: one icon in the settings sidebar header."""
+"""Open this device's manual from the settings sidebar header."""
 from __future__ import annotations
 
 import re
 import sys
 import threading
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from . import _common
@@ -74,26 +74,31 @@ def resolve_manual_url(page_key: str | None = None) -> tuple[str | None, str]:
     return url, "none"
 
 
-def build_indicator() -> Any:
-    from gi.repository import Gio, GLib, Gtk
+def build_indicator(show_failure: Callable[[Any, str], None]) -> Any:
+    from gi.repository import Adw, Gio, GLib, Gtk
 
-    button = Gtk.Button(icon_name=ICON, tooltip_text=TOOLTIP)
+    button = Gtk.Button(child=Adw.ButtonContent(icon_name=ICON, label="Manual"), tooltip_text=TOOLTIP)
     button.update_property([Gtk.AccessibleProperty.LABEL], [TOOLTIP])
     in_flight = False
 
     def launched(_source: Any, result: Any) -> None:
+        nonlocal in_flight
         try:
             Gio.AppInfo.launch_default_for_uri_finish(result)
         except GLib.Error:
-            button.set_tooltip_text("Could not open the manual in your browser.")
+            show_failure(button, "Could not open the manual in your browser.")
         else:
             button.set_tooltip_text(TOOLTIP)
+        finally:
+            in_flight = False
 
     def deliver(url: str | None) -> bool:
         nonlocal in_flight
-        in_flight = False
         if url is None:
-            button.set_tooltip_text("The manual is unavailable right now.")
+            in_flight = False
+            show_failure(button, "The manual is unavailable right now.")
+        elif not button.get_mapped():
+            in_flight = False
         else:
             button.set_tooltip_text(TOOLTIP)
             Gio.AppInfo.launch_default_for_uri_async(
