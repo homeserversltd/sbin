@@ -10,6 +10,7 @@ from typing import Callable, Mapping, Sequence
 
 from agathodaimon._nidus import unit
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.write import atomic_replace
 
 SystemctlRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -100,7 +101,7 @@ def reload_services(
         if gate is not None and fingerprint is not None:
             try:
                 gate.state_path.parent.mkdir(parents=True, exist_ok=True)
-                gate.state_path.write_text(fingerprint + "\n", encoding="utf-8")
+                atomic_replace(gate.state_path, (fingerprint + "\n").encode("utf-8"), 0o644)
             except OSError as exc:
                 entry["reload_outcome"] = "failed"
                 entries.append(entry)

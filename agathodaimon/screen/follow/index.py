@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 import select
 import signal
 import stat
@@ -19,6 +18,7 @@ try:
     from agathodaimon._envelope import EnvelopeError, attach, read
     from agathodaimon._nidus.path import appliance_runtime_path
     from agathodaimon._nidus.unit import systemctl
+    from agathodaimon._nidus.write import atomic_replace_at
     from agathodaimon.lib.owner_session import ScreenSupervisor, desktop_tool_command, select_backend, sway_argv
 finally:
     sys.dont_write_bytecode = _write_bytecode
@@ -235,25 +235,10 @@ def _read_sunshine_marker(runtime_fd, uid):
 
 
 def _write_sunshine_marker(runtime_fd, uid, gid, target):
-    temporary = "." + SUNSHINE_MARKER + "." + secrets.token_hex(8)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-    fd = os.open(temporary, flags, 0o600, dir_fd=runtime_fd)
-    try:
-        os.fchmod(fd, 0o600)
-        info = os.fstat(fd)
-        if info.st_uid != uid or info.st_gid != gid:
-            os.fchown(fd, uid, gid)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            fd = None
-            stream.write(target + "\n")
-        os.replace(temporary, SUNSHINE_MARKER, src_dir_fd=runtime_fd, dst_dir_fd=runtime_fd)
-    finally:
-        if fd is not None:
-            os.close(fd)
-        try:
-            os.unlink(temporary, dir_fd=runtime_fd)
-        except FileNotFoundError:
-            pass
+    atomic_replace_at(
+        runtime_fd, SUNSHINE_MARKER, (target + "\n").encode("utf-8"),
+        0o600, (uid, gid), prefix=f".{SUNSHINE_MARKER}.",
+    )
 
 
 def _wait_for_output_event(socket):

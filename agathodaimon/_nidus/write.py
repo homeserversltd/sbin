@@ -61,7 +61,9 @@ def atomic_replace(
             handle.write(data)
             handle.flush()
             if owner is not None:
-                os.fchown(handle.fileno(), *owner)
+                info = os.fstat(fd)
+                if (info.st_uid, info.st_gid) != owner:
+                    os.fchown(fd, *owner)
             os.fchmod(handle.fileno(), mode)
             os.fsync(handle.fileno())
         os.replace(name, path)
@@ -112,7 +114,9 @@ def atomic_replace_at(
                 handle.write(data)
                 handle.flush()
                 if owner is not None:
-                    os.fchown(fd, *owner)
+                    info = os.fstat(fd)
+                    if (info.st_uid, info.st_gid) != owner:
+                        os.fchown(fd, *owner)
                 os.fchmod(fd, mode)
                 os.fsync(fd)
         finally:

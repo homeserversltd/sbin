@@ -17,6 +17,7 @@ from agathodaimon import _envelope
 from agathodaimon._nidus import receipt
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.unit import systemctl
 
 AUTH_REQUIRED = "sunshine-auth-required"
 REQUEST_FAILED = "sunshine-request-failed"
@@ -89,9 +90,11 @@ class Client:
 
     def require_running(self):
         try:
-            self.active = run(
-                ("systemctl", "--user", "-M", "owner@", "is-active", "sunshine@screen.service"),
-                timeout=3, stdin=DEVNULL, discard_stdout=True, discard_stderr=True,
+            self.active = systemctl(
+                "--user", "-M", "owner@", "is-active", "sunshine@screen.service",
+                runner=lambda argv: run(
+                    argv, timeout=3, stdin=DEVNULL, discard_stdout=True, discard_stderr=True,
+                ),
             ).returncode == 0
         except (OSError, TimeoutExpired):
             self.active = False

@@ -345,24 +345,19 @@ def _seat_spec() -> dict:
 
 def slot_parameter_help() -> dict | None:
     """Project parameter help directly from the installed appliance.local_ai.v1 seat."""
-    candidates = [appliance_runtime_path("seats") / (LOCAL_AI_SCHEMA + ".json")]
-    canonical = Path("/opt/caduceus/source/schema") / (LOCAL_AI_SCHEMA + ".json")
-    if canonical != candidates[0]:
-        candidates.append(canonical)
-    for path in candidates:
-        try:
-            seat = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
-        except (OSError, UnicodeError, ValueError, RecursionError):
-            continue
-        if not isinstance(seat, dict) or seat.get("schema") != LOCAL_AI_SCHEMA:
-            continue
-        return {
-            "schema_version": seat.get("schema_version"),
-            "change_costs": seat.get("change_costs") if isinstance(seat.get("change_costs"), dict) else {},
-            "parameters": seat.get("parameters") if isinstance(seat.get("parameters"), dict) else {},
-            "model_types": seat.get("model_types") if isinstance(seat.get("model_types"), dict) else {},
-        }
-    return None
+    path = appliance_runtime_path("seats") / (LOCAL_AI_SCHEMA + ".json")
+    try:
+        seat = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(seat, dict) or seat.get("schema") != LOCAL_AI_SCHEMA:
+        return None
+    return {
+        "schema_version": seat.get("schema_version"),
+        "change_costs": seat.get("change_costs") if isinstance(seat.get("change_costs"), dict) else {},
+        "parameters": seat.get("parameters") if isinstance(seat.get("parameters"), dict) else {},
+        "model_types": seat.get("model_types") if isinstance(seat.get("model_types"), dict) else {},
+    }
 
 
 def _cache_sixteenths(value) -> int:

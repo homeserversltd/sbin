@@ -1,13 +1,13 @@
 """Read the Caduceus seat port from the appliance configuration."""
 import json
+
 from agathodaimon._envelope import EnvelopeError, attach, read
-import os
-from pathlib import Path
+from agathodaimon._nidus.path import appliance_runtime_path
 
 
 def collect():
+    path = appliance_runtime_path("config")
     try:
-        path = Path(os.environ.get("CADUCEUS_ROOT") or "/") / "etc/appliance/config.json"
         with path.open(encoding="utf-8") as config:
             port = json.load(config).get("caduceus", {}).get("seat_port")
         if not isinstance(port, bool) and isinstance(port, int) and 1 <= port <= 65535:

@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterator, Sequence, cast
 from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import held_dir
 from agathodaimon._nidus.run import run as nidus_run
-from agathodaimon._nidus.write import atomic_replace_at
+from agathodaimon._nidus.write import atomic_replace_at, rename_at
 
 from ._policy import FirewallRefused
 
@@ -278,7 +278,7 @@ def _place_existing_inode(parent_fd: int, stage: str, name: str, *, replace: boo
     # Nidus synced the bytes in the stage. Move that exact inode after the CAS
     # check so its xattrs, timestamp and identity all arrive with the content.
     if replace:
-        os.rename(stage, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        rename_at(parent_fd, stage, parent_fd, name)
     else:
         os.link(stage, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
 

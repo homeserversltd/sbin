@@ -6,7 +6,7 @@ import pwd
 import stat
 from typing import Any
 
-from agathodaimon._nidus.write import atomic_replace_at
+from agathodaimon._nidus.write import atomic_replace_at, rename_at
 from agathodaimon.transmission import runtime as rt
 
 _CONFIG = "/etc/transmission-daemon/settings.json"
@@ -156,7 +156,7 @@ def seed_daemon_credentials() -> dict[str, Any]:
                         or (current.st_dev, current.st_ino) != target_identity):
                     _error("transmission-daemon-settings-changed")
                 # Move the verified 0600 inode after, not before, the CAS.
-                os.rename(_CONFIG_NAME, _CONFIG_NAME, src_dir_fd=stage_fd, dst_dir_fd=parent_fd)
+                rename_at(stage_fd, _CONFIG_NAME, parent_fd, _CONFIG_NAME)
                 published = True
             os.fsync(parent_fd)
         except rt.TransmissionError as failure:

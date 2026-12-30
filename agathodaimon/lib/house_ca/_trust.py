@@ -145,7 +145,7 @@ def _bridge_browser(module: Path) -> tuple[int | None, bool]:
                     old_seat.unlink()
                 else:
                     try:
-                        os.rename(old_seat, new_seat)
+                        nidus_write.rename(old_seat, new_seat)
                     except OSError:
                         removed = nidus_run([*package, "--remove", logical], timeout=None)
                         if removed.returncode == 0:
@@ -162,7 +162,7 @@ def _bridge_browser(module: Path) -> tuple[int | None, bool]:
             temporary = module.with_name(f".{module.name}.{os.urandom(16).hex()}.new")
             temporary.symlink_to("pkcs11/p11-kit-trust.so")
             try:
-                temporary.rename(module)  # Move a symlink inode, not its target's bytes.
+                nidus_write.rename(temporary, module)  # Move a symlink inode, not its target's bytes.
             finally:
                 temporary.unlink(missing_ok=True)
             return 0, True

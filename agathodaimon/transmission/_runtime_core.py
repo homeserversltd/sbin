@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root as nidus_runtime_root
-from agathodaimon._nidus.write import atomic_replace_at
+from agathodaimon._nidus.write import atomic_replace_at, rename_at
 
 MAX_INPUT = 65536
 VPN_NAMESPACE = "vpn"
@@ -396,7 +396,7 @@ def write_atomic(path: str, data: bytes, mode: int = 0o600) -> tuple[int, int]:
             # safe_unlink consumes this inode identity, not an observation of
             # whichever file happens to occupy the live name after placement.
             check_reconnect_stop()
-            os.rename(name, name, src_dir_fd=stage_fd, dst_dir_fd=parent_fd)
+            rename_at(stage_fd, name, parent_fd, name)
             run_files = _reconnect_run_files.get()
             if (run_files is not None and parent_path == f"{STATE_DIR}/pia"
                     and _OPENVPN_RUN_FILE.fullmatch(name)):

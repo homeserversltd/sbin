@@ -13,6 +13,7 @@ from contextlib import contextmanager
 
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd, held
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings.packages._spine import validate_package
 
@@ -67,8 +68,13 @@ def _update(tx_id, **fields):
 
 def _ctl(*args):
     try:
-        return nidus_run(["/usr/bin/systemctl", *args], stdin=subprocess.DEVNULL,
-                         timeout=10, kill_group=True)
+        return systemctl(
+            *args,
+            runner=lambda argv: nidus_run(
+                ["/usr/bin/systemctl", *argv[1:]], stdin=subprocess.DEVNULL,
+                timeout=10, kill_group=True,
+            ),
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         raise Refusal("packages-systemd-unavailable") from exc
 
