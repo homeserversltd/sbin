@@ -351,7 +351,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                         if item_mac in bound:
                             row["enforcement"] = _enforcement(item_mac, bound[item_mac], observed_leases)
                     return _receipt(action, True, False, "Observed current leases and neighbors.", revision,
-                                    observed=rows, count=len(rows))
+                                    observed={"devices": rows}, count=len(rows))
                 rows = [{
                     "mac": item_mac,
                     "ip": bound[item_mac]["ip"],

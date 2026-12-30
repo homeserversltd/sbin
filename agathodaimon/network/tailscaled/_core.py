@@ -89,8 +89,9 @@ class Image:
         return "other"
 
 
-def _receipt(action: str, ok: bool, signal_name: str = "none", *, observed: Any = None,
-             could_change_to: Sequence[str] = (), attempt: Any = None, final_receipt: Any = None,
+def _receipt(action: str, ok: bool, signal_name: str = "none", *, observed: dict[str, Any] | None = None,
+             could_change_to: Sequence[str] | None = (), attempt: str | dict[str, Any] | None = None,
+             final_receipt: Any = None,
              mutation: bool = False, **fields: Any) -> dict[str, Any]:
     result = {
         "ok": ok,
@@ -98,8 +99,8 @@ def _receipt(action: str, ok: bool, signal_name: str = "none", *, observed: Any 
         "firstMissingSignal": signal_name,
         "mutationPerformed": mutation,
         "observed": observed,
-        "could_change_to": list(could_change_to),
-        "attempt": attempt,
+        "could_change_to": {"actions": list(could_change_to)} if could_change_to else None,
+        "attempt": {"action": attempt} if isinstance(attempt, str) else attempt,
         "final_receipt": final_receipt,
     }
     if isinstance(final_receipt, dict):
@@ -911,7 +912,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
     def public_paths(paths: Sequence[str]) -> list[str]:
         return [path for path in paths if ".key" not in Path(path).name]
 
-    def make_receipt(ok: bool, signal_name: str = "none", *, attempt: Any = None,
+    def make_receipt(ok: bool, signal_name: str = "none", *, attempt: str | dict[str, Any] | None = None,
                      final_receipt: Any = None,
                      mutation: bool = False, changed: Sequence[str] = (), **extra: Any) -> dict[str, Any]:
         return _receipt(

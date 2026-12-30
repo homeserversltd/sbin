@@ -49,7 +49,8 @@ def _must(result: subprocess.CompletedProcess[str], signal: str) -> None:
 
 
 def _receipt(state: str, *, ok: bool, changed: list[dict[str, str]], unchanged: list[dict[str, str]], readback: dict[str, Any] | None, commands: list[list[str]], signal: str = "none") -> dict[str, Any]:
-    return {"ok": ok, "state": state, "changed": changed, "unchanged": unchanged, "readback": readback, "commands": commands, "firstMissingSignal": signal}
+    return {"ok": ok, "state": state, "changed": bool(changed), "changed_directives": changed,
+            "unchanged": unchanged, "readback": readback, "commands": commands, "firstMissingSignal": signal}
 
 
 def _read_config() -> tuple[str, list[list[str]]]:
