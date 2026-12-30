@@ -13,7 +13,8 @@ SET_DOOR = "/api/v1/appliance/exousia-attendance/set-the-pin-required-flag-by-it
 def read_required() -> bool:
     gate = _read_gate_status()
     pin = gate.get("pin")
-    if not _receipt_ok(gate) or not isinstance(pin, dict) or not isinstance(pin.get("pin_required"), bool):
+    if (not _receipt_ok(gate) or not isinstance(pin, dict) or pin.get("readable") is False
+            or not isinstance(pin.get("pin_required"), bool)):
         raise RuntimeError("Appliance PIN requirement unavailable")
     return pin["pin_required"]
 

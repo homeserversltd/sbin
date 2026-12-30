@@ -947,7 +947,7 @@ def _add_security_row(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any, *,
                 if error is None and receipt is not None and _common._receipt_ok(receipt):
                     refresh(expected=desired)
                 else:
-                    note = ("Appliance PIN not confirmed. Nothing was changed."
+                    note = ("No change was made."
                             if receipt is None and error is None else "Could not confirm the change.")
                     refresh(note=note)
                 return False
