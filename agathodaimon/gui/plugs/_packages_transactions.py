@@ -4,6 +4,7 @@ from __future__ import annotations
 from ._attendance import ATTENDANCE_REFUSALS, GATE
 from ._common import _background, _receipt_ok, _refusal_signal, _settings_request
 from functools import partial
+from ._packages_lists import TIER_LABELS
 from ._packages_support import (
     _APPLY,
     _DETAILS,
@@ -72,18 +73,18 @@ class PackageTransactions:
 
     def status_banner(self):
         if self.state.interrupted:
-            self.banner.set_title("Package management was interrupted and needs repair.")
+            self.banner.set_title("A software change was interrupted. Repair it to continue.")
             self.banner.set_button_label("Repair")
             self.banner.set_revealed(True)
         elif self.state.error:
-            self.banner.set_title("A package operation could not be completed.")
+            self.banner.set_title("The software change didn't finish.")
             self.banner.set_button_label("Details")
             self.banner.set_revealed(True)
         else:
             self.banner.set_revealed(False)
 
     def log_dialog(self, *_):
-        sheet, box = self.dialog("Package task details")
+        sheet, box = self.dialog("Activity log")
         label = self.text_label(self.state.error or "Reading task status…", selectable=True)
         log = self.text_label("", "monospace", selectable=True)
         box.append(label)
@@ -138,13 +139,13 @@ class PackageTransactions:
     def plan_text(self, plan, requested):
         lines = []
         for field, label in (("install", "Install"), ("upgrade", "Upgrade"), ("downgrade", "Downgrade"),
-                             ("remove", "Remove"), ("purge", "Purge")):
+                             ("remove", "Remove"), ("purge", "Delete settings for")):
             values = plan.get(field) or []
             if values:
                 rendered = []
                 for value in values:
                     name = str(value.get("name", value)) if isinstance(value, dict) else str(value)
-                    rendered.append(name + (" (collateral)" if field in ("remove", "purge") and name not in requested else ""))
+                    rendered.append(name + (" (also affected)" if field in ("remove", "purge") and name not in requested else ""))
                 lines.append(label + ": " + ", ".join(rendered))
         lines.append("Download: " + _size((plan.get("download_bytes") or 0) / 1024))
         lines.append("Disk change: " + _size((plan.get("disk_delta_bytes") or 0) / 1024))
@@ -192,7 +193,7 @@ class PackageTransactions:
         self.state.dialogs.add(alert)
         check = None
         if action == "remove" and len(packages) == 1:
-            check = self.Gtk.CheckButton(label="Also delete configuration files (Purge)")
+            check = self.Gtk.CheckButton(label="Also delete saved settings")
             alert.set_extra_child(check)
         alert.add_response("cancel", "Cancel")
         alert.add_response("confirm", "Confirm")
@@ -260,7 +261,7 @@ class PackageTransactions:
         if active:
             action = result.get("action") or ""
             name = result.get("current_package") or ", ".join(result.get("packages") or [])
-            prefix = {"install": "Installing", "remove": "Removing", "purge": "Purging", "refresh": "Refreshing"}.get(action, "Working")
+            prefix = {"install": "Installing", "remove": "Removing", "purge": "Deleting settings for", "refresh": "Refreshing"}.get(action, "Working")
             percent = result.get("percent")
             self.tasks.set_label("Refreshing…" if action == "refresh" else f"{prefix} {name} {percent:.0f}%" if isinstance(percent, (int, float)) else f"{prefix} {name}…")
             self.schedule_poll()
@@ -273,7 +274,7 @@ class PackageTransactions:
             self.state.last_tx = result.get("tx_id")
             action = result.get("action") or old.get("action")
             names = result.get("packages") or old.get("packages") or []
-            verb = {"install": "Installed", "remove": "Removed", "purge": "Purged", "autoremove": "Cleaned up", "repair": "Repaired", "refresh": "Refreshed"}.get(action, "Completed")
+            verb = {"install": "Installed", "remove": "Removed", "purge": "Deleted settings for", "autoremove": "Cleaned up", "repair": "Repaired", "refresh": "Refreshed"}.get(action, "Completed")
             self.root.add_toast(self.Adw.Toast(title=f"{verb} {', '.join(names) if names else 'packages'}"))
             self.queue_search()
             self.read_installed()
@@ -313,7 +314,7 @@ class PackageTransactions:
         if isinstance(homepage, str) and homepage.startswith(("http://", "https://")):
             box.append(self.Gtk.LinkButton(uri=homepage, label=homepage, halign=self.Gtk.Align.START))
         group = self.Adw.PreferencesGroup()
-        for label, value in (("Status", pkg.get("status")), ("Tier", pkg.get("tier")),
+        for label, value in (("Status", pkg.get("status")), ("Category", TIER_LABELS.get(str(pkg.get("tier")))),
                              ("Protected", pkg.get("protected_reason") or ("Yes" if pkg.get("protected") else "No"))):
             group.add(self.Adw.ActionRow(title=label, subtitle=str(value or "—")))
         box.append(group)
@@ -343,5 +344,5 @@ class PackageTransactions:
 
     def finish_details_log(self, box, sheet, status, _error):
         if sheet in self.state.dialogs and _receipt_ok(status or {}) and status.get("log_tail"):
-            box.append(self.text_label("Recent apt log", "heading"))
+            box.append(self.text_label("Activity log", "heading"))
             box.append(self.text_label("\n".join(str(x) for x in status["log_tail"]), "monospace", selectable=True))

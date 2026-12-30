@@ -28,8 +28,8 @@ _HOUSE_CA_STATUS_DOOR = "/api/v1/network/house-ca/status-the-house-ca-root-and-l
 _PAIR_YES_DOOR = ("/api/v1/storage/backup-box-pairing/"
                   "admit-the-homeserver-ask-to-hold-a-backup-drive-on-this-box-checking-the-drive-first")
 
-GUEST_INSTRUCTION = "Accept this from your HomeServer in Admin Mode"
-GATEWAY_INSTRUCTION = "Act on this from your HomeServer in Admin Mode"
+GUEST_INSTRUCTION = "Accept this in your HomeServer settings."
+GATEWAY_INSTRUCTION = "Open your HomeServer settings to act on this."
 # A link-up door answers this when its attendance is absent or stale; it asks the PIN like the rest.
 ADMIN_REFUSALS = PIN_REFUSALS | {"link-up-admin-required"}
 SPECS = [
@@ -147,8 +147,8 @@ def _own_mac() -> str:
         if status != 200 or not receipt or receipt.get("ok") is not True or receipt.get("service") != "caduceus":
             return ""
         seat = receipt.get("seat")
-        mac = seat.get("mac") if isinstance(seat, dict) else None
-        return mac if isinstance(mac, str) and re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac) else ""
+        mac = _text(seat.get("mac")).lower() if isinstance(seat, dict) else ""
+        return mac if re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac) else ""
     except (OSError, HTTPException, ValueError, urllib.error.URLError):
         return ""
 
@@ -178,6 +178,7 @@ def _read_notifications_model() -> dict[str, Any]:
             values = []
         if not isinstance(values, list):
             return model
+        gateway = _is_gateway()
         items = []
         own_mac = None
         for value in values:
@@ -231,14 +232,24 @@ def _read_notifications_model() -> dict[str, Any]:
                         and type(size) is int and size >= 1):
                     item["act"] = {"verb": "pair-yes", "label": _text(act.get("label")) or "Yes", "fields": {
                         "homeserver_mac": homeserver_mac, "main_size_bytes": size}}
+            if not gateway and not item.get("act"):
+                if (state != "pending" or kind != "update-available"
+                        or item["body"].casefold() == "0 modules behind"):
+                    continue
+                # An update notice's sender is the device that checked for updates.
+                if own_mac is None:
+                    own_mac = _own_mac()
+                if not own_mac or mac.lower() != own_mac:
+                    continue
+                item["instruction"] = "Open Updates in Settings to install this update."
+                item["actions"] = []  # The ledger's Dismiss is a HomeServer action.
             items.append(item)
-        gateway = _is_gateway()
+        items = _fold(items, gateway=gateway)
         if gateway:
-            count = sum(isinstance(item, dict) and item.get("state") == "pending" for item in values)
+            count = sum(bool(item["actions"] or item.get("act")) for item in items)
         else:
-            # Only pair requests already validated for this appliance are actionable here.
-            count = sum(bool(item.get("act")) for item in items)
-        model.update(state="ready" if items else "empty", pending_count=count, notifications=_fold(items, gateway=gateway),
+            count = len(items)
+        model.update(state="ready" if items else "empty", pending_count=count, notifications=items,
                      message="" if items else "No household notifications.")
     except (OSError, HTTPException, ValueError, urllib.error.URLError):
         pass
@@ -498,29 +509,42 @@ def _watch(widget: Any, render: Callable[[dict[str, Any]], None]) -> Callable[..
 
 
 def build_indicator(activate: Callable[[], None]) -> tuple[Any, Callable[[dict[str, Any]], None]]:
-    from gi.repository import Gio, Gtk
+    from gi.repository import Gio, Gtk, Pango
 
     button = Gtk.Button(tooltip_text="Notifications")
     line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     icon = Gio.ThemedIcon.new_from_names((PLUG["icon"], "notifications-symbolic", "mail-unread-symbolic"))
     line.append(Gtk.Image.new_from_gicon(icon))
-    count = Gtk.Label(label="…")
+    count = Gtk.Label(visible=False, single_line_mode=True, ellipsize=Pango.EllipsizeMode.NONE)
     line.append(count)
     button.set_child(line)
 
     def render(model: dict[str, Any]) -> None:
         pending = model["pending_count"]
-        count.set_text(str(pending) if pending is not None else "?")
+        count.set_text(str(pending) if pending is not None else "")
+        count.set_visible(pending is not None)
         button.set_tooltip_text(f"Notifications: {pending} waiting" if pending is not None else model["message"])
 
-    refresh = _watch(button, render)
+    # After the inbox supplies a snapshot, its render owns the badge. A header
+    # read that finishes later must not overwrite the count for the visible list.
+    inbox_seen = False
+
+    def render_header(model: dict[str, Any]) -> None:
+        if not inbox_seen:
+            render(model)
+
+    def render_inbox(model: dict[str, Any]) -> None:
+        nonlocal inbox_seen
+        inbox_seen = True
+        render(model)
+
+    _watch(button, render_header)
 
     def clicked(_button: Any) -> None:
-        refresh()
         activate()
 
     button.connect("clicked", clicked)
-    return button, render
+    return button, render_inbox
 
 
 def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> Any:
@@ -548,7 +572,7 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
     trust_action = {"busy": False, "message": ""}
 
     def prompt_pin() -> str | None:
-        return GATE.prompt_pin(stack, "Enter your PIN to enter Admin Mode.")
+        return GATE.prompt_pin(stack, "Enter your PIN to confirm this change.")
 
     def action_column(item: dict[str, Any]) -> Any:
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)

@@ -25,6 +25,7 @@ from ._harmonia_updates_doors import (
     _update_now,
 )
 from ._harmonia_updates_format import (
+    _format_failure_copy_text,
     _local_time,
     _normalise_history,
     _parse_finished_at,
@@ -42,9 +43,17 @@ class UpdateWatch:
 
 
 class UpdatesStatus:
+    def last_update_failed(self) -> bool:
+        history = self.state.history if self.state.history_ready else []
+        latest = self._latest_run_failed(history)
+        headline_failed = (self.state.headline or {}).get("state") == "failed"
+        return latest if history and latest is not None else headline_failed
+
     def render_update_buttons(self) -> None:
         pending = self.software_update_count
-        if self.software_pending is not True:
+        retry = self.last_update_failed() or self.update_retry
+        update_primary = self.state.update_busy or (self.state.status_ready and (self.software_pending is True or retry))
+        if not update_primary:
             self.check_button.add_css_class("suggested-action")
             self.check_button.add_css_class("pill")
             self.update_button.remove_css_class("suggested-action")
@@ -54,7 +63,8 @@ class UpdatesStatus:
             self.update_button.add_css_class("suggested-action")
         self.check_button.set_sensitive(not self.state.check_busy and not self.state.update_busy)
         if not self.state.update_busy:
-            self.update_button.set_label(f"Update Now ({pending})" if pending else "Update Now")
+            label = f"Update Now ({pending})" if pending else "Update Now"
+            self.update_button.set_label("Try again" if retry and not self.software_pending else label)
             self.update_button.set_sensitive(self.state.status_ready and not self.state.check_busy)
 
     def restore_action_focus(self, widget: Any, had_focus: bool) -> None:
@@ -62,22 +72,15 @@ class UpdatesStatus:
         if had_focus and root is not None and root.get_focus() is None and widget.get_mapped() and widget.is_sensitive():
             widget.grab_focus()
 
-    def append_failure_diagnostics(self, box: Any, failure: dict[str, Any], *, overview: bool=False) -> None:
+    def append_failure_diagnostics(self, box: Any, failure: dict[str, Any]) -> None:
         module = _text(failure["module"]) or "Unknown module"
         signal = _text(failure["signal"]) or "No signal returned"
         summary = _text(failure.get("summary"))
         detail = _text(failure.get("detail"))
-        if overview:
-            module = module[:61].rstrip() + "…" if len(module) > 64 else module
-            text = summary or signal
-            limit = 240 if summary else 180
-            text = text[:limit - 1].rstrip() + "…" if len(text) > limit else text
-        else:
-            text = summary or signal
-        title = self.Gtk.Label(label=f"{module}: {text}", xalign=0, wrap=True, selectable=True, hexpand=True)
+        title = self.Gtk.Label(label=f"{module}: {summary or signal}", xalign=0, wrap=True, selectable=True, hexpand=True)
         title.set_width_chars(1)
         title.set_wrap_mode(self.Pango.WrapMode.WORD_CHAR)
-        title.add_css_class("error" if overview else "monospace" if not summary else "heading")
+        title.add_css_class("heading" if summary else "monospace")
         box.append(title)
         if detail:
             detail_label = self.Gtk.Label(label=detail, xalign=0, wrap=True, selectable=True, hexpand=True)
@@ -100,13 +103,15 @@ class UpdatesStatus:
         history_ready = self.state.history_ready
         history = self.state.history if history_ready else []
         empty_history = history_ready and not history
-        latest_failed = self._latest_run_failed(history) if history_ready else None
+        latest_failed = self.last_update_failed()
         answer = self.state.headline
         headline = answer["headline"] if answer is not None else "Update status unavailable"
         state = answer["state"] if answer is not None else "unavailable"
         # The headline door's "waiting" describes config files, not software.
         # Only the owner's software check can supply a software count.
-        if state in ("waiting", "current", "no-runs") and self.software_pending is not None:
+        if latest_failed:
+            state, headline = "failed", "Last update didn't finish"
+        elif state in ("waiting", "current", "no-runs") and self.software_pending is not None:
             pending = self.software_update_count
             if self.software_pending:
                 state = "waiting"
@@ -122,7 +127,7 @@ class UpdatesStatus:
             state, headline = "unchecked", "Check for software updates"
         elif empty_history and headline == "No update runs recorded yet":
             headline = "No updates checked yet"
-        style = "error" if state in ("failed", "unavailable") else "success" if state == "current" else ""
+        style = "success" if state == "current" else ""
         self.headline_label.set_text(headline)
         for css_class in ("success", "error"):
             self.headline_label.remove_css_class(css_class)
@@ -130,8 +135,8 @@ class UpdatesStatus:
             self.headline_label.add_css_class(style)
         if state == "current":
             icons, icon_style = ("emblem-ok-symbolic", "object-select-symbolic"), "success"
-        elif style == "error":
-            icons, icon_style = ("dialog-error-symbolic", "dialog-warning-symbolic"), "error"
+        elif state in ("failed", "unavailable"):
+            icons, icon_style = ("dialog-warning-symbolic",), "dim-label"
         else:
             icons, icon_style = (PLUG["icon"], "system-software-update-symbolic", "folder-download-symbolic"), "accent"
         self.status_icon.set_from_gicon(Gio.ThemedIcon.new_from_names(icons))
@@ -181,26 +186,33 @@ class UpdatesStatus:
             button.update_property([self.Gtk.AccessibleProperty.LABEL], [f"Open update history: {tooltip}"])
             button.set_visible(True)
 
-        self.clear(self.failure_signals_box)
-        if latest_failed is True and history:
-            failures = history[0]["failures"]
-            if failures:
-                for failure in failures[:3]:
-                    self.append_failure_diagnostics(self.failure_signals_box, failure, overview=True)
-                if len(failures) > 3:
-                    more_label = self.Gtk.Label(label="Further failure signals are in History.", xalign=0, wrap=True)
-                    more_label.add_css_class("dim-label")
-                    self.failure_signals_box.append(more_label)
-            else:
-                self.append_message(self.failure_signals_box, "No failure signal was returned.", error=True)
+        self.render_update_feedback()
 
-        status_error = self.state.status_error
-        if not self.state.status_ready and not status_error:
-            status_error = "Update status unavailable."
-        self.status_error_label.set_text(status_error)
-        self.status_error_label.set_visible(bool(status_error) and not self.state.update_busy)
+    def render_update_feedback(self) -> None:
+        summary, diagnostics = "", []
+        if not self.state.update_busy:
+            if self.last_update_failed():
+                summary = "You can keep using this device."
+                if self.state.timer_known and self.state.timer_enabled:
+                    summary += " It will try again at the next scheduled update."
+                history = self.state.history if self.state.history_ready else []
+                if history and history[0]["outcome"] == "failed":
+                    diagnostics.extend(_format_failure_copy_text(history[0]["finished_at"], failure)
+                                       for failure in history[0]["failures"])
+            if not self.state.status_ready:
+                summary += (" " if summary else "") + "Update controls aren't available right now."
+            diagnostics.extend(filter(None, (self.state.status_error, self.update_diagnostic)))
+        self.update_summary_label.set_text(summary)
+        self.update_summary_label.set_visible(bool(summary))
+        text = "\n\n".join(diagnostics)
+        if text != self.technical_text.get_text():
+            self.technical_details.set_expanded(False)
+            self.technical_text.set_text(text)
+        self.technical_details.set_visible(bool(text))
 
-    def show_update_message(self, text: str, style: str="dim-label", *, running: bool=False) -> None:
+    def show_update_message(self, text: str, style: str="dim-label", *, running: bool=False, diagnostic: str="") -> None:
+        self.update_diagnostic = diagnostic
+        self.render_update_feedback()
         self.update_message_label.set_text(text)
         for css_class in ("success", "error", "dim-label"):
             self.update_message_label.remove_css_class(css_class)
@@ -231,6 +243,7 @@ class UpdatesStatus:
         message = self.state.timer_message or "Install available updates automatically on schedule."
         self.timer_row.set_subtitle(self.GLib.markup_escape_text(message))
         self.render_schedule()
+        self.render_update_feedback()
 
     def _refresh_headline(self) -> None:
         self.render_status()
@@ -373,7 +386,8 @@ class UpdatesStatus:
                     self.software_update_count = count
             self.show_update_message("Update check finished.", "success")
         else:
-            self.show_update_message("Could not check for updates.", "error")
+            self.show_update_message("Could not check for updates. Try again in a moment.",
+                                     diagnostic=error or _receipt_error(receipt, ""))
         self.render_status()
         self.restore_action_focus(button, had_focus)
         self.refresh_all()
@@ -386,6 +400,7 @@ class UpdatesStatus:
         self.state.update_sequence += 1
         sequence = self.state.update_sequence
         self.state.update_busy = True
+        self.update_retry = False
         self.software_pending = None
         self.software_update_count = 0
         self.render_update_buttons()
@@ -394,7 +409,6 @@ class UpdatesStatus:
         self.update_button.update_property([self.Gtk.AccessibleProperty.LABEL], ["An update is running."])
         self.update_button.update_state([self.Gtk.AccessibleState.BUSY], [True])
         self.update_spinner.start()
-        self.status_error_label.set_visible(False)
         self.show_update_message(f"Asking this {self.device} to update…")
         watch = UpdateWatch(sequence, pressed_at, shelf_version())
         threading.Thread(
@@ -406,9 +420,10 @@ class UpdatesStatus:
     def update_is_current(self, watch: UpdateWatch) -> bool:
         return self.state.alive and self.state.update_busy and watch.sequence == self.state.update_sequence
 
-    def settle_update(self, text: str, style: str="dim-label") -> None:
+    def settle_update(self, text: str, style: str="dim-label", *, diagnostic: str="", retry: bool=False) -> None:
+        self.update_retry = retry
         self.release_update_button()
-        self.show_update_message(text, style)
+        self.show_update_message(text, style, diagnostic=diagnostic)
 
     def draw_update_clock(self, elapsed: int) -> None:
         minutes, seconds = divmod(elapsed, 60)
@@ -461,7 +476,7 @@ class UpdatesStatus:
                 unit = "module" if updated == 1 else "modules"
                 message += f" {updated} {unit} updated."
         else:
-            message, style = "The update failed.", "error"
+            message, style = "The update didn't finish. You can try again.", "dim-label"
         shelf_at_finish = shelf_version()
         if (shelf_at_press != shelf_at_finish
                 and all(re.fullmatch(r"sha-[0-9a-fA-F]{40}", version)
@@ -475,7 +490,8 @@ class UpdatesStatus:
             return False
         state = receipt.get("state") if isinstance(receipt, dict) else None
         if no_answer:
-            self.settle_update(f"This {self.device} did not answer. The update may not have started.")
+            self.settle_update(f"This {self.device} did not answer. The update may not have started.",
+                               diagnostic=error or "", retry=True)
         elif state == "busy" or (state != "failed" and _receipt_ok(receipt or {})):
             message = "An update is already running." if state == "busy" else "An update is running."
             self.draw_update_clock(int(monotonic() - watch.pressed_at))
@@ -483,11 +499,8 @@ class UpdatesStatus:
             self.state.update_clock_source = self.GLib.timeout_add(1_000, self.tick_update_clock, watch)
             self.state.update_poll_source = self.GLib.timeout_add(UPDATE_POLL_MS, self.poll_update_history, watch)
         else:
-            fallback = "Update request refused."
-            refusal = error or _receipt_error(receipt, fallback)
-            if re.search(r"caduceus|harmonia|agathodaimon|sbin|!", refusal, re.IGNORECASE):
-                refusal = fallback
-            self.settle_update(refusal, "error")
+            self.settle_update("Couldn't start the update. You can try again.",
+                               diagnostic=error or _receipt_error(receipt, "Update request refused."), retry=True)
         return False
 
     def send_update(self, watch: UpdateWatch) -> None:

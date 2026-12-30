@@ -6,6 +6,8 @@ from ._common import _receipt_ok
 from functools import partial
 from ._packages_support import _LIST, _SEARCH, _size
 
+TIER_LABELS = {"user": "Your Apps", "orphans": "Unused", "configs": "Saved Settings", "core": "System"}
+
 
 class PackageLists:
     def build_lists(self):
@@ -14,10 +16,10 @@ class PackageLists:
         self.searchbar.set_margin_end(12)
         self.searchbar.set_margin_top(8)
         self.searchbar.set_margin_bottom(8)
-        self.search = self.Gtk.SearchEntry(placeholder_text="Search Debian packages, apps, or CLI tools…", hexpand=True)
+        self.search = self.Gtk.SearchEntry(placeholder_text="Search apps and tools…", hexpand=True)
         self.searchbar.append(self.search)
 
-        scopes, _, _ = self.toggles([("all", "All"), ("apps", "Apps"), ("cli", "CLI")], self.scope_changed)
+        scopes, _, _ = self.toggles([("all", "All"), ("apps", "Apps"), ("cli", "Tools")], self.scope_changed)
         self.searchbar.append(scopes)
         self.body.append(self.searchbar)
         self.paned = self.Gtk.Paned(orientation=self.Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
@@ -31,8 +33,8 @@ class PackageLists:
         self.available = self.make_list()
         self.installed = self.make_list()
         self.available[5].add_named(self.Adw.StatusPage(
-            title="Search Debian packages",
-            description="Type a package, app, or tool name above to search."), "prompt")
+            title="Find apps and tools",
+            description="Type the name of an app or tool above."), "prompt")
         self.paned.set_start_child(self.available[5])
         self.bottom = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, vexpand=True)
         tierbar = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -41,8 +43,7 @@ class PackageLists:
         tierbar.set_margin_top(8)
         tierbar.set_margin_bottom(8)
         self.tiers, self.rename_tier, self.select_tier = self.toggles([
-            ("user", "Installed by You (0)"), ("orphans", "Orphans (0)"),
-            ("configs", "Configs (0)"), ("core", "Core (0)"),
+            (key, f"{label} (0)") for key, label in TIER_LABELS.items()
         ], self.tier_changed)
         tierbar.append(self.tiers)
         self.bulk = self.Gtk.Button(visible=False, halign=self.Gtk.Align.END, hexpand=True)
@@ -197,7 +198,7 @@ class PackageLists:
             button.set_tooltip_text(str(data.get("protected_reason") or "This package protects the system."))
         elif is_installed:
             action = "purge" if self.state.tier == "configs" else "remove"
-            button = self.Gtk.Button(label="Purge" if action == "purge" else "Remove")
+            button = self.Gtk.Button(label="Delete Settings" if action == "purge" else "Remove")
             button.add_css_class("destructive-action")
             button.connect("clicked", lambda *_: self.simulate(action, [pkg]))
         elif data.get("installed"):
@@ -294,8 +295,7 @@ class PackageLists:
         counts = result.get("counts") or {}
         self.state.counts = counts
         self.state.truncated = result.get("truncated") is True
-        for key, label in (("user", "Installed by You"), ("orphans", "Orphans"),
-                           ("configs", "Configs"), ("core", "Core")):
+        for key, label in TIER_LABELS.items():
             self.rename_tier(key, f"{label} ({counts.get(key, 0)})")
         if result.get("interrupted_dpkg") is True:
             self.state.interrupted = True
@@ -306,11 +306,11 @@ class PackageLists:
         self.update_store(self.installed, items)
         show = tier in ("orphans", "configs") and bool(counts.get(tier))
         self.bulk.set_visible(show)
-        self.bulk.set_label(f"Clean Up ({_size(counts.get('orphans_reclaim_kb'))})" if tier == "orphans" else "Purge All")
+        self.bulk.set_label(f"Clean Up ({_size(counts.get('orphans_reclaim_kb'))})" if tier == "orphans" else "Delete All Saved Settings")
         self.bulk.set_sensitive(not self.state.busy and not self.state.mutating and not self.state.tx.get("active") and
                            (tier != "configs" or not self.state.truncated))
-        if tier == "configs" and self.state.truncated:
-            self.bulk.set_tooltip_text("Too many configuration packages to purge in one request.")
+        self.bulk.set_tooltip_text("Too many saved settings to delete at once. Delete them one at a time."
+                                   if tier == "configs" and self.state.truncated else None)
 
     def launch_app(self, data):
         app = self.Gio.DesktopAppInfo.new(data.get("desktop_id") or "")

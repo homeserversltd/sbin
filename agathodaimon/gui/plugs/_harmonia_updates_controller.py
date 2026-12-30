@@ -220,7 +220,8 @@ class HarmoniaUpdatesController(UpdatesView, UpdatesStatus, UpdatesModules, Upda
                 return False
             root = self.stack.get_root()
             focus = root.get_focus() if root is not None else None
-            targets = [*self.outcome_buttons, self.update_button, self.check_button, self.timer_switch, self.schedule_row,
+            targets = [*self.outcome_buttons, self.update_button, self.check_button,
+                       self.technical_details, self.copy_technical_details, self.timer_switch, self.schedule_row,
                        self.safe_info, self.safe_mode_switch, *self.state.action_focus, self.modules_button,
                        self.history_button, self.silenced_button]
             targets = [widget for widget in targets if widget.get_mapped()
