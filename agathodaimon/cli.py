@@ -268,7 +268,7 @@ def _fresh_envelope(band: str) -> dict:
     stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     version = _shelf_version()
     return {"schema": "caduceus.staff.v1", "intent_id": "agathodaimon-" + band.replace("/", "-") + "-" + stamp,
-            "transition": band, "origin_of_intent": "near", "version": version, "timestamp": stamp, "payload": {}}
+            "transition": band, "version": version, "timestamp": stamp, "payload": {}}
 
 
 _HAND_SECRET_NAMES = {"pin", "oldPin", "newPin", "key", "password", "passphrase", "token", "secret", "oldPassword", "newPassword", "currentPassword", "vaultPassword", "devicePasswords"}

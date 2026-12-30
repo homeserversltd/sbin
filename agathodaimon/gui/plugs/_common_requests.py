@@ -5,9 +5,11 @@ import json
 import os
 import threading
 import uuid
+from datetime import datetime, timezone
 from http.client import HTTPException
 from typing import Any
 from agathodaimon._caduceus_socket import open_local_caduceus_connection, request_local_caduceus
+from agathodaimon._nidus.path import shelf_version
 
 def _caduceus_url() -> str:
     return os.environ.get("CADUCEUS_URL") or ""
@@ -34,7 +36,8 @@ def _staff_envelope(path: str, payload: dict[str, Any] | None = None) -> dict[st
         'schema': 'caduceus.staff.v1',
         'intent_id': f'agathodaimon-gui-{uuid.uuid4()}',
         'transition': path,
-        'target': 'dark',
+        'version': shelf_version() or 'unknown',
+        'timestamp': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
     }
     if payload is not None:
         envelope['payload'] = payload

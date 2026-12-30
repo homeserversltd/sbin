@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 from agathodaimon import _load_trace
 from agathodaimon._nidus.path import appliance_runtime_path
 SCHEMA = "caduceus.staff.v1"
+_FROZEN_KERNEL = ("schema", "intent_id", "transition", "version", "timestamp")
 SECRET_FIELD_INVALID = "agathodaimon-envelope-secret-field-invalid"
 _PIN_FIELDS = ("pin", "oldPin", "newPin")
 _REDACTED_PIN = "[REDACTED]"
@@ -46,13 +47,13 @@ class EnvelopeError(ValueError): pass
 
 
 def _envelope_kernel() -> tuple[str, ...]:
-    """Read the current local seat; an unavailable or malformed seat is primitive."""
+    """Read the local seat without letting an unavailable seat disable the kernel."""
     path = appliance_runtime_path("seats") / (SCHEMA + ".json")
     try:
         info = path.stat()
         return _read_envelope_kernel(path, (info.st_mtime_ns, info.st_ino))
     except OSError:
-        return ()
+        return _FROZEN_KERNEL
 
 
 @lru_cache(maxsize=1)
@@ -60,7 +61,7 @@ def _read_envelope_kernel(path: Path, fingerprint: tuple[int, int]) -> tuple[str
     try:
         seat = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, RecursionError):
-        return ()
+        return _FROZEN_KERNEL
     if isinstance(seat, dict):
         schema = seat.get("schema")
         if isinstance(schema, str) and schema != SCHEMA:
@@ -68,9 +69,11 @@ def _read_envelope_kernel(path: Path, fingerprint: tuple[int, int]) -> tuple[str
         kernel = seat.get("kernel")
         if schema == SCHEMA and isinstance(kernel, dict):
             required = kernel.get("required")
-            if isinstance(required, list) and all(isinstance(k, str) for k in required):
+            if (isinstance(required, list) and len(required) == len(_FROZEN_KERNEL)
+                    and all(isinstance(k, str) for k in required)
+                    and set(required) == set(_FROZEN_KERNEL)):
                 return tuple(required)
-    return ()
+    return _FROZEN_KERNEL
 
 
 @dataclass(frozen=True)
@@ -89,7 +92,6 @@ class Request:
     secret_fields: tuple[str, ...] = ()
     known_fields: tuple[str, ...] = ()
     declared_flags: tuple[str, ...] = ()
-    rooms: tuple[str, ...] = ()
     gate_pin_present: bool = False
     secret_bytes: dict[str, bytearray] = field(default_factory=dict, repr=False, compare=False)
 
@@ -188,7 +190,6 @@ def read(
     *,
     known_fields: Sequence[str] = (),
     declared_flags: Sequence[str] = (),
-    rooms: Sequence[str] = (),
     secret: Sequence[str] = (),
     secret_bytes: Sequence[str] = (),
     max_input_bytes: int | None = None,
@@ -272,16 +273,14 @@ def read(
 
         if envelope:
             source = source if isinstance(source, Mapping) else {}
-            payload = _selected(source, tuple(known_fields) + tuple(declared_flags) + tuple(rooms) + tuple(secret))
-            for group, names in (("flags", declared_flags), ("rooms", rooms)):
-                candidates = []
-                for container in (source, value):
-                    nested = container.get(group) if isinstance(container, Mapping) else None
-                    if isinstance(nested, Mapping):
-                        scoped = nested.get("exousia")
-                        if isinstance(scoped, Mapping): candidates.append(scoped)
-                        candidates.append(nested)
-                for candidate in candidates: payload.update(_selected(candidate, names))
+            payload = _selected(source, tuple(known_fields) + tuple(declared_flags) + tuple(secret))
+            for container in (source, value):
+                flags = container.get("flags")
+                if isinstance(flags, Mapping):
+                    scoped = flags.get("exousia")
+                    if isinstance(scoped, Mapping):
+                        payload.update(_selected(scoped, declared_flags))
+                    payload.update(_selected(flags, declared_flags))
         else:
             payload = _selected(value, tuple(known_fields) + tuple(secret))
         for name in byte_fields:
@@ -291,7 +290,7 @@ def read(
             value.get("intent_id") if envelope else None, value.get("transition") if envelope else None,
             value.get("version") if envelope else None, value.get("timestamp") if envelope else None,
             load_context_present, load_context, secret_fields=tuple(secret) + byte_fields,
-            known_fields=tuple(known_fields), declared_flags=tuple(declared_flags), rooms=tuple(rooms),
+            known_fields=tuple(known_fields), declared_flags=tuple(declared_flags),
             gate_pin_present=_gate_pin.get(), secret_bytes=material,
         )
     except BaseException:
@@ -362,7 +361,7 @@ def _leaf_only(value: Any) -> Any:
 
 def _declared_echo(request: Request) -> dict[str, Any]:
     value = request.value
-    names = set(request.known_fields + request.declared_flags + request.rooms + request.secret_fields)
+    names = set(request.known_fields + request.declared_flags + request.secret_fields)
 
     def field(name: str, item: Any) -> Any:
         if name in request.secret_fields or name in _PIN_FIELDS:
@@ -380,27 +379,31 @@ def _declared_echo(request: Request) -> dict[str, Any]:
                 result["exousia"] = children
         return result
 
-    carried = {key: _leaf_only(value[key]) for key in (_envelope_kernel() or ("schema",)) if key in value}
+    carried = {key: _leaf_only(value[key]) for key in _envelope_kernel() if key in value}
     if "stamps" in value:
         stamps = value["stamps"]
-        carried["stamps"] = [
-            ({key: _leaf_only(stamp[key]) for key in ("verb", "outcome", "timestamp") if key in stamp}
-             or {"undeclared_keys_left_out": True})
-            if isinstance(stamp, Mapping) else _leaf_only(stamp)
-            for stamp in stamps
-        ] if isinstance(stamps, list) else _leaf_only(stamps)
+        if isinstance(stamps, list):
+            projected = []
+            for stamp in stamps:
+                if isinstance(stamp, Mapping):
+                    fields = {key: _leaf_only(stamp[key]) for key in ("verb", "outcome", "timestamp") if key in stamp}
+                    if fields:
+                        projected.append(fields)
+                else:
+                    projected.append(_leaf_only(stamp))
+            carried["stamps"] = projected
+        else:
+            carried["stamps"] = _leaf_only(stamps)
     source = value.get("payload")
     if isinstance(source, Mapping):
-        payload = {key: field(key, item) for key, item in source.items() if key in names and key not in ("flags", "rooms")}
-        for key, allowed in (("flags", request.declared_flags), ("rooms", request.rooms)):
-            nested = group(source.get(key), allowed)
-            if nested:
-                payload[key] = nested
-        carried["payload"] = payload
-    for key, allowed in (("flags", request.declared_flags), ("rooms", request.rooms)):
-        nested = group(value.get(key), allowed)
+        payload = {key: field(key, item) for key, item in source.items() if key in names and key != "flags"}
+        nested = group(source.get("flags"), request.declared_flags)
         if nested:
-            carried[key] = nested
+            payload["flags"] = nested
+        carried["payload"] = payload
+    nested = group(value.get("flags"), request.declared_flags)
+    if nested:
+        carried["flags"] = nested
     if request.gate_pin_present:
         carried.setdefault("flags", {}).setdefault("exousia", {})["pin"] = _REDACTED_PIN
     return carried
@@ -446,7 +449,6 @@ def attach(receipt: dict[str, Any], request: Request) -> dict[str, Any]:
 def read_fields(
     *fields: str,
     flags: Sequence[str] = (),
-    rooms: Sequence[str] = (),
     secret: Sequence[str] = (),
     secret_bytes: Sequence[str] = (),
     max_input_bytes: int | None = None,
@@ -454,7 +456,7 @@ def read_fields(
     quiet_on_tty: bool = False,
 ) -> Request:
     return read(
-        known_fields=fields, declared_flags=flags, rooms=rooms, secret=secret,
+        known_fields=fields, declared_flags=flags, secret=secret,
         secret_bytes=secret_bytes,
         max_input_bytes=max_input_bytes, byte_stream=byte_stream, quiet_on_tty=quiet_on_tty,
     )
