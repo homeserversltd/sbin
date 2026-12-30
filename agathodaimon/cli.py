@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 import time
 import json
+import math
 import os
 import re
 import shlex
@@ -281,7 +282,54 @@ def _fresh_envelope(band: str) -> dict:
 _HAND_SECRET_NAMES = {"pin", "oldPin", "newPin", "key", "password", "passphrase", "token", "secret", "oldPassword", "newPassword", "currentPassword", "vaultPassword", "devicePasswords"}
 
 
-def _hand_options(words: list[str]) -> dict:
+def _normalize_bare_payload(stub: dict, cli_target: str) -> dict:
+    if "schema" in stub:
+        return stub
+    envelope = _fresh_envelope(cli_target)
+    payload = envelope["payload"]
+    if isinstance(stub.get("payload"), dict):
+        payload.update(stub["payload"])
+    if isinstance(stub.get("flags"), dict):
+        envelope["flags"] = stub["flags"]
+    for key, value in stub.items():
+        if key in {"payload", "flags"} and isinstance(value, dict):
+            continue
+        if key in payload and (type(payload[key]) is not type(value) or payload[key] != value):
+            raise ValueError("agathodaimon-dry-run-conflict" if key == "dry-run"
+                             else "agathodaimon-payload-conflict")
+        payload[key] = value
+    return envelope
+
+
+def _bad_json_constant(_value):
+    raise ValueError("invalid JSON constant")
+
+
+def _option_value(value: str, types: set[str]) -> object:
+    if types == {"string"}:
+        return value
+    if types == {"string", "null"}:
+        return None if value == "null" else value
+    if types == {"boolean"}:
+        if value not in ("true", "false"):
+            raise ValueError("option-invalid-type")
+        return value == "true"
+    try:
+        typed = json.loads(value, parse_constant=_bad_json_constant)
+    except (ValueError, RecursionError):
+        typed = value
+    if types == {"integer"} and type(typed) is not int:
+        raise ValueError("option-invalid-type")
+    if types == {"number"} and not (type(typed) is int or (type(typed) is float and math.isfinite(typed))):
+        raise ValueError("option-invalid-type")
+    if (types == {"array"} and not isinstance(typed, list)) or (types == {"object"} and not isinstance(typed, dict)):
+        raise ValueError("option-invalid-type")
+    return value if isinstance(typed, str) else typed
+
+
+def _hand_options(words: list[str], seat: dict | None) -> dict:
+    payload = seat.get("payload") if seat is not None else None
+    fields = payload.get("fields") if isinstance(payload, dict) else None
     result = {}
     repeated = set()
     i = 0
@@ -292,18 +340,19 @@ def _hand_options(words: list[str]) -> dict:
         name, equal, value = word[2:].partition("=")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) or name in {"action", "op", "operation", "verb", "command", "mode", "args"} or name in _HAND_SECRET_NAMES:
             raise ValueError("invalid or forbidden long option")
-        if not equal:
-            if name == "dry-run" or i + 1 >= len(words) or words[i + 1].startswith("--"):
-                value = "true"
-            else:
+        field = fields.get(name) if isinstance(fields, dict) else None
+        declared = field.get("type") if isinstance(field, dict) else None
+        types = ({"boolean"} if name == "dry-run" else {declared} if isinstance(declared, str)
+                 else {kind for kind in declared if isinstance(kind, str)} if isinstance(declared, list) else set())
+        if not equal and (i + 1 >= len(words) or words[i + 1].startswith("--")):
+            if "boolean" not in types:
+                raise ValueError("option-value-missing")
+            typed = True
+        else:
+            if not equal:
                 i += 1
                 value = words[i]
-        try:
-            typed = json.loads(value, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid JSON constant")))
-            if isinstance(typed, str):
-                typed = value
-        except (ValueError, json.JSONDecodeError):
-            typed = value
+            typed = _option_value(value, types)
         if name in result:
             if name not in repeated:
                 result[name] = [result[name]]
@@ -360,13 +409,14 @@ def _walk_chord(path: Path, envelope: dict) -> int:
     return _chord._walk_chord(path, envelope, runtime)
 
 
-def _dry_run_admits(path: Path, envelope: dict | None, argv: list[str] | None = None) -> bool:
+def _dry_run_admits(path: Path, envelope: dict | None, argv: list[str] | None = None, *, hand_options=False) -> bool:
     payload = envelope.get("payload") if isinstance(envelope, dict) else None
     args = payload.get("args") if isinstance(payload, dict) else None
     candidates = (args if isinstance(args, list) else []) + (argv if isinstance(argv, list) else [])
-    if (isinstance(payload, dict) and payload.get("dry-run") is True) or any(
-        arg in ("--dry-run", "--dry-run=true") for arg in candidates if isinstance(arg, str)
-    ):
+    # Hand-form argv has already become typed payload fields. In particular,
+    # the token pair `--dry-run false` must not suppress a live act's deed.
+    if (isinstance(payload, dict) and payload.get("dry-run") is True) or (
+            not hand_options and any(arg in ("--dry-run", "--dry-run=true") for arg in candidates)):
         _request_state.set(_request_state.get()._replace(dry_run=True))
     if not isinstance(payload, dict) or "dry-run" not in payload:
         args = payload.get("args") if isinstance(payload, dict) else None
@@ -406,7 +456,7 @@ def _dry_run_admits(path: Path, envelope: dict | None, argv: list[str] | None = 
     return False
 
 
-def _dry_run_argv(envelope: dict | None, argv: list[str] | None) -> list[str] | None:
+def _dry_run_argv(envelope: dict | None, argv: list[str] | None, *, hand_options=False) -> list[str] | None:
     payload = envelope.get("payload") if isinstance(envelope, dict) else None
     if not isinstance(payload, dict) or "dry-run" not in payload:
         return argv
@@ -415,10 +465,25 @@ def _dry_run_argv(envelope: dict | None, argv: list[str] | None) -> list[str] | 
         argv = list(args) if isinstance(args, list) and all(isinstance(arg, str) for arg in args) else []
     else:
         argv = list(argv)
-    argv = [arg for arg in argv if arg not in ("--dry-run=true", "--dry-run=false")]
-    if payload["dry-run"] and "--dry-run" not in argv:
-        argv.append("--dry-run")
-    return argv
+    remaining = []
+    dry_run = payload["dry-run"] is True
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        i += 1
+        if arg == "--dry-run":
+            if hand_options and i < len(argv) and argv[i] in ("true", "false"):
+                dry_run = dry_run or argv[i] == "true"
+                i += 1
+            else:
+                dry_run = True
+        elif arg == "--dry-run=true":
+            dry_run = True
+        elif arg != "--dry-run=false":
+            remaining.append(arg)
+    if dry_run:
+        remaining.insert(remaining.index("--") if "--" in remaining else len(remaining), "--dry-run")
+    return remaining
 
 
 def _stop_has_no_act(path: Path) -> int:
@@ -435,22 +500,27 @@ def _stop_raised(exc: Exception, code: int = 1) -> int:
     return code
 
 
+def _required_payload_admits(path: Path, envelope: dict | None) -> bool:
+    seat = _intent_seat(path.parent if path.is_file() else path)
+    payload_seat = seat.get("payload") if seat is not None else None
+    required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
+    if isinstance(required, list):
+        payload = envelope.get("payload") if envelope is not None else None
+        for key in required:
+            if not isinstance(payload, dict) or key not in payload:
+                _front_answer("caduceus-one-name-required-field-missing", "payload", path,
+                              observed_extra={"missing_field": key})
+                return False
+    return True
+
+
 def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None, argv: list[str] | None = None) -> int:
-    if not _dry_run_admits(path, envelope, argv):
+    if not _dry_run_admits(path, envelope, argv, hand_options=argv is not None):
+        return 2
+    if not _required_payload_admits(path, envelope):
         return 2
     if path.is_dir():
         return _walk_chord(path, envelope)
-    if path.is_file():
-        seat = _intent_seat(path.parent)
-        payload_seat = seat.get("payload") if seat is not None else None
-        required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
-        if isinstance(required, list):
-            payload = envelope.get("payload")
-            for key in required:
-                if not isinstance(payload, dict) or key not in payload:
-                    _front_answer("caduceus-one-name-required-field-missing", "payload", path,
-                                  observed_extra={"missing_field": key})
-                    return 2
     if _index(path.parent).get("hand") == "envelope":
         _request_state.set(_request_state.get()._replace(envelope_hand=True))
         original_stdin = sys.stdin
@@ -475,7 +545,7 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
             return _stop_has_no_act(path.parent)
         print(output.getvalue(), end="")
         return code
-    argv = _dry_run_argv(envelope, argv)
+    argv = _dry_run_argv(envelope, argv, hand_options=argv is not None)
     original_stdin = sys.stdin
     try:
         with _load_trace.span("agathodaimon.staff.import", source_state="dynamic-module"):
@@ -800,6 +870,8 @@ def _pin_required() -> bool | str:
         value = _read_json_nofollow(appliance_runtime_path("config"))
     except FileNotFoundError:
         return False
+    except PermissionError:
+        return "permission-denied"
     except (OSError, UnicodeError, ValueError, RecursionError):
         return "untrusted"
     global_config = value.get("global") if isinstance(value, dict) else None
@@ -845,27 +917,32 @@ def _argv_envelope_has_pin(args: list[str]) -> bool:
     return False
 
 
-def _capture_piped_envelope() -> tuple[dict | None, bool, object]:
+def _capture_piped_envelope(*, strict=False, parse=True) -> tuple[dict | None, bool, object]:
     """Buffer piped stdin once, scrub a PIN, then restore the consumer stream."""
     data = bytearray()
     try:
-        if sys.stdin.isatty():
+        if not strict and sys.stdin.isatty():
             return None, False, None
         # Share the stop reader's byte accounting and single-byte lookahead.
         _envelope._read_bytes(data, _MAX_PIPED_ENVELOPE_BYTES)
         raw = data.decode(getattr(sys.stdin, "encoding", None) or "utf-8",
                           getattr(sys.stdin, "errors", None) or "strict")
     except (AttributeError, OSError, UnicodeError):
-        return None, False, None
+        raise ValueError("invalid-envelope-json") from None
     finally:
         _envelope.wipe_bytes(data)
     del data
+    if not parse:
+        sys.stdin = _EnvelopeStdin(raw)
+        return None, False, None
     envelope = None
     pin_present = False
     pin = None
     try:
         parsed = json.loads(raw)
     except (TypeError, json.JSONDecodeError):
+        if strict:
+            raise ValueError("invalid-envelope-json") from None
         parsed = None
     except (ValueError, RecursionError):
         raise ValueError("invalid-envelope-json") from None
@@ -874,6 +951,8 @@ def _capture_piped_envelope() -> tuple[dict | None, bool, object]:
         pin_present, pin = _take_envelope_pin(envelope)
         if pin_present or unwrapped or _envelope.sensitive_echo():
             raw = json.dumps(envelope, separators=(",", ":"))
+    elif strict:
+        raise ValueError("envelope-must-be-a-json-object")
     sys.stdin = _EnvelopeStdin(raw)
     return envelope, pin_present, pin
 
@@ -918,7 +997,7 @@ def _refuse_undeclared_hand_option_before_argv_guard(args: list[str]) -> bool:
         path = ROOT / target
         if not ((path / "index.py").is_file() or _is_chord(path)):
             return False
-        options = _hand_options(words)
+        options = _hand_options(words, _intent_seat(path))
     except (OSError, TypeError, ValueError, RecursionError):
         return False
     return _refuse_undeclared_hand_option(path, options)
@@ -1136,6 +1215,10 @@ def _administrative_pin_admits(
             return True
     if _boolean_word(_intent_seat(ROOT / target), "exousia") is False:
         return True
+    if pin_required == "permission-denied":
+        _front_answer("exousia-root-or-caduceus-required", "administrative-pin", ROOT / target,
+                      sensitive=True, next_commands=[shlex.join(["caduceus", *target.split("/")])])
+        return False
     if pin_required == "untrusted":
         _refuse_administrative("exousia-config-unreadable")
         return False
@@ -1541,48 +1624,96 @@ def _intent_boolean_declaration(declaration: dict, name: str) -> bool | str | No
     return value if value is None or isinstance(value, bool) else "invalid"
 
 
+def _slash_options_next(args: list[str]) -> list[str]:
+    parts = args[0].split("/")
+    if not all(_CROSSING_PART.fullmatch(part) for part in parts):
+        parts = []
+    command = ["python3", str(ROOT / "cli.py"), *parts]
+    if not parts:
+        return [shlex.join([*command, "--help"])]
+    seat = _intent_seat(ROOT.joinpath(*parts))
+    payload = seat.get("payload") if seat is not None else None
+    fields = payload.get("fields") if isinstance(payload, dict) else None
+    # A refusal must not paste PINs, secret fields, or arbitrary undeclared
+    # values back into a receipt. Where safe replay is unclear, point at help.
+    if _boolean_word(seat, "exousia") is not False:
+        return [shlex.join([*command, "--help"])]
+    name = None
+    for word in args[1:]:
+        if word.startswith("--"):
+            name, equal, value = word[2:].partition("=")
+            if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) or
+                    name.lower().replace("-", "").replace("_", "") in {key.lower() for key in _HAND_SECRET_NAMES}):
+                break
+            if not equal:
+                continue
+        else:
+            value = word
+        if (name != "dry-run" and (not isinstance(fields, dict) or name not in fields)
+                or not re.fullmatch(r"[A-Za-z0-9_.:@/+\-]+", value)):
+            break
+        name = None
+    else:
+        return [shlex.join([*command, *args[1:]])]
+    return [shlex.join([*command, "--help"])]
+
+
 def _main(argv, folder, seats, intents, *, warm_crossing=False):
     args=list(sys.argv[1:] if argv is None else argv)
-    if args and args[-1] == "-h":
+    if args and args[-1] == "-h" and not any(word.startswith("--") for word in args[:-1]):
         args[-1] = "--help"
+    slash = bool(args and "/" in args[0])
+    slash_help = slash and args[1:] == ["--help"]
+    if slash and not slash_help and any(word.startswith("--") for word in args[1:]):
+        _front_answer("agathodaimon-slash-form-rejects-options", "options",
+                      next_commands=_slash_options_next(args))
+        return 2
     wrapped_argv_pin = False
-    if len(args) == 2 and "/" in args[0]:
+    argv_envelope = None
+    argv_normalized = False
+    if slash and len(args) == 2 and not slash_help:
         try:
             argv_envelope = json.loads(args[1])
-        except RecursionError:
+        except (TypeError, ValueError, RecursionError):
             _front_answer("invalid-envelope-json", "parse-envelope")
             return 2
-        except (TypeError, ValueError):
-            argv_envelope = None
-        if isinstance(argv_envelope, dict):
+        if not isinstance(argv_envelope, dict):
+            _front_answer("envelope-must-be-a-json-object", "parse-envelope")
+            return 2
+        try:
+            argv_envelope, unwrapped = _unwrap_receipt(argv_envelope)
+        except ValueError:
+            _front_answer("receipt-carries-no-request", "unwrap-receipt")
+            return 2
+        if unwrapped:
+            wrapped_argv_pin, _pin = _take_envelope_pin(argv_envelope)
+            _pin = None
+        argv_normalized = "schema" not in argv_envelope
+        try:
+            argv_envelope = _normalize_bare_payload(argv_envelope, args[0])
+        except ValueError as exc:
+            _front_answer(str(exc), "payload")
+            return 2
+        payload_check = argv_envelope.get("payload")
+        if isinstance(payload_check, dict):
+            from agathodaimon._envelope import _REDACTED_PIN
+            flags = payload_check.get("flags")
+            if isinstance(flags, dict):
+                exousia = flags.get("exousia")
+                if isinstance(exousia, dict) and exousia.get("pin") == _REDACTED_PIN:
+                    # Copy only the carrier path: a deep copy would recurse before the walk.
+                    carrier = dict(exousia)
+                    carrier.pop("pin")
+                    payload_check = {**payload_check, "flags": {**flags, "exousia": carrier}}
+        if _contains_secret_name(payload_check):
+            _front_answer("invalid-or-forbidden-long-option", "options")
+            return 2
+        if unwrapped:
             try:
-                argv_envelope, unwrapped = _unwrap_receipt(argv_envelope)
-            except ValueError:
-                _front_answer("receipt-carries-no-request", "unwrap-receipt")
+                args[1] = json.dumps(argv_envelope, separators=(",", ":"))
+            except RecursionError:
+                _front_answer("invalid-envelope-json", "parse-envelope")
                 return 2
-            if unwrapped:
-                wrapped_argv_pin, _pin = _take_envelope_pin(argv_envelope)
-                _pin = None
-            payload_check = argv_envelope.get("payload")
-            if isinstance(payload_check, dict):
-                from agathodaimon._envelope import _REDACTED_PIN
-                flags = payload_check.get("flags")
-                if isinstance(flags, dict):
-                    exousia = flags.get("exousia")
-                    if isinstance(exousia, dict) and exousia.get("pin") == _REDACTED_PIN:
-                        # Copy only the carrier path: a deep copy would recurse before the walk.
-                        carrier = dict(exousia)
-                        carrier.pop("pin")
-                        payload_check = {**payload_check, "flags": {**flags, "exousia": carrier}}
-            if _contains_secret_name(payload_check):
-                _front_answer("invalid-or-forbidden-long-option", "options")
-                return 2
-            if unwrapped:
-                try:
-                    args[1] = json.dumps(argv_envelope, separators=(",", ":"))
-                except RecursionError:
-                    _front_answer("invalid-envelope-json", "parse-envelope")
-                    return 2
     cold_crossing = not warm_crossing and os.geteuid() == 0 and os.environ.get("SUDO_USER") == "caduceus"
     caduceus_root = cold_crossing or (warm_crossing and _crossing_peer.get() == "caduceus")
     if (args and args[0] in {
@@ -1605,14 +1736,9 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         return 1
     # A JSON-argv request may carry a forbidden PIN and a dry-run field. Give
     # the target's dry-run refusal precedence without exposing either value.
-    if len(args) == 2 and "/" in args[0] and args[1].lstrip().startswith("{"):
-        preflight_envelope = None
-        try:
-            preflight_envelope = json.loads(args[1])
-            preflight_target = _slash_target(args[0])
-        except (ValueError, OSError):
-            preflight_target = None
-        if preflight_target is not None and not _dry_run_admits(preflight_target, preflight_envelope):
+    if argv_envelope is not None:
+        preflight_target = _slash_target(args[0])
+        if preflight_target is not None and not _dry_run_admits(preflight_target, argv_envelope):
             return 2
     if (not wrapped_argv_pin
             and any(isinstance(word, str) and word.lstrip().startswith("{") for word in args[1:])
@@ -1636,7 +1762,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         print(json.dumps(result, separators=(",", ":"))); return 0
     if args == ["--version"]:
         print(_shelf_version()); return 0
-    if len(args) == 2 and args[1] == "--help" and "/" in args[0]:
+    if slash_help:
         parts = args[0].split("/")
         path = ROOT
         for part in parts:
@@ -1652,8 +1778,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             result["verbs"] = children
         encode = dump_intent_projection if "exousia" in result else json.dumps
         print(encode(result)); return 0
-    pin_required = _pin_required()
-    if len(args) == 1 and "/" in args[0]:
+    if slash and len(args) == 1:
         stream_target = _slash_target(args[0])
         if (stream_target is not None and stream_target.is_file()
                 and _index(stream_target.parent).get("envelope", {}).get("stdin") == "stream"):
@@ -1664,40 +1789,40 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             # A stream is not inspected here, so it cannot prove the absence
             # of input required for the display startup exception.
             gate_envelope = {} if cli_target == "settings/display/apply" else None
+            if not _required_payload_admits(stream_target, gate_envelope):
+                return 2
             if not _administrative_pin_admits(
-                cli_target, remainder, gate_envelope, pin_required, caduceus_root,
+                cli_target, remainder, gate_envelope, _pin_required(), caduceus_root,
                 False, None,
             ):
                 return 1
             return int(_load(stream_target).main() or 0)
-        raw_envelope = sys.stdin.read()
         try:
-            envelope = json.loads(raw_envelope)
-        except (TypeError, ValueError, RecursionError):
-            _front_answer("invalid-envelope-json", "parse-envelope")
+            envelope, pin_present, pin = _capture_piped_envelope(strict=True)
+        except ValueError as exc:
+            signal = str(exc)
+            _front_answer(signal, "unwrap-receipt" if signal == "receipt-carries-no-request" else "parse-envelope")
             return 2
-        if not isinstance(envelope, dict):
-            _front_answer("envelope-must-be-a-json-object", "parse-envelope")
-            return 2
-        try:
-            envelope, unwrapped = _unwrap_receipt(envelope)
-        except ValueError:
-            _front_answer("receipt-carries-no-request", "unwrap-receipt")
-            return 2
-        pin_present, pin = _take_envelope_pin(envelope)
         from agathodaimon._envelope import mark_gate_pin_present
         mark_gate_pin_present(pin_present)
-        if pin_present or unwrapped or _envelope.sensitive_echo():
-            raw_envelope = json.dumps(envelope, separators=(",", ":"))
         target = _slash_target(args[0])
         if target is None:
             _front_answer("unknown-path", "walk-path")
             return 2
         cli_target, remainder = _cli_target(args)
+        try:
+            normalized = _normalize_bare_payload(envelope, cli_target)
+        except ValueError as exc:
+            _front_answer(str(exc), "payload", target)
+            return 2
+        raw_envelope = sys.stdin.getvalue() if normalized is envelope else None
+        envelope = normalized
         if not _dry_run_admits(target, envelope):
             return 2
+        if not _required_payload_admits(target, envelope):
+            return 2
         admitted = _administrative_pin_admits(
-            cli_target, remainder, envelope, pin_required, caduceus_root,
+            cli_target, remainder, envelope, _pin_required(), caduceus_root,
             pin_present, pin,
         )
         pin = None
@@ -1708,29 +1833,22 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             envelope, _trace_operation(cli_target, remainder),
             lambda: _invoke_envelope(target, envelope, raw_envelope),
         )
-    if len(args) == 2 and "/" in args[0]:
-        try:
-            envelope = json.loads(args[1])
-        except (TypeError, ValueError, RecursionError):
-            _front_answer("invalid-envelope-json", "parse-envelope")
-            return 2
-        if not isinstance(envelope, dict):
-            _front_answer("envelope-must-be-a-json-object", "parse-envelope")
-            return 2
+    if argv_envelope is not None:
+        envelope = argv_envelope
         if _envelope.sensitive_echo():
             _take_envelope_pin(envelope)
             raw_envelope = json.dumps(envelope, separators=(",", ":"))
         else:
-            raw_envelope = args[1]
+            raw_envelope = None if argv_normalized else args[1]
         target = _slash_target(args[0])
         if target is None:
             _front_answer("unknown-path", "walk-path")
             return 2
         cli_target, remainder = _cli_target(args)
-        if not _dry_run_admits(target, envelope):
+        if not _required_payload_admits(target, envelope):
             return 2
         if not _administrative_pin_admits(
-            cli_target, remainder, envelope, pin_required, caduceus_root,
+            cli_target, remainder, envelope, _pin_required(), caduceus_root,
             False, None,
         ):
             return 1
@@ -1759,7 +1877,13 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
     if not has_index and not chord:
         if remainder == ["--help"]:
             print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
-        if remainder or (not sys.stdin.isatty() and sys.stdin.read()):
+        if not remainder:
+            try:
+                _capture_piped_envelope(parse=False)
+            except ValueError as exc:
+                _front_answer(str(exc), "parse-envelope", path)
+                return 2
+        if remainder or (isinstance(sys.stdin, _EnvelopeStdin) and sys.stdin.getvalue()):
             _front_answer("agathodaimon-noun-has-no-act", "walk-noun", path, remainder[0] if remainder else None); return 2
         print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
     if not chord and remainder == ["--help"] and declared_children:
@@ -1783,10 +1907,22 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
     if declared_children and has_index and not remainder and (not isinstance(sys.stdin, _EnvelopeStdin) or not sys.stdin.getvalue()):
         print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
     cli_target = path.relative_to(ROOT).as_posix()
-    # Bare legacy objects belong to the module; schema-bearing envelopes,
-    # long options, empty stdin, and chords retain the hand form.
+    # Choose the existing launch form before wrapping a legacy object.
     hand_form = (chord or (bool(remainder) and remainder[0].startswith("--"))
                  or (not remainder and (envelope is None or "schema" in envelope)))
+    if envelope is not None:
+        try:
+            normalized = _normalize_bare_payload(envelope, cli_target)
+        except ValueError as exc:
+            _front_answer(str(exc), "payload", path)
+            return 2
+        if not hand_form and normalized is not envelope:
+            try:
+                sys.stdin = _EnvelopeStdin(json.dumps(normalized, separators=(",", ":")))
+            except RecursionError:
+                _front_answer("invalid-envelope-json", "parse-envelope", path)
+                return 2
+        envelope = normalized
     if hand_form:
         startup_unenveloped = envelope is None and not remainder
         if envelope is None:
@@ -1800,14 +1936,8 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
                     _front_answer("envelope-must-be-a-json-object", "parse-envelope", path)
                 return 2
             envelope = _fresh_envelope(cli_target)
-        elif "schema" not in envelope:
-            stub = envelope
-            envelope = _fresh_envelope(cli_target)
-            for field in ("payload", "flags"):
-                if isinstance(stub.get(field), dict):
-                    envelope[field] = stub[field]
         try:
-            options = _hand_options(remainder)
+            options = _hand_options(remainder, _intent_seat(path))
         except ValueError as exc:
             _front_answer(str(exc).replace(" ", "-"), "options", path); return 2
         if _refuse_undeclared_hand_option(path, options):
@@ -1818,12 +1948,21 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         payload = envelope.get("payload")
         if payload is not None and not isinstance(payload, dict):
             _front_answer("envelope-payload-must-be-an-object", "payload", path); return 2
+        if isinstance(payload, dict) and "dry-run" in payload and "dry-run" in options:
+            if type(payload["dry-run"]) is not bool or type(options["dry-run"]) is not bool:
+                _front_answer("agathodaimon-dry-run-invalid", "dry-run", path)
+                return 2
+            if payload["dry-run"] is True and options["dry-run"] is False:
+                _front_answer("agathodaimon-dry-run-conflict", "dry-run", path)
+                return 2
         envelope["payload"] = {**(payload or {}), **options}
         target = path if chord else path / "index.py"
-        if not _dry_run_admits(target, envelope, remainder or None):
+        if not _dry_run_admits(target, envelope, remainder or None, hand_options=True):
+            return 2
+        if not _required_payload_admits(target, envelope):
             return 2
         admitted = _administrative_pin_admits(
-            cli_target, [], envelope, pin_required, caduceus_root, pin_present, pin,
+            cli_target, [], envelope, _pin_required(), caduceus_root, pin_present, pin,
             startup_unenveloped=startup_unenveloped,
         )
         pin = None
@@ -1831,7 +1970,8 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 1
         _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(envelope, _trace_operation(cli_target, remainder), lambda: _invoke_envelope(target, envelope, argv=remainder or None))
-    if not _dry_run_admits(path / "index.py", envelope, remainder):
+    target = path / "index.py"
+    if not _dry_run_admits(target, envelope, remainder) or not _required_payload_admits(target, envelope):
         return 2
     if _index(path).get("hand") == "envelope":
         if remainder:
@@ -1839,7 +1979,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 2
         if envelope is None:
             envelope = _fresh_envelope(cli_target)
-        if not _administrative_pin_admits(cli_target, [], envelope, pin_required, caduceus_root, pin_present, pin):
+        if not _administrative_pin_admits(cli_target, [], envelope, _pin_required(), caduceus_root, pin_present, pin):
             return 1
         _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(envelope, _trace_operation(cli_target, remainder), lambda: _invoke_envelope(path / "index.py", envelope))
@@ -1859,7 +1999,7 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
             return _stop_has_no_act(path)
     admitted = _administrative_pin_admits(
-        cli_target, remainder, envelope, pin_required, caduceus_root,
+        cli_target, remainder, envelope, _pin_required(), caduceus_root,
         pin_present, pin,
     )
     pin = None

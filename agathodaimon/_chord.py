@@ -251,7 +251,7 @@ def _walk_chord_inner(
         if log_deed and not dry_run:
             _chord_deed(routine_id, [], False, False, reason, started)
         print(json.dumps({**chord_receipt(False, reason, None), **extra}))
-        return 1
+        return 2
 
     if _pin_bearing_exousia(envelope):
         return preflight_refusal("chord-secret-carrier-refused")
