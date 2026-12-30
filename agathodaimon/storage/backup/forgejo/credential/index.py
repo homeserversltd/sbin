@@ -113,22 +113,25 @@ def _local_get_input() -> bool:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
+    words = sys.argv[1:]
+    slash = words == ["storage/backup/forgejo/credential"]
+    args = list(([] if slash else words) if argv is None else argv)
     try:
-        local = (sys.argv[1:] in (["storage", "backup", "forgejo", "credential"],
-                                  ["storage", "backup", "forgejo", "credential", "get"])
+        local = ((slash or words in (["storage", "backup", "forgejo", "credential"],
+                                     ["storage", "backup", "forgejo", "credential", "get"]))
                  and sys.stdout.fileno() == sys.__stdout__.fileno())
     except (AttributeError, OSError, ValueError):
         local = False
     if not local:
         return _refuse("local-cli-required")
-    # The front door can also pass payload.args to main; that is not Git argv.
-    if args == ["get"] and sys.argv[-1:] == ["get"] and _local_get_input():
-        return get()
-    if sys.stdin.isatty():
-        return _refuse("forgejo-credential-arguments-invalid") if args else get()
-    if not args and _HAND_WITHOUT_INPUT:
-        return get()
+    if not slash:
+        # The front door can also pass payload.args to main; that is not Git argv.
+        if args == ["get"] and words[-1:] == ["get"] and _local_get_input():
+            return get()
+        if sys.stdin.isatty():
+            return _refuse("forgejo-credential-arguments-invalid") if args else get()
+        if not args and _HAND_WITHOUT_INPUT:
+            return get()
 
     from agathodaimon import _envelope
 
@@ -136,12 +139,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         request = _envelope.read(max_input_bytes=65536)
     except _envelope.EnvelopeError as exc:
         cause = exc.__cause__
-        if not args and isinstance(cause, json.JSONDecodeError) and cause.doc == "":
+        if not slash and not args and isinstance(cause, json.JSONDecodeError) and cause.doc == "":
             return get()
-        return _refuse(str(exc))
+        return _refuse("invalid-envelope-json" if slash and str(exc) == "invalid JSON" else str(exc))
     except (ValueError, RecursionError):
-        return _refuse("invalid JSON")
+        return _refuse("invalid-envelope-json" if slash else "invalid JSON")
 
+    if slash and args:
+        return _refuse("forgejo-credential-arguments-invalid")
     # Request.payload is a projection; inspect the actual payload because
     # no member, even one the projection omits, belongs to this request.
     payload = request.value.get("payload") if request.envelope else request.value
@@ -149,7 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _refuse("forgejo-credential-payload-not-empty")
     if args:
         return _refuse("forgejo-credential-arguments-invalid")
-    return _refuse("local-cli-required")
+    return get() if slash else _refuse("local-cli-required")
 
 
 if __name__ == "__main__":
