@@ -255,7 +255,7 @@ def _reachable():
 
 
 def _allowed_accounts(profile: str) -> tuple[str, ...]:
-    if profile in ("homesi", "test-homesi"):
+    if profile == "homesi":
         return ("owner", "hermes")
     return ("owner",)
 
