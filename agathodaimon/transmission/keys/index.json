@@ -1,5 +1,9 @@
 {
   "hand": "envelope",
+  "envelope": {
+    "stdin": "required",
+    "stdin_required_signal": "transmission-keys-stdin-required"
+  },
   "children": [],
   "sclerite": {
     "name": "transmission",

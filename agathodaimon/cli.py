@@ -38,8 +38,8 @@ if STAFF_SITE_PACKAGES.is_dir() and str(STAFF_SITE_PACKAGES) not in sys.path:
     sys.path.append(str(STAFF_SITE_PACKAGES))
 from agathodaimon import _chord, _envelope
 from agathodaimon._chord import _stage_changed as _stage_changed
-from agathodaimon._crossing_target import ALIASES, SERVICE_ALIASES, PART as _CROSSING_PART
-from agathodaimon._crossing_target import children as _children, read_index as _index, resolve_verb_target
+from agathodaimon._crossing_target import PART as _CROSSING_PART
+from agathodaimon._crossing_target import children as _children, read_index as _index, resolve_verb_target, walk_target
 sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.path import bridge_legacy_scratch_root, shelf_version
@@ -225,14 +225,13 @@ def _help_result(path: Path) -> dict:
         result.update({"payload_fields": _intent_payload_fields(seat),
                        "exousia": _boolean_word(seat, "exousia"),
                        "dry-run": _boolean_word(seat, "dry-run")})
-    if result["path"] == "local-ai/slot":
+    if declaration.get("help_extra") is True and source.is_file():
         try:
-            from agathodaimon.lib.local_ai import slot_parameter_help
-            slot_parameters = slot_parameter_help()
+            extra = _load(source).help_extra()
         except Exception:
-            slot_parameters = None
-        if slot_parameters is not None:
-            result["slot_parameters"] = slot_parameters
+            extra = None
+        if isinstance(extra, dict):
+            result.update(extra)
     return result
 
 
@@ -931,7 +930,8 @@ def _cli_target(args: list[str]) -> tuple[str | None, list[str]]:
     """Resolve slash, noun/verb, and declared service aliases to one band path."""
     if not args:
         return None, []
-    if "/" in args[0]:
+    slash = "/" in args[0]
+    if slash:
         raw = args[0]
         if (
             raw.startswith("/")
@@ -941,21 +941,13 @@ def _cli_target(args: list[str]) -> tuple[str | None, list[str]]:
             or (len(args) == 2 and not args[1].lstrip().startswith("{"))
         ):
             return None, []
-        return raw, []
-    service_alias = args[0] == "service" and len(args) > 1 and args[1] in SERVICE_ALIASES
-    alias = SERVICE_ALIASES[args[1]] if service_alias else ALIASES.get(args[0], (args[0],))
-    remainder = args[2:] if service_alias else args[1:]
-    path = ROOT
     try:
-        for part in alias:
-            if part not in _children(path):
-                return None, []
-            path /= part
-        while remainder and remainder[0] in _children(path):
-            path /= remainder.pop(0)
-    except (OSError, json.JSONDecodeError, ValueError):
+        path, remainder, complete = walk_target(ROOT, args)
+    except (OSError, ValueError, TypeError, AttributeError):
         return None, []
-    return path.relative_to(ROOT).as_posix(), remainder
+    if not complete:
+        return None, []
+    return path.relative_to(ROOT).as_posix(), [] if slash else remainder
 
 
 def _refuse_undeclared_hand_option_before_argv_guard(args: list[str]) -> bool:
@@ -1043,21 +1035,29 @@ def _refuse_unlit_gateway_stop(args: list[str]) -> bool:
     return True
 
 
-def _transmission_keys_json_argv(args: list[str]) -> bool:
+def _stdin_required_signal(args: list[str]) -> str | None:
+    """Refuse argv carriers named by a stop's stdin declaration."""
+    if len(args) < 2:
+        return None
+    slash = "/" in args[0]
     try:
-        target, _remainder = _cli_target(list(args))
-    except Exception:
-        return False
-    names = {
-        "network/transmission-service-keys/read-which-transmission-service-keys-are-present-without-their-values",
-        "network/transmission-service-keys/set-the-username-and-password-of-a-transmission-service-other-than-the-daemon",
-        "network/transmission-service-keys/rotate-the-transmission-daemon-login-password-to-a-newly-generated-one",
-    }
-    named = target in names or bool(args and args[0] in names)
-    return (target == "transmission/keys" or named) and any(
-        isinstance(argument, str) and argument.lstrip().startswith("{")
-        for argument in args[1:]
-    ) or named and any(argument == "--username" or argument.startswith("--username=") for argument in args[1:] if isinstance(argument, str))
+        target, remainder = _cli_target(args[:1] if slash else args)
+        policy = _index(ROOT / target).get("envelope") if target is not None else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if not isinstance(policy, dict) or policy.get("stdin") != "required":
+        return None
+    signal = policy.get("stdin_required_signal")
+    if not isinstance(signal, str) or not signal:
+        return None
+    if any(word.lstrip().startswith("{") for word in (args[1:] if slash else remainder)):
+        return signal
+    forbidden = policy.get("forbid_argv_options")
+    if not slash and isinstance(forbidden, list) and any(
+        word.startswith("--") and word[2:].partition("=")[0] in forbidden for word in remainder
+    ):
+        return signal
+    return None
 
 
 def _envelope_operation(envelope: dict | None, remainder: list[str]) -> str | None:
@@ -1232,20 +1232,15 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
             cursor = path.parent if path.is_file() else path
             walked = list(cursor.relative_to(ROOT).parts)
         elif request.args:
-            first = request.args[0]
-            parts = (first.split("/") if "/" in first else
-                     [*ALIASES.get(first, (first,)), *request.args[1:]])
-            for part in parts:
-                if part not in _children(cursor):
-                    stopped = part
-                    break
-                cursor /= part
-                walked.append(part)
+            cursor, remainder, complete = walk_target(ROOT, request.args)
+            walked = list(cursor.relative_to(ROOT).parts)
+            if remainder and (not complete or "/" not in request.args[0]):
+                stopped = remainder[0]
         children = _lit_children(cursor)
         resolved = (cursor / "index.py").is_file() or _is_chord(cursor)
         help_result = _help_result(cursor) if resolved else {}
         fields = help_result.get("payload_fields")
-    except (OSError, ValueError, TypeError, SyntaxError, RecursionError):
+    except (OSError, ValueError, TypeError, AttributeError, SyntaxError, RecursionError):
         children, fields, resolved, help_result = [], None, False, {}
     words = []
     depth = 0
@@ -1686,17 +1681,10 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
                 return 2
     cold_crossing = not warm_crossing and os.geteuid() == 0 and os.environ.get("SUDO_USER") == "caduceus"
     caduceus_root = cold_crossing or (warm_crossing and _crossing_peer.get() == "caduceus")
-    if (args and args[0] in {
-            "network/transmission-service-keys/read-which-transmission-service-keys-are-present-without-their-values",
-            "network/transmission-service-keys/set-the-username-and-password-of-a-transmission-service-other-than-the-daemon",
-            "network/transmission-service-keys/rotate-the-transmission-daemon-login-password-to-a-newly-generated-one",
-        } and any(word == "--password" or word.startswith("--password=") for word in args[1:])):
-        _front_answer("invalid-or-forbidden-long-option", "options")
-        return 2
-    if _transmission_keys_json_argv(args):
+    if stdin_signal := _stdin_required_signal(args):
         if not caduceus_root and _refuse_undeclared_hand_option_before_argv_guard(args):
             return 2
-        return _refuse_administrative("transmission-keys-stdin-required")
+        return _refuse_administrative(stdin_signal)
     if cold_crossing:
         if not _admit_caduceus_crossing(args):
             return 1
@@ -1827,20 +1815,13 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             envelope, _trace_operation(cli_target, remainder),
             lambda: _invoke_envelope(target, envelope, raw_envelope),
         )
-    service_alias=args[0]=="service" and len(args)>1 and args[1] in SERVICE_ALIASES
-    alias=SERVICE_ALIASES[args[1]] if service_alias else ALIASES.get(args[0],(args[0],))
-    remainder=args[2:] if service_alias else args[1:]
-    path=ROOT
-    try:
-        for part in alias:
-            if part not in _children(path): raise ValueError(part)
-            path/=part
-        while remainder and remainder[0] in _children(path): path/=remainder.pop(0)
-    except (ValueError,OSError,json.JSONDecodeError):
+    cli_target, remainder = (None, []) if slash else _cli_target(args)
+    if cli_target is None:
         if args[0] == "__caduceus_crossing_probe_nonexistent__":
             print(f"unknown noun: {args[0]}", file=sys.stderr)
         _front_answer("unknown-noun", "walk-noun")
         return 2
+    path = ROOT / cli_target
     declared_children = _children(path)
     children=_lit_children(path); has_index=(path/"index.py").is_file()
     chord = not has_index and _is_chord(path)
@@ -1876,7 +1857,6 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         return 2
     if declared_children and has_index and not remainder and (not isinstance(sys.stdin, _EnvelopeStdin) or not sys.stdin.getvalue()):
         print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
-    cli_target = path.relative_to(ROOT).as_posix()
     # Choose the existing launch form before wrapping a legacy object.
     hand_form = (chord or (bool(remainder) and remainder[0].startswith("--"))
                  or (not remainder and (envelope is None or "schema" in envelope)))

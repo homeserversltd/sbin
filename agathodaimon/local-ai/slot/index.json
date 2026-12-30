@@ -1,5 +1,6 @@
 {
   "children": [],
+  "help_extra": true,
   "sclerite": {
     "name": "local-ai",
     "features": {
