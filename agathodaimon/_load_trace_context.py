@@ -13,8 +13,6 @@ from threading import RLock
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
-from agathodaimon._caduceus_socket import request_local_caduceus
-
 LOAD_CONTEXT_SCHEMA = "appliance.load.context.v1"
 BENCHMARK_SCHEMA = "caduceus.benchmark.v1"
 STAFF_NAMESPACE = "agathodaimon.load_trace.v1"
@@ -257,21 +255,7 @@ def _load_seat(schema_id: str) -> dict[str, Any]:
             return cached
     seat = _load_seat_local(schema_id)
     if seat is None:
-        status, _, raw = request_local_caduceus(
-            "/api/v1/appliance/caduceus-schema-registry/read-one-schema-seat-by-its-id",
-            body=json.dumps({"id": schema_id}).encode("utf-8"),
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
-            method="POST", timeout=2.0, max_bytes=64 * 1024 + 1,
-            url_override=os.environ.get("CADUCEUS_URL"),
-        )
-        if not 200 <= status < 300:
-            raise ValueError("schema-seat-request-refused")
-        if len(raw) > 64 * 1024:
-            raise ValueError("schema-seat-too-large")
-        answer = json.loads(raw.decode("utf-8"))
-        seat = answer.get("seat") if isinstance(answer, dict) and answer.get("ok") is True else None
-        if not isinstance(seat, dict) or seat.get("schema") != schema_id:
-            raise ValueError("schema-seat-identity-mismatch")
+        raise ValueError("schema-seat-unavailable")
     with _SCHEMA_LOCK:
         _SCHEMA_CACHE[schema_id] = seat
         _SCHEMA_CACHE.move_to_end(schema_id)

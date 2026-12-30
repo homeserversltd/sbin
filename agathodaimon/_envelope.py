@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-import json, re, sys
+import json, math, re, sys
 from contextvars import ContextVar
 from contextlib import contextmanager
 from functools import lru_cache
@@ -11,13 +11,16 @@ from typing import Any, Mapping, Sequence
 
 from agathodaimon import _load_trace
 from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._seat import STAFF_KERNEL as _FROZEN_KERNEL, read_intent_seat
 SCHEMA = "caduceus.staff.v1"
-_FROZEN_KERNEL = ("schema", "intent_id", "transition", "version", "timestamp")
 SECRET_FIELD_INVALID = "agathodaimon-envelope-secret-field-invalid"
 _PIN_FIELDS = ("pin", "oldPin", "newPin")
 _REDACTED_PIN = "[REDACTED]"
 _gate_pin = ContextVar("staff_gate_pin_present", default=False)
 _gate_values: ContextVar[frozenset[str]] = ContextVar("staff_gate_values", default=frozenset())
+_gate_carriers: ContextVar[tuple[tuple[str, ...], ...]] = ContextVar("staff_gate_carriers", default=())
+_NO_SEAT_SCOPE = object()
+_active_seat: ContextVar[dict | None | object] = ContextVar("staff_active_intent_seat", default=_NO_SEAT_SCOPE)
 _sensitive_echo = ContextVar("staff_sensitive_echo", default=False)
 _capture_read = ContextVar("staff_capture_read", default=False)
 _last_read: ContextVar[_ReadEcho | None] = ContextVar("staff_last_read", default=None)
@@ -29,6 +32,7 @@ def echo_scope():
     """Keep gate, trace policy and the sanitized read local to one invocation."""
     gate_token = _gate_pin.set(False)
     values_token = _gate_values.set(frozenset())
+    carriers_token = _gate_carriers.set(())
     echo_token = _sensitive_echo.set(False)
     capture_token = _capture_read.set(True)
     read_token = _last_read.set(None)
@@ -39,15 +43,52 @@ def echo_scope():
         _capture_read.reset(capture_token)
         _sensitive_echo.reset(echo_token)
         _gate_values.reset(values_token)
+        _gate_carriers.reset(carriers_token)
         _gate_pin.reset(gate_token)
 
 
-def mark_gate_pin_present(present: bool, value: object = None) -> None:
+def mark_gate_pin_present(present: bool, value: object = None, *, carrier: tuple[str, ...] = ()) -> None:
     if present:
         _gate_pin.set(True)
         _sensitive_echo.set(True)
         if isinstance(value, str) and value and value != _REDACTED_PIN:
             _gate_values.set(_gate_values.get() | {value})
+        if carrier and value is not None:
+            _gate_carriers.set((*_gate_carriers.get(), carrier))
+
+
+@contextmanager
+def intent_scope(seat: dict | None):
+    token = _active_seat.set(seat)
+    try:
+        yield
+    finally:
+        _active_seat.reset(token)
+
+
+def secret_names(seat: Mapping | None = None, extra: Sequence[str] = ()) -> set[str]:
+    """Find annotated names in the active intent's declaration."""
+    result = set(_PIN_FIELDS).union(extra)
+    pending = [seat] if seat is not None else []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            for name, child in node.items():
+                if isinstance(child, dict) and (child.get("secret") is True or child.get("writeOnly") is True):
+                    result.add(name)
+                pending.append(child)
+        elif isinstance(node, list):
+            pending.extend(node)
+    return result
+
+
+def _request_seat(value: Mapping) -> dict | None:
+    seat = _active_seat.get()
+    if seat is not _NO_SEAT_SCOPE:
+        return seat if isinstance(seat, dict) else None
+    transition = value.get("transition")
+    return (read_intent_seat(appliance_runtime_path("seats"), transition)
+            if isinstance(transition, str) and transition else None)
 
 
 def sensitive_echo() -> bool:
@@ -98,6 +139,57 @@ def _read_envelope_kernel(path: Path, fingerprint: tuple[int, int]) -> tuple[str
     return _FROZEN_KERNEL
 
 
+def invalid_kernel_fields(value: Mapping) -> list[str]:
+    return [key for key in _envelope_kernel()
+            if not isinstance(value.get(key), str) or not value[key].strip()]
+
+
+def _native_type(value: Any, name: str) -> bool:
+    kind = type(value)
+    if name == "integer":
+        return kind is int or (kind is float and value.is_integer())
+    if name == "number":
+        return kind is int or (kind is float and math.isfinite(value))
+    return kind is {"string": str, "boolean": bool, "array": list, "object": dict, "null": type(None)}.get(name)
+
+
+def invalid_intent_field(value: Mapping, seat: Mapping | None) -> tuple[str, str, str] | None:
+    """Return the first declared presence/type failure, never an input value."""
+    if seat is None:
+        return None
+    pending = [(room, "", value.get(room), seat.get(room)) for room in ("flags", "target", "payload")]
+    while pending:
+        room, prefix, supplied, schema = pending.pop()
+        if not isinstance(schema, dict):
+            continue
+        fields = schema.get("fields", schema.get("properties"))
+        required = schema.get("required")
+        required = required if isinstance(required, list) else []
+        supplied = supplied if isinstance(supplied, dict) else {}
+        for key in required:
+            if isinstance(key, str) and key not in supplied:
+                return "caduceus-one-name-required-field-missing", room, prefix + key
+        if not isinstance(fields, dict):
+            continue
+        for key, field in fields.items():
+            if key not in supplied or not isinstance(field, dict):
+                continue
+            item = supplied[key]
+            types = field.get("type")
+            types = [types] if isinstance(types, str) else types if isinstance(types, list) else []
+            if item is None:
+                valid = key not in required or "null" in types
+            else:
+                native = [name for name in types if name in (
+                    "string", "boolean", "integer", "number", "array", "object", "null")]
+                valid = not native or any(_native_type(item, name) for name in native)
+            if not valid:
+                return "caduceus-one-name-field-type-invalid", room, prefix + key
+            if isinstance(item, dict):
+                pending.append((room, prefix + key + ".", item, field))
+    return None
+
+
 @dataclass(frozen=True)
 class Request:
     value: dict[str, Any]
@@ -117,6 +209,7 @@ class Request:
     gate_pin_present: bool = False
     secret_bytes: dict[str, bytearray] = field(default_factory=dict, repr=False, compare=False)
     _byte_echo: _ReadEcho | None = field(default=None, repr=False, compare=False)
+    _null_secret_bytes: tuple[str, ...] = field(default=(), repr=False, compare=False)
 
     @property
     def verb(self) -> str:
@@ -286,11 +379,13 @@ def read(
         raise EnvelopeError("agathodaimon-envelope-secret-field-placement-invalid")
     material: dict[str, bytearray] = {}
     try:
+        null_bytes = tuple(name for name in byte_fields if isinstance(source, dict)
+                           and name in source and source[name] is None)
         invalid_secret = bool(byte_fields) and isinstance(source, dict) and _take_secret_bytes(source, byte_fields, material)
         load_context_present, load_context = _load_trace.extract_load_context(value)
         if envelope:
             if value.get("schema") != SCHEMA: raise EnvelopeError("foreign envelope schema")
-            missing = [k for k in _envelope_kernel() if k not in value]
+            missing = invalid_kernel_fields(value)
             if missing: raise EnvelopeError("missing envelope kernel keys: " + ",".join(missing))
         if invalid_secret:
             raise EnvelopeError(SECRET_FIELD_INVALID)
@@ -317,7 +412,7 @@ def read(
             value.get("version") if envelope else None, value.get("timestamp") if envelope else None,
             load_context_present, load_context, secret_fields=tuple(secret) + byte_fields,
             known_fields=tuple(known_fields), declared_flags=tuple(declared_flags),
-            gate_pin_present=_gate_pin.get(), secret_bytes=material,
+            gate_pin_present=_gate_pin.get(), secret_bytes=material, _null_secret_bytes=null_bytes,
         )
         if envelope and (capture or byte_fields):
             echo = _read_echo(request)
@@ -359,7 +454,7 @@ def _pin_bearing_exousia(value: Mapping[str, Any]) -> bool:
     # Do not infer the action from transition: lawful callers can use an
     # unqualified "verify" or "change" transition while carrying a PIN.
     return any(
-        any(name in carrier for name in _PIN_FIELDS)
+        any(carrier.get(name) is not None for name in _PIN_FIELDS)
         for carrier in _pin_carriers(value)
     )
 
@@ -370,41 +465,92 @@ def _secret_values(value: Any, names: set[str]) -> set[str]:
     pending = [(value, False)]
     while pending:
         item, secret = pending.pop()
-        if isinstance(item, dict):
+        if isinstance(item, Mapping):
             pending.extend((child, secret or key in names) for key, child in item.items())
-        elif isinstance(item, list):
+        elif isinstance(item, (list, tuple)):
             pending.extend((child, secret) for child in item)
         elif secret and isinstance(item, str) and item:
             values.add(item)
     return values
 
 
-def _redact(value: Any, names: set[str], values: set[str]) -> Any:
-    """Copy the JSON tree without narrowing unknown objects, lists or stamps."""
-    def leaf(item):
+def contains_secret(value: Any, names, *, allow_redacted_pin: bool = False) -> bool:
+    pending = [value]
+    while pending:
+        item = pending.pop()
         if isinstance(item, dict):
+            if any(key in names and child is not None and not (
+                    allow_redacted_pin and key == "pin" and child == _REDACTED_PIN
+            ) for key, child in item.items()):
+                return True
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return False
+
+
+def _text_scrubber(secrets, min_substring):
+    values = {x for x in secrets if isinstance(x, str) and x and x != _REDACTED_PIN}
+    pattern = None
+    if min_substring is not None:
+        parts = sorted((x for x in values if len(x) >= min_substring), key=lambda s: (-len(s), s))
+        if parts:
+            pattern = re.compile("|".join(map(re.escape, [_REDACTED_PIN, *parts])))
+
+    def scrub(text):
+        if text in values:
+            return _REDACTED_PIN
+        return pattern.sub(_REDACTED_PIN, text) if pattern is not None else text
+
+    return scrub
+
+
+def redact_text(text: str, secrets=(), *, min_substring=1) -> str:
+    return _text_scrubber(secrets, min_substring)(text)
+
+
+def byte_redactor(secrets):
+    marker = _REDACTED_PIN.encode("ascii")
+    parts = sorted({item for item in secrets if item}, key=lambda item: (-len(item), item))
+    if not parts:
+        return lambda value: value
+    pattern = re.compile(b"|".join(map(re.escape, parts)))
+    return lambda value: pattern.sub(marker, value)
+
+
+def redact(value: Any, names=(), secrets=(), *, min_substring=4) -> Any:
+    denied = set(names)
+    return _redact(value, denied, _secret_values(value, denied) | set(secrets), min_substring=min_substring)
+
+
+def _redact(value: Any, names: set[str], values: set[str], *, min_substring=None) -> Any:
+    """Copy the JSON tree without narrowing unknown objects, lists or stamps."""
+    scrub = _text_scrubber(values, min_substring)
+
+    def leaf(item):
+        if isinstance(item, Mapping):
             return {}
-        if isinstance(item, list):
+        if isinstance(item, (list, tuple)):
             return []
-        return _REDACTED_PIN if isinstance(item, str) and item in values else item
+        return scrub(item) if isinstance(item, str) else item
 
     result = leaf(value)
     pending = [(value, result)]
     while pending:
         source, target = pending.pop()
-        if isinstance(source, dict):
+        if isinstance(source, Mapping):
             for key, child in source.items():
                 if key in names:
-                    target[key] = _REDACTED_PIN
+                    target[key] = None if child is None else _REDACTED_PIN
                     continue
                 target[key] = copied = leaf(child)
-                if isinstance(child, (dict, list)):
+                if isinstance(child, (Mapping, list, tuple)):
                     pending.append((child, copied))
-        elif isinstance(source, list):
+        elif isinstance(source, (list, tuple)):
             for child in source:
                 copied = leaf(child)
                 target.append(copied)
-                if isinstance(child, (dict, list)):
+                if isinstance(child, (Mapping, list, tuple)):
                     pending.append((child, copied))
     return result
 
@@ -414,21 +560,23 @@ def _redact_pin_carriers(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def _redact_declared(value: Any, names: Sequence[str]) -> Any:
-    denied = set(names)
-    return _redact(value, denied, _secret_values(value, denied))
+    return redact(value, names, min_substring=None)
 
 
 def _record_gate_pin(value: dict[str, Any]) -> None:
-    flags = value.setdefault("flags", {})
-    if isinstance(flags, dict):
-        exousia = flags.setdefault("exousia", {})
-        if isinstance(exousia, dict):
-            exousia["pin"] = _REDACTED_PIN
+    for path in _gate_carriers.get():
+        carrier = value
+        for key in path:
+            carrier = carrier.get(key) if isinstance(carrier, dict) else None
+        if isinstance(carrier, dict):
+            carrier.setdefault("pin", _REDACTED_PIN)
 
 
 def _read_echo(request: Request) -> _ReadEcho:
-    names = set(_PIN_FIELDS).union(request.secret_fields, request.secret_bytes)
+    names = secret_names(_request_seat(request.value), request.secret_fields)
     values = _secret_values(request.value, names)
+    if values:
+        _sensitive_echo.set(True)
     if request.gate_pin_present:
         values.update(_gate_values.get())
     for buffer in request.secret_bytes.values():
@@ -444,6 +592,8 @@ def _read_echo(request: Request) -> _ReadEcho:
     if isinstance(payload, dict):
         for name in request.secret_bytes:
             payload[name] = _REDACTED_PIN
+        for name in request._null_secret_bytes:
+            payload[name] = None
     if request.gate_pin_present:
         _record_gate_pin(value)
     verb = _REDACTED_PIN if request.verb in values else request.verb
@@ -451,11 +601,11 @@ def _read_echo(request: Request) -> _ReadEcho:
 
 
 def echo_undeclared(value: dict[str, Any]) -> dict[str, Any]:
-    """Redact PINs in an echo with no declared stop fields."""
+    """Redact a raw envelope using the intent seat and PIN carriers."""
     gate_pin = _gate_pin.get()
-    names = set(_PIN_FIELDS)
+    names = secret_names(_request_seat(value))
     values = _secret_values(value, names) | _gate_values.get()
-    if gate_pin or _pin_bearing_exousia(value):
+    if values or gate_pin or _pin_bearing_exousia(value):
         _sensitive_echo.set(True)
     projected = _redact(value, names, values)
     if gate_pin:
@@ -477,7 +627,8 @@ def attach(receipt: dict[str, Any], request: Request | _ReadEcho) -> dict[str, A
         # The front door already finished the load-context reply path.
         return _attach_envelope(receipt, request)
     protected = (request.gate_pin_present or _pin_bearing_exousia(request.value)
-                 or bool(request.secret_fields or request.secret_bytes or request._byte_echo))
+                 or bool(request.secret_fields or request.secret_bytes or request._byte_echo)
+                 or bool(_secret_values(request.value, secret_names(_request_seat(request.value)))))
     if protected:
         _sensitive_echo.set(True)
     explicit_context = (

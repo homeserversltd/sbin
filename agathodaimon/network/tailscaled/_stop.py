@@ -1,5 +1,4 @@
 """Receipt handling for the fixed-act Tailscale stops."""
-import copy
 import json
 from dataclasses import replace
 
@@ -11,22 +10,8 @@ def _safe_request(action, request):
     safe = _core._safe_request(request)
     if action != "authkey":
         return safe
-    value = copy.deepcopy(safe.value)
-    payload = copy.deepcopy(safe.payload)
-
-    def redact_key(item):
-        if isinstance(item, dict):
-            for key, child in item.items():
-                if key == "key":
-                    item[key] = "[REDACTED]"
-                else:
-                    redact_key(child)
-        elif isinstance(item, list):
-            for child in item:
-                redact_key(child)
-
-    redact_key(value)
-    redact_key(payload)
+    value = _envelope.redact(safe.value, names=("key",))
+    payload = _envelope.redact(safe.payload, names=("key",))
     return replace(safe, value=value, payload=payload,
                    raw_envelope=json.dumps(value, separators=(",", ":"), ensure_ascii=False))
 

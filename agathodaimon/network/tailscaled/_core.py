@@ -23,7 +23,9 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
-from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
+from agathodaimon._envelope import (
+    EnvelopeError, Request, appliance_runtime_path, attach, read, redact, redact_text,
+)
 from agathodaimon._nidus import unit
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import runtime_root
@@ -88,7 +90,7 @@ class Image:
 
 
 def _receipt(action: str, ok: bool, signal_name: str = "none", *, observed: Any = None,
-             could_change: Sequence[str] = (), attempt: Any = None, final: Any = None,
+             could_change_to: Sequence[str] = (), attempt: Any = None, final_receipt: Any = None,
              mutation: bool = False, **fields: Any) -> dict[str, Any]:
     result = {
         "ok": ok,
@@ -96,32 +98,47 @@ def _receipt(action: str, ok: bool, signal_name: str = "none", *, observed: Any 
         "firstMissingSignal": signal_name,
         "mutationPerformed": mutation,
         "observed": observed,
-        "could-change": list(could_change),
+        "could_change_to": list(could_change_to),
         "attempt": attempt,
-        "final": final,
+        "final_receipt": final_receipt,
     }
-    if isinstance(final, dict):
+    if isinstance(final_receipt, dict):
         for key in ("connected", "loginUrl"):
-            if key in final:
-                result[key] = final[key]
+            if key in final_receipt:
+                result[key] = final_receipt[key]
     result.update(fields)
     return result
 
 
+def _collect_token_values(value: Any, found: set[str]) -> None:
+    if isinstance(value, str):
+        if SECRET_MARKER.search(value):
+            found.add(value)
+    elif isinstance(value, Mapping):
+        for key, child in value.items():
+            _collect_token_values(key, found)
+            _collect_token_values(child, found)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            _collect_token_values(child, found)
+
+
 def _scrub(value: Any) -> Any:
     """Erase every token-bearing string, including map keys and nested echoes."""
-    if isinstance(value, str):
-        return "[REDACTED]" if SECRET_MARKER.search(value) else value
+    secrets: set[str] = set()
+    _collect_token_values(value, secrets)
+    return _scrub_keys(redact(value, secrets=secrets), secrets)
+
+
+def _scrub_keys(value: Any, secrets: set[str]) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            redact_text(key, secrets=secrets) if isinstance(key, str) else key:
+            _scrub_keys(child, secrets)
+            for key, child in value.items()
+        }
     if isinstance(value, list):
-        return [_scrub(item) for item in value]
-    if isinstance(value, tuple):
-        return [_scrub(item) for item in value]
-    if isinstance(value, dict):
-        result: dict[Any, Any] = {}
-        for key, child in value.items():
-            safe_key = _scrub(key) if isinstance(key, str) else key
-            result[safe_key] = _scrub(child)
-        return result
+        return [_scrub_keys(child, secrets) for child in value]
     return value
 
 
@@ -373,14 +390,14 @@ def _prepare_home(action: str, before: dict[str, Any]) -> tuple[dict[str, Any] |
         result = _run([TAILSCALE, "set", *up_flags], 15)
         if result is None or result.returncode != 0:
             return None, _receipt(action, False, "tailscale-home-preferences-set-failed", observed=observed,
-                                  could_change=["tailscaled home preferences"],
+                                  could_change_to=["tailscaled home preferences"],
                                   attempt={"command": "tailscale set", "returnCode": result.returncode if result else None},
-                                  final={"requestedPreferences": desired, "homeRouteSignal": route_signal},
+                                  final_receipt={"requestedPreferences": desired, "homeRouteSignal": route_signal},
                                   mutation=result is not None, changed=None)
         final_prefs, signal_name = _preferences(client=client)
         if final_prefs is None or final_prefs != desired:
             return None, _receipt(action, False, signal_name if final_prefs is None else "tailscale-home-preferences-mismatch",
-                                  observed=observed, attempt="set-home-preferences", final={"preferences": final_prefs},
+                                  observed=observed, attempt="set-home-preferences", final_receipt={"preferences": final_prefs},
                                   mutation=True, changed=None if final_prefs is None else final_prefs != prefs)
     return {"observed": observed, "desired": desired, "routeSignal": route_signal, "changed": needs_change,
             "client": client, "upFlags": up_flags}, None
@@ -894,11 +911,12 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
     def public_paths(paths: Sequence[str]) -> list[str]:
         return [path for path in paths if ".key" not in Path(path).name]
 
-    def make_receipt(ok: bool, signal_name: str = "none", *, attempt: Any = None, final: Any = None,
+    def make_receipt(ok: bool, signal_name: str = "none", *, attempt: Any = None,
+                     final_receipt: Any = None,
                      mutation: bool = False, changed: Sequence[str] = (), **extra: Any) -> dict[str, Any]:
         return _receipt(
-            "tailnet", ok, signal_name, observed=observed, could_change=public_paths(attempted),
-            attempt=attempt, final=final, mutation=mutation,
+            "tailnet", ok, signal_name, observed=observed, could_change_to=public_paths(attempted),
+            attempt=attempt, final_receipt=final_receipt, mutation=mutation,
             priorTailnet=prior_tailnet, newTailnet=normalized, liveName=live_name, hestiaSites=site_results,
             dry_run=dry_run,
             changedFiles=sorted(set(public_paths(changed))), attemptedFiles=sorted(set(public_paths(attempted))),
@@ -1008,7 +1026,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             attempt={"stages": stages, "failedStage": failed_stage, "rollback": "restored" if good else "failed",
                      "rollbackFailures": sorted(set(errors)), "nginxTestReturnCode": test.returncode if test else None,
                      "nginxReloadReturnCode": reload.returncode if reload else None},
-            final={"declaredTailnet": prior_tailnet if good else normalized, "changedFiles": public_paths(mismatches),
+            final_receipt={"declaredTailnet": prior_tailnet if good else normalized, "changedFiles": public_paths(mismatches),
                    "rollbackComplete": good},
             mutation=write_started,
             changed=mismatches,
@@ -1054,14 +1072,14 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
                 "servedCertificate": {"names": served, "verdict": "not-applicable" if pure_hestia else "standing" if f"home.{normalized}.ts.net" in served else "pending"},
             }
             return make_receipt(True, attempt={"stages": ["read-live-name", "plan-old-side", "inspect-hestia-leaves"]},
-                                final={"declaredTailnet": prior_tailnet,
+                                final_receipt={"declaredTailnet": prior_tailnet,
                                        "certificateRefreshed": False, "nginxReloaded": False}, mutation=False)
         old_current = (prior_tailnet == normalized and not config_changed and not nginx_plan
                        and (pure_hestia or f"home.{normalized}.ts.net" in _served_certificate_sans()))
         if old_current and all(site["standing"] for site in sites):
             observed["unchangedAcrossConfigNginxCertificate"] = True
             return make_receipt(True, attempt="unchanged-declared-tailnet-no-op",
-                                final={"declaredTailnet": prior_tailnet, "changedFiles": [],
+                                final_receipt={"declaredTailnet": prior_tailnet, "changedFiles": [],
                                        "certificateRefreshed": False, "nginxReloaded": False},
                                 mutation=False, changed=[], attempted=[])
         try:
@@ -1218,7 +1236,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
         return make_receipt(
             True,
             attempt={"stages": stages},
-            final={"declaredTailnet": normalized, "subjectAltNames": sans, "changedFiles": sorted(set(public_paths(changed_files))),
+            final_receipt={"declaredTailnet": normalized, "subjectAltNames": sans, "changedFiles": sorted(set(public_paths(changed_files))),
                    "nginxReloaded": True, "tlsHostnameVerified": True,
                    "certificateRefreshed": not old_current, "hestiaPortsVerified": len(sites)},
             mutation=write_started,
@@ -1237,7 +1255,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
         return make_receipt(
             False, failed_signal,
             attempt={"failedStage": stage, "rollback": "not-needed-before-first-write"},
-            final={"declaredTailnet": prior_tailnet, "changedFiles": []},
+            final_receipt={"declaredTailnet": prior_tailnet, "changedFiles": []},
             mutation=False, changed=[],
         )
     finally:
@@ -1275,7 +1293,7 @@ def _status_receipt() -> dict[str, Any]:
     value["preferences"] = prefs
     value["preferencesSignal"] = prefs_signal
     return _receipt("status", True, observed={"backendState": value["backendState"], "liveTailnet": value.get("tailnet"), "declaredTailnet": declared},
-                    attempt="read-live-and-declared-tailnet", final=value)
+                    attempt="read-live-and-declared-tailnet", final_receipt=value)
 
 
 def _start_up(up_flags: list[str], prior_login_url: str | None) -> subprocess.CompletedProcess[str] | None:
@@ -1387,7 +1405,7 @@ def _up_receipt() -> dict[str, Any]:
         if not home["client"]:
             final["unboundTsNet"] = _sync_unbound_ts_net(True)
         changed = home["changed"] or final.get("unboundTsNet", {}).get("changed", False)
-        return _receipt("up", True, observed=home["observed"], attempt="connected-home-preferences", final=final,
+        return _receipt("up", True, observed=home["observed"], attempt="connected-home-preferences", final_receipt=final,
                         mutation=changed, changed=changed)
     up_flags = (["--reset"] if home["client"] else []) + home["upFlags"]
     result = _start_up(up_flags, before.get("loginUrl"))
@@ -1396,16 +1414,16 @@ def _up_receipt() -> dict[str, Any]:
     output_url = match.group(0) if match else None
     after, signal_name = _status()
     if after is None:
-        return _receipt("up", False, signal_name, observed=home["observed"], could_change=["tailscaled login state", "tailscaled home preferences"],
+        return _receipt("up", False, signal_name, observed=home["observed"], could_change_to=["tailscaled login state", "tailscaled home preferences"],
                         attempt={"command": "tailscale up --timeout=12s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
-                        final={"lastVerifiedPreferencesBeforeUp": home["desired"], "homeRouteSignal": home["routeSignal"]},
+                        final_receipt={"lastVerifiedPreferencesBeforeUp": home["desired"], "homeRouteSignal": home["routeSignal"]},
                         mutation=home["changed"] or result is not None, changed=True if home["changed"] else None)
     prefs, prefs_signal = _preferences(client=home["client"])
     if prefs is None or prefs != home["desired"]:
         return _receipt("up", False, prefs_signal if prefs is None else "tailscale-home-preferences-mismatch",
                         observed=home["observed"], attempt={"command": "tailscale up --timeout=12s", "preferenceFlags": up_flags,
                         "returnCode": result.returncode if result else None},
-                        final=dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"]),
+                        final_receipt=dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"]),
                         mutation=home["changed"] or result is not None, changed=None)
     login_url = after.get("loginUrl")
     if output_url and login_url == before.get("loginUrl"):
@@ -1420,9 +1438,9 @@ def _up_receipt() -> dict[str, Any]:
         final["unboundTsNet"] = _sync_unbound_ts_net(True)
         changed = changed or final["unboundTsNet"]["changed"]
     return _receipt("up", ok, "none" if ok else "tailscale-up-not-connected", observed=home["observed"],
-                    could_change=["tailscaled login state"],
+                    could_change_to=["tailscaled login state"],
                     attempt={"command": "tailscale up --timeout=12s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
-                    final=final, mutation=changed, changed=changed)
+                    final_receipt=final, mutation=changed, changed=changed)
 
 
 def _down_receipt() -> dict[str, Any]:
@@ -1432,7 +1450,7 @@ def _down_receipt() -> dict[str, Any]:
     result = _run([TAILSCALE, "down"], 15)
     after, signal_name = _status()
     if after is None:
-        return _receipt("down", False, signal_name, observed=before, could_change=["tailscaled login state"],
+        return _receipt("down", False, signal_name, observed=before, could_change_to=["tailscaled login state"],
                         attempt={"command": "tailscale down", "returnCode": result.returncode if result else None}, mutation=result is not None)
     ok = result is not None and result.returncode == 0 and after["connected"] is False
     changed = before["status"] != after["status"]
@@ -1446,9 +1464,9 @@ def _down_receipt() -> dict[str, Any]:
                 after["unboundTsNet"] = _sync_unbound_ts_net(False)
                 changed = changed or after["unboundTsNet"]["changed"]
     return _receipt("down", ok, "none" if ok else "tailscale-down-readback-failed", observed=before,
-                    could_change=["tailscaled login state"],
+                    could_change_to=["tailscaled login state"],
                     attempt={"command": "tailscale down", "returnCode": result.returncode if result else None},
-                    final=after, mutation=changed, changed=changed)
+                    final_receipt=after, mutation=changed, changed=changed)
 
 
 def _authkey_receipt(key: str | None) -> dict[str, Any]:
@@ -1467,16 +1485,16 @@ def _authkey_receipt(key: str | None) -> dict[str, Any]:
     key = None
     after, signal_name = _status(4)
     if after is None:
-        return _receipt("authkey", False, signal_name, observed=home["observed"], could_change=["tailscaled login state", "tailscaled home preferences"],
+        return _receipt("authkey", False, signal_name, observed=home["observed"], could_change_to=["tailscaled login state", "tailscaled home preferences"],
                         attempt={"command": "tailscale up --auth-key=file:/dev/stdin --timeout=18s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
-                        final={"lastVerifiedPreferencesBeforeUp": home["desired"], "homeRouteSignal": home["routeSignal"]},
+                        final_receipt={"lastVerifiedPreferencesBeforeUp": home["desired"], "homeRouteSignal": home["routeSignal"]},
                         mutation=home["changed"] or result is not None, changed=True if home["changed"] else None)
     prefs, prefs_signal = _preferences(client=home["client"])
     if prefs is None or prefs != home["desired"]:
         return _receipt("authkey", False, prefs_signal if prefs is None else "tailscale-home-preferences-mismatch",
                         observed=home["observed"], attempt={"command": "tailscale up --auth-key=file:/dev/stdin --timeout=18s",
                         "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
-                        final=dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"]),
+                        final_receipt=dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"]),
                         mutation=home["changed"] or result is not None, changed=None)
     ok = result is not None and result.returncode == 0 and after["connected"] is True
     changed = home["changed"] or before["status"] != after["status"] or (result is not None and result.returncode == 0)
@@ -1484,6 +1502,6 @@ def _authkey_receipt(key: str | None) -> dict[str, Any]:
     if ok and not home["client"]:
         final["unboundTsNet"] = _sync_unbound_ts_net(True)
     return _receipt("authkey", ok, "none" if ok else "tailscale-authkey-authentication-failed", observed=home["observed"],
-                    could_change=["tailscaled login state"],
+                    could_change_to=["tailscaled login state"],
                     attempt={"command": "tailscale up --auth-key=file:/dev/stdin --timeout=18s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
-                    final=final, mutation=changed, changed=changed)
+                    final_receipt=final, mutation=changed, changed=changed)

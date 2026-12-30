@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from agathodaimon._envelope import EnvelopeError, attach, read
+from agathodaimon._envelope import EnvelopeError, attach, read, redact_text
 from agathodaimon._nidus.run import run as nidus_run
 
 
@@ -18,17 +18,15 @@ class ExousiaUnprovisioned(RuntimeError):
 
 _last_request = None
 _last_request_pin = None
-_REDACTED = "<redacted>"
+_REDACTED = "[REDACTED]"
 _SAFE_LAUNCHER_MESSAGE = object()
 
 
 def _safe_stderr_line(stderr, secrets):
     if not isinstance(stderr, str):
         return _REDACTED
-    line = stderr
-    for secret in sorted(secrets, key=lambda value: len(value) if isinstance(value, str) else 0, reverse=True):
-        if isinstance(secret, str) and secret:
-            line = line.replace(secret, _REDACTED)
+    secrets = tuple(secret for secret in secrets if isinstance(secret, str) and secret)
+    line = redact_text(stderr, secrets=secrets, min_substring=1)
     line = next((line for line in reversed(line.splitlines()) if line.strip()), "")
     return line[:512]
 
@@ -38,7 +36,7 @@ def _safe_exception_details(exc):
     message = str(exc)
     if getattr(exc, "_exousia_safe_message", None) is not _SAFE_LAUNCHER_MESSAGE:
         if isinstance(_last_request_pin, str) and _last_request_pin:
-            message = message.replace(_last_request_pin, _REDACTED)
+            message = redact_text(message, secrets=(_last_request_pin,), min_substring=1)
     # Keep the generic diagnostic on one line, followed by run()'s fixed line.
     message = " ".join(message.splitlines())
     return exception_class, message[:512]

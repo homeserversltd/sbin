@@ -9,6 +9,7 @@ import stat
 from collections.abc import Mapping
 from typing import Any
 
+from agathodaimon import _envelope
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.transmission import runtime as rt
 from agathodaimon.lib.keyman_export.index import _mount_rows
@@ -141,19 +142,12 @@ def _sanitize_request(request: Any) -> Any:
     raw = _raw_request(request)
     if raw is None:
         return None
-    clean = dict(raw)
-    for field in ("username", "password", "service"):
-        clean.pop(field, None)
-    payload = clean.get("payload")
-    if isinstance(payload, Mapping):
-        clean_payload = dict(payload)
-        for field in ("username", "password", "service"):
-            clean_payload.pop(field, None)
-        clean["payload"] = clean_payload
+    clean = _envelope.redact(dict(raw), names=("username", "password"))
     selected = getattr(request, "payload", {})
-    clean_selected = dict(selected) if isinstance(selected, Mapping) else {}
-    for field in ("username", "password", "service"):
-        clean_selected.pop(field, None)
+    clean_selected = _envelope.redact(
+        dict(selected) if isinstance(selected, Mapping) else {},
+        names=("username", "password"),
+    )
     raw_envelope = json.dumps(clean, separators=(",", ":"), ensure_ascii=True)
     if dataclasses.is_dataclass(request):
         return dataclasses.replace(

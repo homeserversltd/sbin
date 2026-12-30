@@ -7,7 +7,7 @@ import subprocess
 import sys
 from urllib.parse import quote_from_bytes
 
-from agathodaimon._envelope import wipe_bytes
+from agathodaimon._envelope import byte_redactor, wipe_bytes
 from agathodaimon._nidus.lock import held
 from agathodaimon.lib.identity_lock import identity_lock_path
 from agathodaimon.keyman.secret.list.index import (
@@ -51,8 +51,7 @@ def _child_identity(root, env):
 def _redactor(secret):
     raw = bytes(secret)
     variants = {raw, base64.b64encode(raw), quote_from_bytes(raw, safe="").encode("ascii")}
-    # One pass avoids replacing text inside a newly inserted redaction marker.
-    return re.compile(b"|".join(re.escape(item) for item in sorted(variants, key=len, reverse=True)))
+    return byte_redactor(variants)
 
 
 def main(argv=None):
@@ -81,9 +80,9 @@ def main(argv=None):
         scrub = _redactor(secret)
         proc = subprocess.run(args[3:], shell=False, env=child_env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, **identity)
-        sys.__stdout__.buffer.write(scrub.sub(b"[REDACTED]", proc.stdout))
+        sys.__stdout__.buffer.write(scrub(proc.stdout))
         sys.__stdout__.buffer.flush()
-        sys.__stderr__.buffer.write(scrub.sub(b"[REDACTED]", proc.stderr))
+        sys.__stderr__.buffer.write(scrub(proc.stderr))
         sys.__stderr__.buffer.flush()
         return proc.returncode
     except Refusal as error:

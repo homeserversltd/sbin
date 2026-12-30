@@ -11,20 +11,12 @@ from agathodaimon import _envelope
 
 def redacted_request(request):
     """Keep envelope custody without returning Wi-Fi passwords."""
-    import copy
     from dataclasses import replace
     import json
 
-    def redact(value):
-        if isinstance(value, dict):
-            return {key: '[REDACTED]' if key == 'password' else redact(item)
-                    for key, item in value.items()}
-        if isinstance(value, list):
-            return [redact(item) for item in value]
-        return value
-
-    value = redact(copy.deepcopy(request.value))
-    return replace(request, value=value, payload=redact(request.payload),
+    value = _envelope.redact(request.value, names=("password",))
+    payload = _envelope.redact(request.payload, names=("password",))
+    return replace(request, value=value, payload=payload,
                    raw_envelope=json.dumps(value, separators=(',', ':')))
 
 

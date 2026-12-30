@@ -46,7 +46,7 @@ from agathodaimon._nidus.path import bridge_legacy_scratch_root, shelf_version
 from agathodaimon._nidus.receipt import stamp_receipt, stream_receipt_seat
 from agathodaimon.carapace import _load_feature_tree, _resolve_profile, normalize_profile
 from agathodaimon import _load_trace
-from agathodaimon._seat import ForeignSeat, dump_intent_projection, read_intent_seats, read_seats
+from agathodaimon._seat import InvalidIntentSeat, dump_intent_projection, read_intent_seat, read_intent_seats, read_seats
 
 bridge_legacy_scratch_root()
 
@@ -55,7 +55,7 @@ class _RequestState(NamedTuple):
     stamp_target: str | None = None
     seat: dict | None = None
     dry_run: bool = False
-    envelope_hand: bool = False
+    front_refused: bool = False
 
 
 _request_state = ContextVar("staff_request_state", default=_RequestState())
@@ -89,6 +89,24 @@ def _intent_seat(path: Path) -> dict | None:
         if seat is not None:
             return seat
     return catalogue[0].get(fallback)
+
+
+def _admitted_intent_seat(path: Path) -> dict | None:
+    """Unlike help, an act must distinguish missing seats from failed reads."""
+    fallback = path.relative_to(ROOT).as_posix()
+    pointer = _index(path).get("seat")
+    names = [pointer, fallback] if isinstance(pointer, str) and pointer and pointer != fallback else [fallback]
+    snapshot = _front_intents.get()
+    invalid = set(snapshot[0][1]) if snapshot is not None and snapshot[0] is not None else set()
+    folder = appliance_runtime_path("seats")
+    chosen = None
+    for name in names:
+        if "intents/" + name in invalid:
+            raise InvalidIntentSeat(name)
+        seat = read_intent_seat(folder, name, strict=True)
+        if chosen is None:
+            chosen = seat
+    return chosen
 
 
 def _is_chord(
@@ -274,10 +292,15 @@ def _normalize_bare_payload(stub: dict, cli_target: str) -> dict:
         return stub
     envelope = _fresh_envelope(cli_target)
     payload = envelope["payload"]
+    if "payload" in stub and not isinstance(stub["payload"], dict):
+        raise ValueError("envelope-payload-must-be-an-object")
     if isinstance(stub.get("payload"), dict):
         payload.update(stub["payload"])
     if isinstance(stub.get("flags"), dict):
         envelope["flags"] = stub["flags"]
+    seat = _intent_seat(ROOT / cli_target)
+    definition = seat.get("payload") if seat is not None else None
+    fields = definition.get("fields") if isinstance(definition, dict) else None
     for key, value in stub.items():
         if key in {"payload", "flags"} and isinstance(value, dict):
             continue
@@ -285,6 +308,8 @@ def _normalize_bare_payload(stub: dict, cli_target: str) -> dict:
             raise ValueError("agathodaimon-dry-run-conflict" if key == "dry-run"
                              else "agathodaimon-payload-conflict")
         payload[key] = value
+        if key != "dry-run" and key not in envelope and not (isinstance(fields, dict) and key in fields):
+            envelope[key] = value
     return envelope
 
 
@@ -314,7 +339,8 @@ def _option_value(value: str, types: set[str]) -> object:
     return value if isinstance(typed, str) else typed
 
 
-def _hand_options(words: list[str], seat: dict | None) -> dict:
+def _hand_options(words: list[str], seat: dict | None = None) -> dict:
+    secret_names = _envelope.secret_names(seat, _HAND_SECRET_NAMES)
     payload = seat.get("payload") if seat is not None else None
     fields = payload.get("fields") if isinstance(payload, dict) else None
     result = {}
@@ -325,7 +351,7 @@ def _hand_options(words: list[str], seat: dict | None) -> dict:
         if not word.startswith("--") or len(word) == 2:
             raise ValueError("expected a long option")
         name, equal, value = word[2:].partition("=")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) or name in {"action", "op", "operation", "verb", "command", "mode", "args"} or name in _HAND_SECRET_NAMES:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) or name in {"action", "op", "operation", "verb", "command", "mode", "args"} or name in secret_names:
             raise ValueError("invalid or forbidden long option")
         field = fields.get(name) if isinstance(fields, dict) else None
         declared = field.get("type") if isinstance(field, dict) else None
@@ -340,6 +366,8 @@ def _hand_options(words: list[str], seat: dict | None) -> dict:
                 i += 1
                 value = words[i]
             typed = _option_value(value, types)
+        if _envelope.contains_secret(typed, secret_names):
+            raise ValueError("invalid or forbidden long option")
         if name in result:
             if name not in repeated:
                 result[name] = [result[name]]
@@ -366,25 +394,12 @@ def _refuse_undeclared_hand_option(path: Path, options: dict) -> bool:
     return False
 
 
-def _contains_secret_name(value):
-    pending = [value]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, dict):
-            if not _HAND_SECRET_NAMES.isdisjoint(item):
-                return True
-            pending.extend(item.values())
-        elif isinstance(item, list):
-            pending.extend(item)
-    return False
-
-
 def _walk_chord(path: Path, envelope: dict) -> int:
     runtime = _chord._ChordRuntime(
         root=ROOT,
-        secret_names=_HAND_SECRET_NAMES,
+        secret_names=_envelope.secret_names(_intent_seat(path), _HAND_SECRET_NAMES),
         index=_index,
-        intent_seat=_intent_seat,
+        intent_seat=_admitted_intent_seat,
         boolean_word=_boolean_word,
         seat_marked_value=_seat_marked_value,
         declares_dry_run=_declares_dry_run,
@@ -501,15 +516,40 @@ def _required_payload_admits(path: Path, envelope: dict | None) -> bool:
     return True
 
 
+def _validate_admitted_envelope(path, envelope, seat, *, validate_fields=True):
+    if "schema" in envelope:
+        invalid = _envelope.invalid_kernel_fields(envelope)
+        if invalid or envelope["schema"] != _envelope.SCHEMA:
+            signal = "agathodaimon-envelope-kernel-invalid" if invalid else "agathodaimon-envelope-schema-foreign"
+            _front_answer(signal, "kernel", path, observed_extra={"invalid_fields": invalid})
+            return False
+    if validate_fields and (failure := _envelope.invalid_intent_field(envelope, seat)):
+        signal, room, field = failure
+        label = "missing_field" if signal.endswith("-missing") else "invalid_field"
+        _front_answer(signal, room, path, observed_extra={label: field})
+        return False
+    return True
+
+
 def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None, argv: list[str] | None = None) -> int:
+    try:
+        seat = _admitted_intent_seat(path.parent if path.is_file() else path)
+    except InvalidIntentSeat:
+        _front_answer("agathodaimon-intent-seat-invalid", "seat-read", path)
+        return 2
+    with _envelope.intent_scope(seat):
+        return _invoke_seated_envelope(path, envelope, seat, raw_envelope, argv)
+
+
+def _invoke_seated_envelope(path: Path, envelope: dict, seat: dict | None,
+                           raw_envelope: str | None, argv: list[str] | None) -> int:
     if not _dry_run_admits(path, envelope, argv, hand_options=argv is not None):
         return 2
-    if not _required_payload_admits(path, envelope):
+    if not _validate_admitted_envelope(path, envelope, seat, validate_fields=not path.is_dir()):
         return 2
     if path.is_dir():
         return _walk_chord(path, envelope)
     if _index(path.parent).get("hand") == "envelope":
-        _request_state.set(_request_state.get()._replace(envelope_hand=True))
         original_stdin = sys.stdin
         output = _capture_output()
         try:
@@ -859,14 +899,17 @@ def _take_envelope_pin(value: object) -> tuple[bool, object]:
         return False, None
     found = False
     pin = None
-    for container in (value.get("payload"), value):
+    for prefix, container in ((("payload",), value.get("payload")), ((), value)):
         if not isinstance(container, dict):
             continue
         flags = container.get("flags")
         exousia = flags.get("exousia") if isinstance(flags, dict) else None
         if isinstance(exousia, dict) and "pin" in exousia:
-            candidate = exousia.pop("pin")
-            mark_gate_pin_present(True, candidate)
+            candidate = exousia["pin"]
+            if candidate is None:
+                continue
+            del exousia["pin"]
+            mark_gate_pin_present(True, candidate, carrier=(*prefix, "flags", "exousia"))
             if candidate != _REDACTED_PIN and not found:
                 found, pin = True, candidate
     return found, pin
@@ -1224,6 +1267,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
                   sensitive: bool = False, **extra) -> None:
     """Answer a front-door miss without copying payload or option values."""
     request = _request_state.get()
+    _request_state.set(request._replace(front_refused=True))
     walked = []
     cursor = ROOT
     stopped = word
@@ -1467,11 +1511,7 @@ def _run_request(args, *, warm_crossing):
     started = time.monotonic()
     try:
         folder = appliance_runtime_path("seats")
-        seats = read_seats(folder)
-    except ForeignSeat as exc:
-        _front_answer("agathodaimon-seat-foreign", "seat-read",
-                      observed_extra={"id": exc.seat_id, "found": exc.found})
-        return 2
+        seats = read_seats(folder, diagnostic=True)
     except (OSError, ValueError, UnicodeError, RecursionError):
         _front_answer("agathodaimon-seat-read-failed", "seat-read")
         return 2
@@ -1481,9 +1521,28 @@ def _run_request(args, *, warm_crossing):
         _request_state.set(_request_state.get()._replace(seat={"folder": str(folder), "absent": absent}))
     token = _front_intents.set((intents,))
     try:
+        band, remainder = _cli_target(args)
+        help_words = {"--help", "-h"}
+        scoped_help = ((band is not None and len(remainder) == 1 and remainder[0] in help_words)
+                       or (len(args) == 2 and "/" in args[0] and args[1] in help_words))
+        actuation = bool(args) and not scoped_help and not (
+            len(args) == 1 and args[0] in (help_words | {"--version"}))
+        if actuation and absent:
+            _front_answer("agathodaimon-shared-seat-unavailable", "seat-read",
+                          observed_extra={"absent": absent})
+            return 2
+        seat = None
+        if actuation and band is not None:
+            path = ROOT / band
+            try:
+                seat = _admitted_intent_seat(path)
+            except InvalidIntentSeat:
+                _front_answer("agathodaimon-intent-seat-invalid", "seat-read", path)
+                return 2
         if warm_crossing and _crossing_peer.get() == "caduceus" and not _admit_caduceus_crossing(args):
             raise _CrossingNotAdmitted()
-        return _dispatch_scoped(args, folder, seats, intents, warm_crossing, started)
+        with _envelope.intent_scope(seat):
+            return _dispatch_scoped(args, folder, seats, intents, warm_crossing, started)
     finally:
         _front_intents.reset(token)
 
@@ -1526,7 +1585,7 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
             pass
     if (isinstance(answer, dict) and isinstance(answer.get("ok"), bool)
             and answer.get("schema") != "caduceus.chord.receipt.v1"
-            and not request.dry_run and isinstance(stamp_target, str)
+            and not request.dry_run and not request.front_refused and isinstance(stamp_target, str)
             and any(stamp_target.startswith(prefix) for prefix in
                     ("network/dhcp/", "network/dns/", "network/identity/",
                      "network/kea-dhcp/", "network/unbound-dns-device-name/",
@@ -1549,7 +1608,7 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)
     if isinstance(answer, dict) and isinstance(answer.get("ok"), bool) and answer.get("schema") != "caduceus.chord.receipt.v1":
-        if request.envelope_hand and "envelope" not in answer:
+        if "envelope" not in answer:
             read_echo = _envelope.last_read_request()
             if read_echo is not None:
                 answer = _envelope.attach(answer, read_echo)
@@ -1603,12 +1662,14 @@ def _slash_options_next(args: list[str]) -> list[str]:
     # values back into a receipt. Where safe replay is unclear, point at help.
     if _boolean_word(seat, "exousia") is not False:
         return [shlex.join([*command, "--help"])]
+    names = _envelope.secret_names(seat, _HAND_SECRET_NAMES)
+    normalized_names = {key.lower().replace("-", "").replace("_", "") for key in names}
     name = None
     for word in args[1:]:
         if word.startswith("--"):
             name, equal, value = word[2:].partition("=")
             if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) or
-                    name.lower().replace("-", "").replace("_", "") in {key.lower() for key in _HAND_SECRET_NAMES}):
+                    name.lower().replace("-", "").replace("_", "") in normalized_names):
                 break
             if not equal:
                 continue
@@ -1659,18 +1720,8 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         except ValueError as exc:
             _front_answer(str(exc), "payload")
             return 2
-        payload_check = argv_envelope.get("payload")
-        if isinstance(payload_check, dict):
-            from agathodaimon._envelope import _REDACTED_PIN
-            flags = payload_check.get("flags")
-            if isinstance(flags, dict):
-                exousia = flags.get("exousia")
-                if isinstance(exousia, dict) and exousia.get("pin") == _REDACTED_PIN:
-                    # Copy only the carrier path: a deep copy would recurse before the walk.
-                    carrier = dict(exousia)
-                    carrier.pop("pin")
-                    payload_check = {**payload_check, "flags": {**flags, "exousia": carrier}}
-        if _contains_secret_name(payload_check):
+        names = _envelope.secret_names(_intent_seat(ROOT / args[0]), _HAND_SECRET_NAMES)
+        if _envelope.contains_secret(argv_envelope, names, allow_redacted_pin=True):
             _front_answer("invalid-or-forbidden-long-option", "options")
             return 2
         if unwrapped:
@@ -1717,6 +1768,8 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         result = {"schema":"agathodaimon.cli.spine.v1","nouns":_lit_children(ROOT),"seats":census}
         loaded = intents[0] if intents is not None else {}
         result["intents"] = {"loaded_count": len(loaded)}
+        if intents is not None and intents[1]:
+            result["intents"]["invalid"] = intents[1]
         print(json.dumps(result, separators=(",", ":"))); return 0
     if args == ["--version"]:
         print(_shelf_version()); return 0
@@ -1779,6 +1832,9 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 2
         if not _required_payload_admits(target, envelope):
             return 2
+        if not _validate_admitted_envelope(target, envelope, _intent_seat(target if target.is_dir() else target.parent),
+                                            validate_fields=not target.is_dir()):
+            return 2
         admitted = _administrative_pin_admits(
             cli_target, remainder, envelope, _pin_required(), caduceus_root,
             pin_present, pin,
@@ -1804,6 +1860,9 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 2
         cli_target, remainder = _cli_target(args)
         if not _required_payload_admits(target, envelope):
+            return 2
+        if not _validate_admitted_envelope(target, envelope, _intent_seat(target if target.is_dir() else target.parent),
+                                            validate_fields=not target.is_dir()):
             return 2
         if not _administrative_pin_admits(
             cli_target, remainder, envelope, _pin_required(), caduceus_root,
@@ -1911,6 +1970,9 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 2
         if not _required_payload_admits(target, envelope):
             return 2
+        if not _validate_admitted_envelope(target, envelope, _intent_seat(target if target.is_dir() else target.parent),
+                                            validate_fields=not target.is_dir()):
+            return 2
         admitted = _administrative_pin_admits(
             cli_target, [], envelope, _pin_required(), caduceus_root, pin_present, pin,
             startup_unenveloped=startup_unenveloped,
@@ -1933,6 +1995,9 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             return 1
         _request_state.set(_request_state.get()._replace(stamp_target=cli_target))
         return _load_trace.run_cli(envelope, _trace_operation(cli_target, remainder), lambda: _invoke_envelope(path / "index.py", envelope))
+    if envelope is not None and "schema" in envelope and not _validate_admitted_envelope(
+            path / "index.py", envelope, _intent_seat(path)):
+        return 2
     remainder = _dry_run_argv(envelope, remainder) or []
     trace_present, _ = _load_trace.extract_load_context(envelope)
     mod = None

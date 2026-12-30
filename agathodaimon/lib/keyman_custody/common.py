@@ -58,13 +58,31 @@ def _collect_string_values(value: Any, found: set[str]) -> None:
             _collect_string_values(child, found)
 
 
+def _collect_secret_names(value: Any, found: set[str]) -> None:
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if isinstance(key, str) and _secret_name(key):
+                found.add(key)
+            _collect_secret_names(child, found)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            _collect_secret_names(child, found)
+
+
 def _scrub(value: Any, secrets: set[str]) -> Any:
+    names: set[str] = set()
+    _collect_secret_names(value, names)
+    safe = _envelope.redact(value, names=names, secrets=secrets, min_substring=1)
+    return _scrub_keys(safe, secrets)
+
+
+def _scrub_keys(value: Any, secrets: set[str]) -> Any:
     if isinstance(value, Mapping):
         safe: dict[Any, Any] = {}
         for key, child in value.items():
-            safe_key = _scrub(key, secrets) if isinstance(key, str) else key
+            safe_key = (_envelope.redact_text(key, secrets=secrets)
+                        if isinstance(key, str) else key)
             if safe_key in safe:
-                # Preserve both unknown fields if redaction maps keys together.
                 marker = next(
                     (chr(code) for code in range(0xE000, 0xF8FF)
                      if all(chr(code) not in secret for secret in secrets)),
@@ -72,17 +90,10 @@ def _scrub(value: Any, secrets: set[str]) -> Any:
                 )
                 while safe_key in safe:
                     safe_key = f"{safe_key}{marker}"
-            safe[safe_key] = REDACTED if _secret_name(key) else _scrub(child, secrets)
+            safe[safe_key] = _scrub_keys(child, secrets)
         return safe
     if isinstance(value, list):
-        return [_scrub(child, secrets) for child in value]
-    if isinstance(value, tuple):
-        return [_scrub(child, secrets) for child in value]
-    if isinstance(value, str):
-        result = value
-        for secret in sorted(secrets, key=len, reverse=True):
-            result = result.replace(secret, REDACTED)
-        return result
+        return [_scrub_keys(child, secrets) for child in value]
     return value
 
 

@@ -11,6 +11,7 @@ from typing import Any
 
 
 _STAFF_SCHEMA = "caduceus.staff.v1"
+STAFF_KERNEL = ("schema", "intent_id", "transition", "version", "timestamp")
 SHARED_SEAT_IDS = (
     _STAFF_SCHEMA,
     "caduceus.staff.receipt.v1",
@@ -26,19 +27,39 @@ class ForeignSeat(ValueError):
         super().__init__(seat_id)
 
 
-def read_seats(folder: Path) -> dict[str, dict[str, Any]]:
+def read_seats(folder: Path, *, diagnostic: bool = False) -> dict[str, dict[str, Any]]:
     """Return each seat and its state; an unreadable seat is absent."""
     seats = {}
     for seat_id in SHARED_SEAT_IDS:
         try:
-            seat = json.loads((folder / (seat_id + ".json")).read_text(encoding="utf-8"))
+            seat = json.loads((folder / (seat_id + ".json")).read_text(encoding="utf-8"),
+                              parse_constant=_invalid_json_constant)
         except (OSError, UnicodeError, ValueError, RecursionError):
             seat = None
         if not isinstance(seat, dict):
             seats[seat_id] = {"state": "absent", "schema_version": None, "seat": None}
             continue
         if seat.get("schema") != seat_id:
-            raise ForeignSeat(seat_id, seat.get("schema"))
+            if not diagnostic:
+                raise ForeignSeat(seat_id, seat.get("schema"))
+            seat = None
+        elif diagnostic:
+            required = seat.get("kernel", {}).get("required") if isinstance(seat.get("kernel"), dict) else None
+            if seat_id == _STAFF_SCHEMA:
+                expected = set(STAFF_KERNEL)
+                if not isinstance(required, list) or len(required) != len(expected) or any(
+                        not isinstance(key, str) or key not in expected for key in required
+                ) or set(required) != expected:
+                    seat = None
+            else:
+                required, fields = seat.get("required"), seat.get("fields")
+                if not isinstance(required, list) or not required or not isinstance(fields, dict) or any(
+                        not isinstance(key, str) or not isinstance(fields.get(key), dict) for key in required
+                ):
+                    seat = None
+        if seat is None:
+            seats[seat_id] = {"state": "absent", "schema_version": None, "seat": None}
+            continue
         seats[seat_id] = {"state": "loaded", "schema_version": seat.get("schema_version"), "seat": seat}
     return seats
 
@@ -105,12 +126,32 @@ def _read_intent_seat(name: str, directory_fd: int, intent: str) -> dict[str, An
     except (OSError, ValueError, RecursionError):
         return None
     if (isinstance(seat, dict) and seat.get("schema") == _STAFF_SCHEMA
-            and isinstance(seat.get("intent"), str) and seat["intent"] == intent):
+            and seat.get("intent") == intent and _valid_input_rooms(seat)):
         return seat
     return None
 
 
-def read_intent_seat(folder: Path, intent: str) -> dict[str, Any] | None:
+def _valid_input_rooms(seat: dict) -> bool:
+    for name in ("payload", "target", "flags"):
+        if name not in seat:
+            continue
+        room = seat[name]
+        if not isinstance(room, dict):
+            return False
+        fields = room.get("fields", room.get("properties", {}))
+        required = room.get("required", [])
+        if (not isinstance(fields, dict) or not isinstance(required, list)
+                or any(not isinstance(field, dict) for field in fields.values())
+                or any(not isinstance(key, str) or key not in fields for key in required)):
+            return False
+    return True
+
+
+class InvalidIntentSeat(ValueError):
+    """A target declaration cannot be read as its named intent."""
+
+
+def read_intent_seat(folder: Path, intent: str, *, strict: bool = False) -> dict[str, Any] | None:
     """Read one intent, without following symlinks in its path."""
     parts = intent.split("/")
     if not parts or any(not part or part in (".", "..") for part in parts):
@@ -122,8 +163,17 @@ def read_intent_seat(folder: Path, intent: str) -> dict[str, Any] | None:
         for part in ["intents", *parts[:-1]]:
             fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             descriptors.append(fd)
-        return _read_intent_seat(parts[-1] + ".json", fd, intent)
+        name = parts[-1] + ".json"
+        seat = _read_intent_seat(name, fd, intent)
+        if seat is None and strict:
+            os.stat(name, dir_fd=fd, follow_symlinks=False)
+            raise InvalidIntentSeat(intent)
+        return seat
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError):
+        if strict:
+            raise InvalidIntentSeat(intent) from None
         return None
     finally:
         for fd in reversed(descriptors):

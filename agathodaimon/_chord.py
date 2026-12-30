@@ -12,8 +12,10 @@ from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 
-from agathodaimon._envelope import _pin_bearing_exousia, _redact_declared
-from agathodaimon._seat import dump_intent_projection
+from agathodaimon._envelope import (
+    _pin_bearing_exousia, _redact_declared, contains_secret, invalid_intent_field, secret_names,
+)
+from agathodaimon._seat import InvalidIntentSeat, dump_intent_projection
 
 
 @dataclass(frozen=True)
@@ -73,13 +75,16 @@ def _validate_chord(declaration: dict, runtime: _ChordRuntime):
     if not all(isinstance(stages, list) for stages in (serve, rescue, final)):
         raise _ChordError("chord-stage-invalid")
     ring = declaration.get("ouroboros")
+    stage_secrets = {}
     if "ouroboros" in declaration:
         if not isinstance(ring, dict) or not isinstance(ring.get("observe"), str):
             raise _ChordError("chord-stage-invalid")
         target = runtime.slash_target(ring["observe"])
         if target is None or not target.is_file():
             raise _ChordError("chord-stage-invalid")
-        if runtime.seat_marked_value(runtime.index(target.parent), runtime.intent_seat(target.parent),
+        seat = runtime.intent_seat(target.parent)
+        stage_secrets["observe"] = secret_names(seat, runtime.secret_names)
+        if runtime.seat_marked_value(runtime.index(target.parent), seat,
                                      "mutation_allowed") is not False:
             raise _ChordError("chord-stage-invalid")
         arguments = ring.get("arguments", {})
@@ -108,6 +113,7 @@ def _validate_chord(declaration: dict, runtime: _ChordRuntime):
             target = runtime.slash_target(snake) if isinstance(snake, str) and snake else None
             if not isinstance(sid, str) or not sid or sid in seen or (ring is not None and sid == "reobserve") or target is None or not target.is_file():
                 raise _ChordError("chord-stage-invalid")
+            stage_secrets[sid] = secret_names(runtime.intent_seat(target.parent), runtime.secret_names)
             if not isinstance(stage.get("arguments", {}), dict) or not isinstance(stage.get("required", True), bool):
                 raise _ChordError("chord-stage-invalid")
             if "settles_on" in stage:
@@ -133,17 +139,19 @@ def _validate_chord(declaration: dict, runtime: _ChordRuntime):
                         raise _ChordError("chord-ref-secret")
                     continue
                 if len(parts) >= 4 and parts[0] == "stages" and parts[2] == "receipt" and parts[1] in seen and all(parts[3:]):
-                    if any(part in runtime.secret_names for part in parts[3:]):
+                    if any(part in stage_secrets[parts[1]] for part in parts[3:]):
                         raise _ChordError("chord-ref-secret")
                     continue
                 raise _ChordError("chord-ref-unresolved")
             seen.add(sid)
             if phase == "serve":
                 serve_ids.add(sid)
-    return serve, rescue, final
+    if ring is not None:
+        stage_secrets["reobserve"] = stage_secrets["observe"]
+    return serve, rescue, final, stage_secrets
 
 
-def _resolve_arguments(value, request, completed, allow_unrun=False):
+def _resolve_arguments(value, request, completed, request_secrets, stage_secrets, allow_unrun=False):
     if isinstance(value, dict):
         if "$ref" in value:
             parts = value["$ref"].split(".")
@@ -157,10 +165,15 @@ def _resolve_arguments(value, request, completed, allow_unrun=False):
                 if not isinstance(current, dict) or part not in current:
                     raise _ChordError("chord-ref-unresolved")
                 current = current[part]
+            names = request_secrets if parts[0] == "request" else stage_secrets[parts[1]]
+            if contains_secret(current, names):
+                raise _ChordError("chord-ref-secret")
             return copy.deepcopy(current)
-        return {key: _resolve_arguments(child, request, completed, allow_unrun) for key, child in value.items()}
+        return {key: _resolve_arguments(child, request, completed, request_secrets, stage_secrets, allow_unrun)
+                for key, child in value.items()}
     if isinstance(value, list):
-        return [_resolve_arguments(child, request, completed, allow_unrun) for child in value]
+        return [_resolve_arguments(child, request, completed, request_secrets, stage_secrets, allow_unrun)
+                for child in value]
     return value
 
 
@@ -262,8 +275,10 @@ def _walk_chord_inner(
         if declaration is not index:
             declaration = _native_chord_value({name: value for name, value in declaration.items()
                                                if name in _CHORD_PART_NAMES})
-        serve, rescue, final = _validate_chord(declaration, runtime)
+        serve, rescue, final, stage_secrets = _validate_chord(declaration, runtime)
         ring = declaration.get("ouroboros")
+    except InvalidIntentSeat:
+        return preflight_refusal("agathodaimon-intent-seat-invalid", log_deed=False)
     except (OSError, ValueError, _ChordError) as exc:
         reason = str(exc) if isinstance(exc, _ChordError) else "chord-stage-invalid"
         return preflight_refusal(reason)
@@ -279,13 +294,9 @@ def _walk_chord_inner(
                   ("finally", final)]
     could_change_to = {"stages": [stage["stage_id"] for _, stages in phases for stage in stages]}
 
-    payload_seat = seat.get("payload") if seat is not None else None
-    required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
-    # Required is a presence check, including for nullable values.
-    if isinstance(required, list):
-        for key in required:
-            if not isinstance(payload, dict) or key not in payload:
-                return preflight_refusal("caduceus-one-name-required-field-missing", firstMissingField=key)
+    if failure := invalid_intent_field(envelope, seat):
+        reason, _, key = failure
+        return preflight_refusal(reason, log_deed=False, firstMissingField=key)
     if isinstance(payload, dict) and "dry-run" in payload:
         ring_stages = ([{"stage_id": "observe", "snake": ring["observe"]}] if ring is not None else [])
         for stage in ring_stages + serve + rescue + final:
@@ -348,13 +359,14 @@ def _walk_chord_inner(
             answered_stop = None
             printed_stop = False
             try:
-                arguments = _resolve_arguments(stage.get("arguments", {}), envelope, completed, phase != "serve")
+                arguments = _resolve_arguments(stage.get("arguments", {}), envelope, completed,
+                                               runtime.secret_names, stage_secrets, phase != "serve")
                 row["arguments"] = arguments
                 stage_envelope = copy.deepcopy(envelope)
                 payload = stage_envelope.get("payload")
                 stage_envelope["payload"] = {**(payload if isinstance(payload, dict) else {}), **arguments}
-                stage_envelope["routine"] = {"request": _redact_declared(envelope, runtime.secret_names), "routine_id": routine_id,
-                                             "stage": {"stage_id": sid, "arguments": _redact_declared(arguments, runtime.secret_names)}}
+                stage_envelope["routine"] = {"request": _redact_declared(envelope, stage_secrets[sid]), "routine_id": routine_id,
+                                             "stage": {"stage_id": sid, "arguments": _redact_declared(arguments, stage_secrets[sid])}}
                 stdout = runtime.capture_output()
                 before = time.monotonic()
                 stage_target = runtime.slash_target(band)
@@ -467,10 +479,11 @@ def _walk_chord_inner(
             if failed is None:
                 signal = "chord-deed-log-unavailable"
     for row in rows:
-        row["arguments"] = _redact_declared(row["arguments"], runtime.secret_names)
+        names = stage_secrets[row["stage_id"]]
+        row["arguments"] = _redact_declared(row["arguments"], names)
         if isinstance(row["receipt"], dict):
             row["receipt"] = _redact_declared({key: value for key, value in row["receipt"].items()
-                                               if key not in {"raw_envelope", "envelope"}}, runtime.secret_names)
+                                               if key not in {"raw_envelope", "envelope"}}, names)
     answer = chord_receipt(ok, signal, failed, executed=True)
     if change_known or changed:
         answer["changed"] = changed
