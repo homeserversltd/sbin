@@ -47,8 +47,8 @@ A failed push or pull request never reports success. Earlier local commits,
 branches and any successful push remain in place; `attempt` reports the
 completed steps. There is no automatic rollback or hidden retry.
 
-Only when the human's words that turn explicitly authorize admission, send the
-`admit` envelope. The PIN gate is not human admission.
+Send the `admit` envelope only with the customer's approval for the pull request
+or their standing permission. A non-administrative route does not grant permission to merge.
 This merges through Forgejo and reads its merged state back; read `ok`,
 `merged_sha` and `firstMissingSignal`.
 
@@ -77,9 +77,9 @@ Privileged callers use the declared staff bands `thyrsus/propose`,
 staff envelope on stdin. Payloads are respectively `{repo,message,branch?}`,
 `{repo,pr}`, `{token}`, `{id,into,display?}` and `{}`. Hand calls use the same
 stdin envelope form.
-The four writing bands are administrative; the read is not. Credentials are
-read within the privileged crossing. Git runs with the custodian's user ID,
-groups, and home directory: `owner` on HomeServer; `owner` or `hermes` on HomeSI
+Only `forge-token` is administrative. `new-tab`, `propose`, `admit`, and `forge`
+are non-administrative. Credentials are read within the privileged crossing.
+Git runs with the custodian's user ID, groups, and home directory: `owner` on HomeServer; `owner` or `hermes` on HomeSI
 and test HomeSI. A `hermes` worktree cannot be inside the assistant's private
 `/home/hermes/.hermes` state or under `/home/owner`.
 

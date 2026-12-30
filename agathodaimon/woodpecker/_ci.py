@@ -20,8 +20,8 @@ CI = "ci.home.arpa"
 FORGE = "git.home.arpa"
 WOODPECKER_KEY = "woodpecker_token"
 FORGEJO_KEY = "forgejo_token"
-HOME_SERVER = frozenset(("homeserver",))
-HOME_SI = frozenset(("homesi",))
+HOME_SERVER = frozenset(("homeserver", "test-homeserver"))
+HOME_SI = frozenset(("homesi", "test-homesi"))
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]")
 OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -217,14 +217,15 @@ def _write_ci(token, method, path, receipt, **options):
     return status, data
 
 
-def _ensure(tab, supplied, expected_owner, receipt):
+def _ensure(tab, supplied, expected_owner, receipt, *, redeliver_push):
     with credential(WOODPECKER_KEY) as (_, ci_token), credential(FORGEJO_KEY) as (owner, forge_token):
         if expected_owner is not None and owner != expected_owner:
             raise Refusal("woodpecker-repo-mismatch")
-        _ensure_bound_repo(_target(owner, tab), supplied, ci_token, forge_token, receipt)
+        _ensure_bound_repo(_target(owner, tab), supplied, ci_token, forge_token, receipt,
+                           redeliver_push=redeliver_push)
 
 
-def _ensure_bound_repo(target, supplied, ci_token, forge_token, receipt):
+def _ensure_bound_repo(target, supplied, ci_token, forge_token, receipt, *, redeliver_push):
     receipt["repository"] = target
     _, forge_repo = _call(FORGE, forge_token, "GET", _forge_path(target))
     remote_id = _id(forge_repo.get("id"))
@@ -266,12 +267,16 @@ def _ensure_bound_repo(target, supplied, ci_token, forge_token, receipt):
     if exists == 200:
         _write_ci(ci_token, "PATCH", named, receipt, payload=payload, response_type=None)
     receipt["secret_seeded"] = True
+    if redeliver_push:
+        _redeliver_bound_push(target, remote_id, forge_token)
+        receipt["initial_build_triggered"] = True
 
 
-def ensure_cartridge_for_tab(tab, forge_remote_id, *, profile, expected_owner=None):
+def ensure_cartridge_for_tab(tab, forge_remote_id, *, profile, expected_owner=None, redeliver_push=False):
     """Also used by new-tab; the enclosing stop owns its own deed."""
     receipt = _receipt()
-    receipt.update(cartridge_id=None, repository=None, repo_id=None, activated=False, secret_seeded=False)
+    receipt.update(cartridge_id=None, repository=None, repo_id=None, activated=False, secret_seeded=False,
+                   initial_build_triggered=False)
     try:
         _require_profile(profile)
         if not isinstance(tab, str) or not SLUG.fullmatch(tab):
@@ -279,7 +284,9 @@ def ensure_cartridge_for_tab(tab, forge_remote_id, *, profile, expected_owner=No
         receipt["cartridge_id"] = tab
         if forge_remote_id is not None and _id(forge_remote_id) is None:
             raise Refusal("woodpecker-arguments-invalid")
-        _ensure(tab, forge_remote_id, expected_owner, receipt)
+        if redeliver_push is not None and type(redeliver_push) is not bool:
+            raise Refusal("woodpecker-arguments-invalid")
+        _ensure(tab, forge_remote_id, expected_owner, receipt, redeliver_push=redeliver_push is True)
         receipt["ok"] = True
     except Refusal as error:
         receipt["firstMissingSignal"] = error.signal
@@ -288,15 +295,8 @@ def ensure_cartridge_for_tab(tab, forge_remote_id, *, profile, expected_owner=No
     return _final(receipt)
 
 
-def redeliver_initial_push(tab, expected_owner, forge_remote_id):
-    """Queue only the named repo's active Woodpecker push hook, never a manual event."""
-    with credential(FORGEJO_KEY) as (owner, token):
-        if owner != expected_owner or not SLUG.fullmatch(tab) or _id(forge_remote_id) is None:
-            raise Refusal("woodpecker-repo-mismatch")
-        _redeliver_bound_push(_target(owner, tab), forge_remote_id, token)
-
-
 def _redeliver_bound_push(target, forge_remote_id, token):
+    """Queue only the named repo's active Woodpecker push hook, never a manual event."""
     path = _forge_path(target)
     _, repo = _call(FORGE, token, "GET", path)
     if repo.get("id") != forge_remote_id or repo.get("full_name") != target:
@@ -403,7 +403,8 @@ def run(verb, arguments=None):
     started = time.monotonic()
     receipt = _receipt()
     if verb == "ensure-cartridge":
-        receipt.update(cartridge_id=None, repository=None, repo_id=None, activated=False, secret_seeded=False)
+        receipt.update(cartridge_id=None, repository=None, repo_id=None, activated=False, secret_seeded=False,
+                       initial_build_triggered=False)
     elif verb == "status":
         receipt.update(cartridge_id=None, repository=None, source=None, activation="unknown", head_sha=None,
                        latest_pipeline=None, recent_pipelines=[], commit_status=None, degraded=False, reason=None)
@@ -415,14 +416,15 @@ def run(verb, arguments=None):
         if verb == "api-token":
             _set_token(receipt)
         else:
-            fields = ("id", "forge_remote_id") if verb == "ensure-cartridge" else ("id",)
+            fields = ("id", "forge_remote_id", "redeliver_push") if verb == "ensure-cartridge" else ("id",)
             payload = _request(fields).payload
             tab = payload.get("id")
             if not isinstance(tab, str) or not SLUG.fullmatch(tab):
                 raise Refusal("woodpecker-arguments-invalid")
             receipt["cartridge_id"] = tab
             if verb == "ensure-cartridge":
-                receipt = ensure_cartridge_for_tab(tab, payload.get("forge_remote_id"), profile=profile)
+                receipt = ensure_cartridge_for_tab(tab, payload.get("forge_remote_id"), profile=profile,
+                                                   redeliver_push=payload.get("redeliver_push"))
             else:
                 _status(tab, profile, receipt)
         if receipt["firstMissingSignal"] == "none":
