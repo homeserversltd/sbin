@@ -11,7 +11,7 @@ from agathodaimon import _envelope
 
 def main(argv=None):
     try:
-        request = _envelope.read(known_fields=("action",), quiet_on_tty=True)
+        request = _envelope.read(known_fields=("action", "args"), quiet_on_tty=True)
     except _envelope.EnvelopeError as error:
         cause = error.__cause__
         if isinstance(cause, OSError):
@@ -21,8 +21,10 @@ def main(argv=None):
         else:
             print(json.dumps({"ok": False, "firstMissingSignal": str(error)}))
             return 1
-    action = (request.payload.get("action") or request.verb) if request and not argv else None
-    if action != "run":
+    payload = request.payload if request is not None else {}
+    # This stop only runs the supervisor. Accept the old spelling without
+    # using either the action field or the transition to select an act.
+    if argv or payload.get("args", []) != [] or payload.get("action", "run") != "run":
         receipt = {"ok": False, "firstMissingSignal": "screen-supervisor-action-invalid"}
         print(json.dumps(_envelope.attach(receipt, request) if request else receipt))
         return 1

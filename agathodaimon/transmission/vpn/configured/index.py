@@ -6,7 +6,7 @@ from typing import Any
 
 from agathodaimon._nidus.receipt import stamp_receipt
 from agathodaimon.transmission import runtime as rt
-from agathodaimon.transmission.keys import index as keys
+from agathodaimon.transmission import _keys as keys
 
 
 def main(argv: Any = None) -> int:
