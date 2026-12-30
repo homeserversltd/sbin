@@ -75,7 +75,7 @@ map $http_origin $hestia_cors_origin {
 }
 """
 HESTIA_TLS = """ssl_protocols TLSv1.2 TLSv1.3;
-ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:X25519:secp384r1;
+ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:X25519:secp384r1:secp256r1;
 ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
 ssl_prefer_server_ciphers off;
 ssl_session_cache shared:HestiaSSL:10m;
@@ -93,7 +93,7 @@ proxy_hide_header X-Powered-By;
 """
 
 _PQ_TLS_GROUPS = ("X25519MLKEM768", "SecP384r1MLKEM1024")
-_CLASSICAL_TLS_GROUPS = ("X25519", "secp384r1")
+_CLASSICAL_TLS_GROUPS = ("X25519", "secp384r1", "secp256r1")
 _TLS_CURVE_DIRECTIVE = re.compile(r"(?m)^[ \t]*ssl_ecdh_curve\s+([^\s;#]+)\s*;")
 
 
@@ -110,6 +110,8 @@ def _supported_tls_groups() -> list[str]:
     names = set(advertised.casefold().replace(":", " ").split())
     if "p-384" in names:
         names.add("secp384r1")
+    if "p-256" in names or "prime256v1" in names:
+        names.add("secp256r1")
     groups = [group for group in _PQ_TLS_GROUPS + _CLASSICAL_TLS_GROUPS if group.casefold() in names]
     return groups or list(_CLASSICAL_TLS_GROUPS)
 
