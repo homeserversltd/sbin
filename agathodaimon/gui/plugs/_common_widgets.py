@@ -193,6 +193,25 @@ def _spin_keyboard(Gtk: Any, Gdk: Any, row: Any) -> Callable[[bool], None]:
     return lock_editing
 
 
+def _wrap_combo_labels(Gtk: Any, row: Any) -> None:
+    from gi.repository import Pango
+
+    row.set_use_subtitle(True)
+    row.set_subtitle_lines(0)
+    factory = Gtk.SignalListItemFactory()
+
+    def setup(_factory: Any, item: Any) -> None:
+        item.set_child(Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                                 max_width_chars=40))
+
+    def bind(_factory: Any, item: Any) -> None:
+        item.get_child().set_text(item.get_item().get_string())
+
+    factory.connect("setup", setup)
+    factory.connect("bind", bind)
+    row.set_list_factory(factory)
+
+
 def _combo_search(Gtk: Any, Gdk: Any, row: Any) -> None:
     if not hasattr(row, "set_enable_search"):
         return

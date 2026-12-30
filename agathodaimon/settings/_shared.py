@@ -25,7 +25,7 @@ from agathodaimon.lib.sway_bindings import hypr_lua_lines
 FIELDS: dict[str, tuple[str, ...]] = {
     "display": ("resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync"),
     "appearance": ("color_scheme", "theme", "theme_color", "wallpaper", "icon_theme", "cursor_theme", "font", "cursor_size", "font_size", "text_scale"),
-    "sound": ("output_device", "input_device", "volume", "input_volume", "muted", "card_profile", "test_tone"),
+    "sound": ("output_device", "input_device", "volume", "input_volume", "muted", "input_muted", "card_profile", "test_tone"),
     "input": ("keyboard_layout", "keyboard_variant", "key_repeat", "repeat_delay_ms", "repeat_interval_ms",
               "pointer_speed", "scroll_factor", "natural_scroll", "left_handed", "middle_button_emulation", "accel_profile",
               "tap_to_click", "touchpad_natural_scroll", "touchpad_pointer_speed", "touchpad_scroll_factor",
@@ -68,6 +68,13 @@ def command(argv: Sequence[str]) -> tuple[bool, str, subprocess.CompletedProcess
     result = run_command(argv)
     output = (result.stdout or "").strip()
     return result.returncode == 0, output, result
+
+
+def _pulse_input_muted() -> bool | None:
+    result = run_command(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"], locale="C")
+    if result.returncode != 0:
+        return None
+    return {"Mute: yes": True, "Mute: no": False}.get((result.stdout or "").strip())
 
 
 def scalar(value: Any, field: str) -> Any:
@@ -232,6 +239,8 @@ def get_values(kind: str) -> dict[str, Any]:
                     values[field] = f"{round(float(match.group(1)) * 100)}%"
                 if field == "volume" and good:
                     values["muted"] = "[MUTED]" in out
+                elif field == "input_volume":
+                    values["input_muted"] = "[MUTED]" in out if match else _pulse_input_muted()
             card = _cmd.pipewire_card(data, values["output_device"])
             profiles = _cmd.pipewire_profiles(card, "Profile")
             if profiles:
@@ -246,6 +255,7 @@ def get_values(kind: str) -> dict[str, Any]:
             good, out, _ = command(["pactl", sub, target])
             values[field] = out.split("/")[1].strip() if good and "/" in out else (out or None if good else None)
         good, out, _ = command(["pactl", "get-sink-mute", "@DEFAULT_SINK@"]) ; values["muted"] = ("yes" in out.lower()) if good else None
+        values["input_muted"] = _pulse_input_muted()
         _, values["card_profile"] = _default_card()
     elif kind == "input":
         from agathodaimon.settings.input._acts import read_values
@@ -428,6 +438,26 @@ def set_value(kind: str, field: str, value: Any, receipt: Receipt) -> None:
             receipt.changed = True
             return
         from agathodaimon.settings import _cmd
+        if field == "input_muted":
+            val = "1" if boolean(value, field) else "0"
+            pipewire = _cmd.pipewire_available()
+            if pipewire:
+                cmd = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", val]
+                good, _, result = command(cmd)
+                receipt.commands.append({"argv": cmd, "returncode": result.returncode})
+                if good:
+                    receipt.changed = True
+                    return
+                if not shutil.which("pactl"):
+                    raise ValueError("command-failed:" + field)
+            require("pactl", field)
+            cmd = ["pactl", "set-source-mute", "@DEFAULT_SOURCE@", val]
+            good, _, result = command(cmd)
+            receipt.commands.append({"argv": cmd, "returncode": result.returncode})
+            if not good:
+                raise ValueError("command-failed:" + field)
+            receipt.changed = True
+            return
         if _cmd.pipewire_available():
             if field in ("output_device", "input_device"):
                 name = scalar(value, field)

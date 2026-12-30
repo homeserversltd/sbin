@@ -6,7 +6,7 @@ from agathodaimon.settings import _shared
 
 def main(argv=None):
     try:
-        request = read(known_fields=('output_device', 'input_device', 'volume', 'input_volume', 'muted', 'card_profile'))
+        request = read(known_fields=('output_device', 'input_device', 'volume', 'input_volume', 'muted', 'input_muted', 'card_profile'))
         source = request.value.get("payload", {}) if request.envelope else request.value
         if not isinstance(source, dict):
             source = {}

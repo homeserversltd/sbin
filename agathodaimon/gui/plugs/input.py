@@ -10,9 +10,11 @@ _ACCEL = [{"value": "adaptive", "label": "Adaptive"}, {"value": "flat", "label":
 _TAP_MAP = [{"value": "lrm", "label": "2-finger Right · 3-finger Middle"},
             {"value": "lmr", "label": "2-finger Middle · 3-finger Right"}]
 _MARKS = [0.5, {"value": 1.0, "label": "Normal"}, 2.0, 3.0]
+_POINTER_MARKS = [-1.0, {"value": 0.0, "label": "Normal"}, 1.0]
 
 MOUSE_SPECS = [
-    {"field": "pointer_speed", "title": "Pointer sensitivity", "kind": "spin", "minimum": -1, "maximum": 1, "step": 0.05, "digits": 2},
+    {"field": "pointer_speed", "title": "Pointer sensitivity", "kind": "slider", "minimum": -1.0, "maximum": 1.0, "step": 0.05, "digits": 2,
+     "marks": _POINTER_MARKS, "snap": False},
     {"field": "scroll_factor", "title": "Scroll speed", "kind": "slider", "minimum": 0.25, "maximum": 3.0, "step": 0.05, "digits": 2,
      "marks": _MARKS, "snap": False, "info": "How far a page moves for each click of the mouse wheel. Lower is gentler."},
     {"field": "natural_scroll", "title": "Natural scrolling", "kind": "switch"},
@@ -25,7 +27,8 @@ MOUSE_SPECS = [
 TOUCHPAD_SPECS = [
     {"field": "tap_to_click", "title": "Tap to click", "kind": "switch"},
     {"field": "touchpad_natural_scroll", "title": "Natural scrolling", "kind": "switch"},
-    {"field": "touchpad_pointer_speed", "title": "Pointer sensitivity", "kind": "spin", "minimum": -1, "maximum": 1, "step": 0.05, "digits": 2},
+    {"field": "touchpad_pointer_speed", "title": "Pointer sensitivity", "kind": "slider", "minimum": -1.0, "maximum": 1.0, "step": 0.05, "digits": 2,
+     "marks": _POINTER_MARKS, "snap": False},
     {"field": "touchpad_scroll_factor", "title": "Scroll speed", "kind": "slider", "minimum": 0.25, "maximum": 3.0, "step": 0.05, "digits": 2,
      "marks": _MARKS, "snap": False, "info": "How far a page moves when scrolling on the touchpad. Lower is gentler."},
     {"field": "touchpad_middle_button_emulation", "title": "Middle-click emulation", "kind": "switch",

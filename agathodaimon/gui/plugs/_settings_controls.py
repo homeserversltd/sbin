@@ -6,7 +6,7 @@ from typing import Any
 from functools import partial
 from ._common_slider import _LiveSlider
 from ._common_values import _bool, _number
-from ._common_widgets import _combo_search, _focus, _inside, _spin_keyboard
+from ._common_widgets import _combo_search, _focus, _inside, _spin_keyboard, _wrap_combo_labels
 
 
 class SettingsControls:
@@ -34,6 +34,8 @@ class SettingsControls:
         add_row(row)
         if kind == "choice":
             combo = self.Adw.ComboRow(title=title)
+            if spec.get("wrap_labels"):
+                _wrap_combo_labels(self.Gtk, combo)
             self.add_info(combo, spec.get("info"))
             _combo_search(self.Gtk, self.Gdk, combo)
             combo.set_visible(False)

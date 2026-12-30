@@ -13,8 +13,10 @@ from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.owner_session import desktop_tool_command as owner_session_command
 
 
-def run_command(argv: Sequence[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+def run_command(argv: Sequence[str], *, input_text: str | None = None, locale: str | None = None) -> subprocess.CompletedProcess[str]:
     command_argv, environment = owner_session_command(argv)
+    if locale is not None:
+        environment = {**(os.environ if environment is None else environment), "LC_ALL": locale}
     try:
         return nidus_run(command_argv, input=input_text, timeout=8, env=environment)
     except (OSError, subprocess.TimeoutExpired) as exc:
