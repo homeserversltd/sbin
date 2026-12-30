@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "read", "target": "network.kea-dhcp"},
   "children": [],
   "hand": "envelope",
   "sclerite": {

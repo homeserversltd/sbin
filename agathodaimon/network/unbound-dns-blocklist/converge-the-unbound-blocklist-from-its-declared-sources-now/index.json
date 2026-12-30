@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "converge", "target": "network.unbound-dns-blocklist"},
   "children": [],
   "hand": "envelope",
   "sclerite": {

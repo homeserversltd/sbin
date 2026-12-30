@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "validate", "target": "network.dhcp.validate"},
   "hand": "envelope",
   "children": [],
   "mutation_allowed": "seat",

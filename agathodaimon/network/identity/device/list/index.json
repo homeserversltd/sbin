@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "list", "target": "network.identity.device.list"},
   "children": [],
   "hand": "envelope",
   "sclerite": {

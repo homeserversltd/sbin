@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "adblock", "target": "network.dns.resolver.adblock"},
   "hand": "envelope",
   "children": [],
   "sclerite": {

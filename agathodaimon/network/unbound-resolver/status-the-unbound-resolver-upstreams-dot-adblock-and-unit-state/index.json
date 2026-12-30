@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "status", "target": "network.unbound-resolver"},
   "children": [],
   "hand": "envelope",
   "sclerite": {

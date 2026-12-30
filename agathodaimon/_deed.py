@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
 import re
@@ -13,6 +14,22 @@ from agathodaimon._envelope import appliance_runtime_path
 
 
 _debug = False
+_attempts: ContextVar[int | None] = ContextVar("staff_deed_attempts", default=None)
+
+
+@contextmanager
+def deed_scope():
+    """Count send attempts for one dispatch without suppressing any send."""
+    token = _attempts.set(0)
+    try:
+        yield
+    finally:
+        _attempts.reset(token)
+
+
+def sent_count() -> int:
+    """Return attempts in this dispatch, including failed posts."""
+    return _attempts.get() or 0
 
 
 @contextmanager
@@ -32,6 +49,9 @@ def send(organ: str, verb: str, ok: bool, *, target: str = "", duration_ms: int 
          stages: list | None = None, counts: dict | None = None,
          ref: str | None = None) -> bool:
     """Send fixed deed metadata; callers must never supply secret material."""
+    count = _attempts.get()
+    if count is not None:
+        _attempts.set(count + 1)
     try:
         if not all(isinstance(x, str) and x and len(x) <= 48 and
                    all(c.isascii() and (c.isalnum() or c in "-_.") for c in x)

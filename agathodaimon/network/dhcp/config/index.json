@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "config", "target": "network.dhcp.config"},
   "hand": "envelope",
   "children": [],
   "mutation_allowed": "seat",

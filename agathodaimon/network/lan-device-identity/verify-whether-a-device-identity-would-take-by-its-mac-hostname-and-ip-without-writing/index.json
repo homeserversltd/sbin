@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "verify", "target": "network.lan-device-identity"},
   "children": [],
   "hand": "envelope",
   "sclerite": {

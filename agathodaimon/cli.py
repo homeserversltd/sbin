@@ -36,7 +36,7 @@ STAFF_SITE_PACKAGES = (Path(os.environ.get("CADUCEUS_STAFF_VENV", "/var/lib/cadu
                        / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages")
 if STAFF_SITE_PACKAGES.is_dir() and str(STAFF_SITE_PACKAGES) not in sys.path:
     sys.path.append(str(STAFF_SITE_PACKAGES))
-from agathodaimon import _chord, _envelope
+from agathodaimon import _chord, _deed, _envelope
 from agathodaimon._chord import _stage_changed as _stage_changed
 from agathodaimon._crossing_target import PART as _CROSSING_PART
 from agathodaimon._crossing_target import children as _children, read_index as _index, resolve_verb_target, walk_target
@@ -1492,6 +1492,7 @@ def _run_request(args, *, warm_crossing):
         _front_intents.reset(token)
 
 
+@_deed.deed_scope()
 def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
     try:
         stream_target = _slash_target(args[0]) if len(args) == 1 and "/" in args[0] else None
@@ -1531,25 +1532,17 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
     if (isinstance(answer, dict) and isinstance(answer.get("ok"), bool)
             and answer.get("schema") != "caduceus.chord.receipt.v1"
             and not request.dry_run and not request.front_refused and isinstance(stamp_target, str)
-            and any(stamp_target.startswith(prefix) for prefix in
-                    ("network/dhcp/", "network/dns/", "network/identity/",
-                     "network/kea-dhcp/", "network/unbound-dns-device-name/",
-                     "network/unbound-dns-alias/", "network/unbound-dns-records/",
-                     "network/unbound-resolver/", "network/unbound-dns-blocklist/",
-                     "network/unbound-dns-drop-in/", "network/lan-device-identity/"))):
+            and _deed.sent_count() == 0):
         try:
             target = _slash_target(stamp_target)
-            if target is not None and target.is_file() and (answer["ok"] is False or _stage_changed(answer) is True):
-                from agathodaimon._deed import send
-                changed = _stage_changed(answer)
-                word = ("refused" if not answer["ok"] else "completed" if changed is None
-                        else "changed" if changed else "kept")
-                noun, leaf = stamp_target.rsplit("/", 1)
-                old_path = stamp_target.startswith(("network/dhcp/", "network/dns/", "network/identity/"))
-                send("sbin", leaf if old_path else leaf.split("-", 1)[0], answer["ok"],
-                     target=(stamp_target if old_path else noun).replace("/", "."), outcome=word,
-                     signal=answer.get("firstMissingSignal") or "operation-failed",
-                     duration_ms=int((time.monotonic() - started) * 1000))
+            deed = _index(target.parent).get("deed") if target is not None and target.is_file() else None
+            if (isinstance(deed, dict)
+                    and all(isinstance(deed.get(key), str) and deed[key] for key in ("verb", "target"))
+                    and (answer["ok"] is False or _stage_changed(answer) is True)):
+                _deed.send("sbin", deed["verb"], answer["ok"], target=deed["target"],
+                           outcome="changed" if answer["ok"] else "refused",
+                           signal=answer.get("firstMissingSignal") or "operation-failed",
+                           duration_ms=int((time.monotonic() - started) * 1000))
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)
     if isinstance(answer, dict) and isinstance(answer.get("ok"), bool) and answer.get("schema") != "caduceus.chord.receipt.v1":

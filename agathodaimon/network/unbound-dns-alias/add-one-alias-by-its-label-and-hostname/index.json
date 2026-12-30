@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "add", "target": "network.unbound-dns-alias"},
   "children": [],
   "hand": "envelope",
   "sclerite": {

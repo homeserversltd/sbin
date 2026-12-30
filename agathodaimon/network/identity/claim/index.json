@@ -1,4 +1,5 @@
 {
+  "deed": {"verb": "claim", "target": "network.identity.claim"},
   "children": [],
   "hand": "envelope",
   "sclerite": {
