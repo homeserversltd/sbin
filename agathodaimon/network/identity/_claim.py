@@ -13,7 +13,7 @@ from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.lib.kea_dhcp.index import DhcpError, DhcpManager, normalize_mac
 from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
 from agathodaimon._nidus.receipt import emit
-from agathodaimon.network.identity._lock import identity_held, identity_lock_path
+from agathodaimon.lib.identity_lock import identity_held, identity_lock_path
 
 
 class IdentityError(RuntimeError):

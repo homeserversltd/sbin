@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Rsync remote shell over the paired Caduceus HTTP upgrade."""
 from __future__ import annotations
 
