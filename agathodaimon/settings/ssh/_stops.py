@@ -193,7 +193,8 @@ def config_set(payload, commands, witness):
                 witness['changedFlag'] = True
                 raise ssh.Refusal('agathodaimon-ssh-exposure-config-restore-refused') from None
             raise ssh.Refusal(named_signal(failure.cause, 'agathodaimon-ssh-exposure-config-set')) from None
-    return {'original': original, 'changed': [transition] if transition else [],
+    return {'original': original, 'changed': transition is not None,
+            'changed_directives': [transition] if transition else [],
             'changedFlag': transition is not None,
             'unchanged': [] if transition else [{'directive': PUBKEY, 'value': desired}],
             'mutation_performed': transition is not None}
