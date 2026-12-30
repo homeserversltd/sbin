@@ -24,6 +24,10 @@ def main(argv=None):
     boundary = receipt.get("first_failing_boundary", "")
     if receipt["ok"]:
         receipt["firstMissingSignal"] = "none"
+    elif boundary == "claim-mac-and-hostname-required":
+        receipt["firstMissingSignal"] = boundary
+    elif boundary == "claim-auto-ip-must-be-boolean":
+        receipt["firstMissingSignal"] = "claim-auto-ip-invalid"
     elif boundary.startswith("invalid MAC address:"):
         receipt["firstMissingSignal"] = "claim-mac-invalid"
     elif boundary in {"invalid JSON", "JSON object required", "foreign envelope schema"} or boundary.startswith("missing envelope kernel keys:"):

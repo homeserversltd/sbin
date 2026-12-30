@@ -249,12 +249,20 @@ def _walk_chord_inner(
         return 1
     try:
         index = runtime.index(path)
-        declaration = _chord_source(index, runtime.intent_seat(path))
+        seat = runtime.intent_seat(path)
+        declaration = _chord_source(index, seat)
         if declaration is not index:
             declaration = _native_chord_value({name: value for name, value in declaration.items()
                                                if name in _CHORD_PART_NAMES})
         serve, rescue, final = _validate_chord(declaration, runtime)
         ring = declaration.get("ouroboros")
+        payload_seat = seat.get("payload") if seat is not None else None
+        required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
+        # Required is a presence check, including for nullable values.
+        if isinstance(required, list) and any(
+            not isinstance(payload, dict) or key not in payload for key in required
+        ):
+            raise _ChordError("caduceus-one-name-required-field-missing")
     except (OSError, ValueError, _ChordError) as exc:
         reason = str(exc) if isinstance(exc, _ChordError) else "chord-stage-invalid"
         preflight_refusal(reason)

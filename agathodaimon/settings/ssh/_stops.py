@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.lock import held
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.refusal import named_signal
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
@@ -39,7 +39,11 @@ def _config_path():
 
 
 def _config_lock():
-    return held('ssh-config', path=appliance_runtime_path('identity-lock').with_name('ssh-config.lock'))
+    root = runtime_root()
+    path = (root / 'var/lib/caduceus/ssh-config.lock').resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ssh.Refusal('agathodaimon-ssh-exposure-scratch-lock-outside-root')
+    return held('ssh-config', path=path)
 
 
 def _read_text(path):
