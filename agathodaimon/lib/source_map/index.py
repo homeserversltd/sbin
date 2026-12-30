@@ -1,6 +1,6 @@
 """Narrow appliance source-map splice actuator.
 
-Fulcrum alone composes a catalog and overlay.  This actuator accepts only the
+The update planner composes a catalog and overlay.  This actuator accepts only the
 already-finished Harmonia-managed map staged under Caduceus's state directory,
 validates the bytes at its privileged
 boundary, and replaces only the top-level ``sources`` value in the fixed device
