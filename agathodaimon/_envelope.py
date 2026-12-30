@@ -433,7 +433,11 @@ def _read_echo(request: Request) -> _ReadEcho:
         values.update(_gate_values.get())
     for buffer in request.secret_bytes.values():
         if buffer:
-            values.add(buffer.decode("utf-8"))
+            try:
+                values.add(buffer.decode("utf-8"))
+            except UnicodeDecodeError:
+                # A caller-built Request may hold binary data with no JSON string alias.
+                continue
     value = _redact(request.value, names, values)
     # The byte reader removed these carriers from execution input entirely.
     payload = value.get("payload")
