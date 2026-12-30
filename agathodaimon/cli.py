@@ -52,6 +52,7 @@ class _RequestState(NamedTuple):
     stamp_target: str | None = None
     seat: dict | None = None
     dry_run: bool = False
+    envelope_hand: bool = False
 
 
 _request_state = ContextVar("staff_request_state", default=_RequestState())
@@ -420,11 +421,9 @@ def _dry_run_argv(envelope: dict | None, argv: list[str] | None) -> list[str] | 
     return argv
 
 
-def _stop_has_no_act(path: Path, envelope: dict | None = None) -> int:
+def _stop_has_no_act(path: Path) -> int:
     answer = {"path": path.relative_to(ROOT).as_posix(), "ok": False,
               "firstMissingSignal": "agathodaimon-stop-has-no-act", "mutationPerformed": False}
-    if envelope is not None:
-        answer["envelope"] = _envelope.echo_undeclared(envelope)
     print(json.dumps(answer))
     return 2
 
@@ -453,6 +452,7 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
                                   observed_extra={"missing_field": key})
                     return 2
     if _index(path.parent).get("hand") == "envelope":
+        _request_state.set(_request_state.get()._replace(envelope_hand=True))
         original_stdin = sys.stdin
         output = _capture_output()
         try:
@@ -472,7 +472,7 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
         finally:
             sys.stdin = original_stdin
         if code is None:
-            return _stop_has_no_act(path.parent, envelope)
+            return _stop_has_no_act(path.parent)
         print(output.getvalue(), end="")
         return code
     argv = _dry_run_argv(envelope, argv)
@@ -482,7 +482,7 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
             mod = _load(path)
         fn = getattr(mod, "main", None)
         if fn is None:
-            return _stop_has_no_act(path.parent, envelope)
+            return _stop_has_no_act(path.parent)
         sys.stdin = _EnvelopeStdin(raw_envelope if raw_envelope is not None else json.dumps(envelope))
         if argv is not None:
             try:
@@ -825,9 +825,8 @@ def _take_envelope_pin(value: object) -> tuple[bool, object]:
         exousia = flags.get("exousia") if isinstance(flags, dict) else None
         if isinstance(exousia, dict) and "pin" in exousia:
             candidate = exousia.pop("pin")
-            if candidate == _REDACTED_PIN:
-                mark_gate_pin_present(True)
-            elif not found:
+            mark_gate_pin_present(True, candidate)
+            if candidate != _REDACTED_PIN and not found:
                 found, pin = True, candidate
     return found, pin
 
@@ -1157,6 +1156,7 @@ def _administrative_pin_admits(
         pin = None
         _refuse_administrative("exousia-pin-wrong")
         return False
+    _envelope.mark_gate_pin_present(True, pin)
     pin = None
     return True
 
@@ -1501,6 +1501,10 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)
     if isinstance(answer, dict) and isinstance(answer.get("ok"), bool) and answer.get("schema") != "caduceus.chord.receipt.v1":
+        if request.envelope_hand and "envelope" not in answer:
+            read_echo = _envelope.last_read_request()
+            if read_echo is not None:
+                answer = _envelope.attach(answer, read_echo)
         stamped = json.dumps(_stamp_receipt(answer, stamp_target)) + "\n"
     elif (isinstance(answer, dict) and answer.get("schema") == "caduceus.chord.receipt.v1"
           and request.seat is not None and "seat" not in answer):

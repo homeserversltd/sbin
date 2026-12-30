@@ -18,7 +18,7 @@ def main(argv=None):
     try:
         request = _envelope.read(max_input_bytes=4 * _band._MAX_REQUEST)
         payload = request.value.get('payload') if request.envelope else request.value
-        if len(request.raw_envelope) > _band._MAX_REQUEST or not isinstance(payload, dict) or payload:
+        if payload is not None and not isinstance(payload, dict):
             raise ValueError
     except ValueError:
         print(json.dumps({'ok': False, 'outcome': 'over', 'usageBytes': None, 'firstMissingSignal': 'journal-vacuum-payload-invalid'}))

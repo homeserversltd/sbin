@@ -273,19 +273,10 @@ def _dispatch(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return _receipt("invalid", False, "wifi-body-not-object")
     kind = payload.get("kind")
-    supported = {
-        "radio": {"kind", "enabled", "device"},
-        "connect_device": {"kind", "interface"},
-        "connect_wifi": {"kind", "ssid", "password"},
-        "disconnect": {"kind", "interface"},
-        "forget": {"kind", "uuid"},
-        "ipv4_device": {"kind", "interface", "method", "address", "gateway", "dns"},
-        "ipv4_wifi": {"kind", "uuid", "method", "address", "gateway", "dns"},
-    }
-    if not isinstance(kind, str) or kind not in supported:
+    if not isinstance(kind, str) or kind not in (
+        "radio", "connect_device", "connect_wifi", "disconnect", "forget", "ipv4_device", "ipv4_wifi",
+    ):
         return _receipt("invalid", False, "wifi-action-invalid")
-    if set(payload) - supported[kind]:
-        return _receipt(kind, False, "wifi-payload-field-unknown")
 
     try:
         if kind == "radio":

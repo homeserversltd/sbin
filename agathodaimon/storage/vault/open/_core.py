@@ -509,9 +509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             secret_bytes=("passphrase",), max_input_bytes=MAX_INPUT_BYTES,
         )
         secret = request.secret_bytes.get("passphrase")
-        # Dispatch still checks the exact selector set, not a field projection.
-        payload = request.value.get("payload") if request.envelope else request.value
-        receipt = _dispatch(payload, secret)
+        receipt = _dispatch(request.payload, secret)
     except Exception as exc:
         receipt = _request_refusal(exc)
     finally:

@@ -911,12 +911,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         receipt = _receipt(False, None, None, None, "vault-policy-op-invalid")
     else:
-        # Keep dispatch's exact-field checks in the direct module entry.
-        value = request.value
         try:
-            receipt = _dispatch(value)
+            if request.envelope and not isinstance(request.value.get("payload"), dict):
+                receipt = _receipt(False, None, None, None, "vault-policy-mapper-invalid")
+            else:
+                receipt = _dispatch(request.payload)
         except Exception:
-            op = _op_hint(value)
+            op = _op_hint(request.payload)
             if op is None:
                 receipt = _receipt(False, None, None, None, "vault-policy-op-invalid")
             else:

@@ -120,12 +120,9 @@ def _receipt(ok: bool, signal: str, freed_bytes: int = 0) -> dict[str, object]:
 def main(argv: Sequence[str] | None = None) -> int:
     del argv
     try:
-        # The legacy limit counted text characters, not UTF-8 bytes.
         request = _envelope.read(max_input_bytes=4 * _MAX_REQUEST)
-        if len(request.raw_envelope) > _MAX_REQUEST:
-            raise ValueError
         payload = request.value.get("payload") if request.envelope else request.value
-        if not isinstance(payload, dict) or payload:
+        if payload is not None and not isinstance(payload, dict):
             raise ValueError
     except ValueError:
         print(json.dumps(_receipt(False, "journal-vacuum-payload-invalid"), separators=(",", ":")))
