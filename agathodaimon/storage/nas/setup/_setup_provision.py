@@ -1,7 +1,6 @@
 """NAS key custody, partition formatting, and filesystem provisioning."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import stat
@@ -9,7 +8,7 @@ import subprocess
 from typing import Any
 
 from agathodaimon.lib.keyman_export.index import export_credential, KEYMAN, KeymanExportError
-from agathodaimon.lib.keyman_custody import call as custody_call
+from agathodaimon.lib.keyman_custody import call as custody_call, keyman_receipt_ok
 from agathodaimon.storage.nas.runtime import _mapper_state, Refusal, runtime_path
 
 from ._setup_preflight import (
@@ -93,17 +92,7 @@ def _key_path(service_role: str) -> str:
 
 
 def _keyman_receipt(result: subprocess.CompletedProcess[bytes], operation: str, service: str) -> bool:
-    try:
-        value = json.loads(result.stdout)
-    except (ValueError, UnicodeError):
-        return False
-    if not isinstance(value, dict):
-        return False
-    payload = value.get("payload")
-    return (value.get("schema") == "keyman.receipt.v1" and value.get("ok") is True
-            and value.get("command") == operation and value.get("secret_free") is True
-            and isinstance(payload, dict) and payload.get("service") == service
-            and (operation != "delete" or payload.get("deleted") is True))
+    return keyman_receipt_ok(result.stdout, operation, service)
 
 
 def _create_key(receipt: dict[str, Any], service_role: str, info: dict[str, Any]) -> tuple[bytearray, dict[str, Any] | None]:

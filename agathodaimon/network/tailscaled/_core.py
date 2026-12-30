@@ -37,6 +37,7 @@ from agathodaimon.carapace import normalize_profile
 
 NOUN = "tailscale"
 TAILSCALE = "/usr/bin/tailscale"
+_TAILNET_INACTIVE_STATES = ("NeedsLogin", "Stopped", "NoState", "NeedsMachineAuth")
 KEA_CONFIG = Path("/etc/kea/kea-dhcp4.conf")
 UNBOUND_CONF_D = Path("/etc/unbound/unbound.conf.d")
 UNBOUND_TS_NET_CONF = UNBOUND_CONF_D / "tailscale-ts-net.conf"
@@ -674,14 +675,15 @@ def _live_tailnet() -> tuple[str, str]:
         if result is None or result.returncode != 0 or len(result.stdout) > 1024 * 1024:
             raise ValueError()
         status = json.loads(result.stdout)
-        if not isinstance(status, dict) or status.get("BackendState") != "Running":
-            raise ValueError()
-        node = status.get("Self")
-        host = node.get("DNSName") if isinstance(node, dict) else None
-        if not isinstance(host, str) or not host.strip():
-            raise ValueError()
-    except (ValueError, TypeError, json.JSONDecodeError):
+    except (ValueError, TypeError, RecursionError):
         raise Refused("tailscale-tailnet-live-name-unavailable") from None
+    backend = status.get("BackendState") if isinstance(status, dict) else None
+    if backend in _TAILNET_INACTIVE_STATES:
+        raise Refused("tailscale-tailnet-not-running")
+    node = status.get("Self") if backend == "Running" else None
+    host = node.get("DNSName") if isinstance(node, dict) else None
+    if not isinstance(host, str) or not host.strip():
+        raise Refused("tailscale-tailnet-live-name-unavailable")
     host = host.rstrip(".").lower()
     labels = host.split(".")
     if len(labels) != 4 or labels[2:] != ["ts", "net"] or any(

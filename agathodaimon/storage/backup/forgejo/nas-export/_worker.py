@@ -273,15 +273,24 @@ def destination(cfg, create):
             cur = directory(cur, part)
             opened.append(cur)
         mount_id = mount_identity(cur)
-        cur = directory(cur, "backups", mount_id)
-        opened.append(cur)
         try:
-            basefd = directory(cur, "forgejo", mount_id)
+            backups = directory(cur, "backups", mount_id)
         except FileNotFoundError:
             if not create:
                 return None, None, None
-            os.mkdir("forgejo", mode=0o750, dir_fd=cur)
-            basefd = directory(cur, "forgejo", mount_id)
+            try:
+                os.mkdir("backups", mode=0o755, dir_fd=cur)
+            except FileExistsError:
+                pass
+            backups = directory(cur, "backups", mount_id)
+        opened.append(backups)
+        try:
+            basefd = directory(backups, "forgejo", mount_id)
+        except FileNotFoundError:
+            if not create:
+                return None, None, None
+            os.mkdir("forgejo", mode=0o750, dir_fd=backups)
+            basefd = directory(backups, "forgejo", mount_id)
         opened.append(basefd)
         try:
             container = directory(basefd, "nas", mount_id)

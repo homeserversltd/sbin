@@ -26,6 +26,7 @@ TRUST_ANCHORS = Path("/usr/local/share/ca-certificates")
 TRUST_CERTS = Path("/etc/ssl/certs")
 TRUST_BUNDLE = TRUST_CERTS / "ca-certificates.crt"
 TAILNET_LABEL = re.compile(r"^[a-z0-9-]{1,63}$")
+_TAILNET_INACTIVE_STATES = ("NeedsLogin", "Stopped", "NoState", "NeedsMachineAuth")
 FALLBACK_HOSTS = (
     "jellyfin", "git", "vault", "photos", "docs", "transmission",
     "music", "files", "books", "rss", "agora",
@@ -145,6 +146,14 @@ def _tailnet_from_origins(origins: Sequence[str]) -> str:
             if not parsed.scheme or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
                 raise Refusal("cert-refresh-cors-origin-invalid")
             return labels[1]
+    result = _run(["/usr/bin/tailscale", "status", "--json", "--peers=false"], 8)
+    if result is not None and result.returncode == 0:
+        try:
+            status = json.loads(result.stdout)
+        except (ValueError, TypeError, RecursionError):
+            status = None
+        if isinstance(status, dict) and status.get("BackendState") in _TAILNET_INACTIVE_STATES:
+            raise Refusal("cert-refresh-tailnet-not-running")
     raise Refusal("cert-refresh-tailnet-origin-missing")
 
 

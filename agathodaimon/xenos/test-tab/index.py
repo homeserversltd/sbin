@@ -428,7 +428,9 @@ def main(argv=None):
         finally:
             key = b''
         deadline_signal = 'admit-refused:timeout'
-        status, raw = request(caduceus + '/api/v1/xenia/status/test')
+        register = caduceus + '/api/v1/appliance/xenia-guest-register/'
+        status, raw = request(register + 'status-one-guest-xenos-runtime-census-by-its-id',
+                              method='POST', data={'id': 'test'})
         if status != 200:
             raise Failure('admit-refused:' + message(raw))
         state = decode(raw)
@@ -466,12 +468,12 @@ def main(argv=None):
                     raise Failure('release-manifest-unavailable') from None
             manifest['source'] = {'release_repo': 'owner/cartridge-test', 'ref': 'main', 'candidates': [{'kind': 'release', 'url': GITHUB_REPO, 'credential_selector': None}]}
             body = {'manifest': manifest, 'tabs': {'displayName': 'Test', 'order': 60, 'adminOnly': False, 'data': {}, 'visibility': {'tab': True, 'elements': {}}}}
-            for door in ('validate', 'admit'):
-                status, raw = request(caduceus + '/api/v1/xenia/' + door, method='POST', data=body)
+            for door in ('verify-one-guest-xenos-manifest-admissible-without-writing-by-its-manifest-id',
+                         'admit-one-guest-xenos-by-its-manifest-id'):
+                status, raw = request(register + door, method='POST', data=body)
                 if status != 200 or decode(raw).get('ok') is not True:
                     raise Failure('admit-refused:' + message(raw))
-                if door == 'admit':
-                    changed = True
+            changed = True
     except SeedDeadline:
         signal = deadline_signal
     except Failure as exc:
