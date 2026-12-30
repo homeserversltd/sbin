@@ -7,6 +7,8 @@ import re
 import subprocess
 from typing import Any, Mapping
 
+from agathodaimon._nidus.write import WriteError, write as write_transaction
+
 from ._runtime_core import (
     HOST_VETH,
     _IFACE_RE,
@@ -15,6 +17,7 @@ from ._runtime_core import (
     NS_ADDRESS_ONLY,
     NS_VETH,
     run,
+    runtime_path,
     SYSCTL,
     TransmissionError,
     VPN_NAMESPACE,
@@ -297,9 +300,11 @@ def _nft_expected_expr(tokens: list[str]) -> list[Any]:
     index = 0
     while index < len(tokens):
         token = tokens[index]
-        if token in {"iifname", "oifname"} and index + 1 < len(tokens):
-            result.append(("match", ("meta", token), "==", tokens[index + 1]))
-            index += 2
+        if token in {"iif", "iifname", "oifname"} and index + 1 < len(tokens):
+            negated = tokens[index + 1] == "!="
+            index += 2 if negated else 1
+            result.append(("match", ("meta", token), "!=" if negated else "==", tokens[index]))
+            index += 1
         elif token == "meta" and index + 2 < len(tokens):
             result.append(("match", ("meta", tokens[index + 1]), "==", tokens[index + 2]))
             index += 3
@@ -333,6 +338,10 @@ def _rule_semantically_matches(rule: Mapping[str, Any], expected: list[Any]) -> 
 
 
 _NAMESPACE_OUTPUT_CHAIN = ("inet", "agathodaimon_transmission", "output")
+_NAMESPACE_INPUT_CHAIN = (*_NAMESPACE_OUTPUT_CHAIN[:2], "input")
+_HOST_FORWARD_CHAIN = ("inet", "filter", "forward")
+_HOST_NAT_CHAIN = ("ip", "nat", "postrouting")
+_HOST_DROP_IN = "/etc/nftables.d/50-transmission-vpn.nft"
 _OUTBOUND_FORWARD_MARKER = "agathodaimon-transmission-outbound-vpn-traffic"
 _RETURN_FORWARD_MARKER = "agathodaimon-transmission-vpn-return-traffic"
 _NAT_MASQUERADE_MARKER = "agathodaimon-transmission-nat-masquerade-vpn"
@@ -341,33 +350,75 @@ _LAN_RPC_MARKER = re.compile(
 )
 
 
-def _ensure_nft_rule(family: str, table: str, chain: str, marker: str,
-                     rule: list[str], step: str) -> None:
-    expected = _nft_expected_expr(rule)
+def _owned_host_rule(location: tuple[str, str, str], marker: str | None) -> bool:
+    if marker is None:
+        return False
+    if location == _HOST_FORWARD_CHAIN:
+        return marker in {_OUTBOUND_FORWARD_MARKER, _RETURN_FORWARD_MARKER} or bool(_LAN_RPC_MARKER.fullmatch(marker))
+    return location == _HOST_NAT_CHAIN and marker == _NAT_MASQUERADE_MARKER
 
-    def owned_rules() -> list[dict[str, Any]]:
-        _chain, rules = _nft_list(family, table, chain, step + "-readback")
-        return [item for item in rules if _nft_rule_comment(item) == marker]
 
-    owned = owned_rules()
-    if len(owned) == 1 and _rule_semantically_matches(owned[0], expected):
-        return
-    for item in owned:
-        handle = item.get("handle")
-        if isinstance(handle, bool) or not isinstance(handle, int):
-            raise TransmissionError("transmission-firewall-owned-rule-unreadable", step)
-        deleted = _nft_run(["delete", "rule", family, table, chain, "handle", str(handle)],
-                           step + "-repair")
-        if deleted.returncode != 0:
-            raise TransmissionError("transmission-firewall-rule-repair-failed", step)
-    # Insert narrow allow rules before existing terminal drops; never weaken or
-    # replace the host's established policy or touch rules without our marker.
-    result = _nft_run(["insert", "rule", family, table, chain, *rule, "comment", marker], step)
+def _nft_rule_line(verb: str, location: tuple[str, str, str], expression: list[str],
+                   marker: str | None = None) -> str:
+    words = [verb, "rule", *location]
+    quote_iface = False
+    for token in expression:
+        if quote_iface and token != "!=":
+            words.append(json.dumps(token))
+            quote_iface = False
+        else:
+            words.append(token)
+            quote_iface = quote_iface or token in {"iif", "iifname", "oifname"}
+    if marker is not None:
+        words.extend(("comment", json.dumps(marker)))
+    return " ".join(words)
+
+
+def _nft_batch(commands: list[str]) -> bytes:
+    return ("\n".join(commands) + "\n").encode("utf-8")
+
+
+def _valid_port(port: Any) -> bool:
+    return type(port) is int and 1 <= port <= 65535
+
+
+def _ensure_namespace_input_rules(rpc_port: int, peer_port: int | None = None) -> None:
+    step = "namespace-firewall-input"
+    if not _valid_port(rpc_port) or (peer_port is not None and not _valid_port(peer_port)):
+        raise TransmissionError("transmission-firewall-port-invalid", step)
+    if peer_port == rpc_port:
+        raise TransmissionError("transmission-peer-port-conflicts-with-rpc", step)
+    desired = [
+        ["iif", "lo", "accept"],
+        ["ct", "state", "established,related", "accept"],
+        ["iifname", NS_VETH, "tcp", "dport", str(rpc_port), "accept"],
+    ]
+    if peer_port is not None:
+        desired.extend(["iifname", "!=", NS_VETH, protocol, "dport", str(peer_port), "accept"]
+                       for protocol in ("tcp", "udp"))
+    family, table, chain = _NAMESPACE_INPUT_CHAIN
+    target = " ".join(_NAMESPACE_INPUT_CHAIN)
+    commands = [f"add table {family} {table}",
+                f"add chain {target} {{ type filter hook input priority 0; policy drop; }}",
+                f"flush chain {target}"]
+    commands.extend(_nft_rule_line("add", _NAMESPACE_INPUT_CHAIN, rule) for rule in desired)
+    # The policy and every allow rule are replaced in one netlink transaction.
+    result = _nft_run(["-f", "-"], step, namespace=VPN_NAMESPACE, input_data=_nft_batch(commands))
     if result.returncode != 0:
-        raise TransmissionError("transmission-firewall-rule-failed", step)
-    verified = owned_rules()
-    if len(verified) != 1 or not _rule_semantically_matches(verified[0], expected):
-        raise TransmissionError("transmission-firewall-rule-readback-failed", step)
+        raise TransmissionError("transmission-firewall-rules-replace-failed", step)
+    readback = step + "-readback"
+    row, rules = _nft_list(family, table, chain, readback, namespace=VPN_NAMESPACE)
+    if (row is None or row.get("policy") != "drop" or row.get("type") != "filter"
+            or row.get("hook") != "input" or row.get("prio") != 0
+            or [_nft_semantic_expressions(item.get("expr")) for item in rules]
+            != [_nft_expected_expr(rule) for rule in desired]):
+        raise TransmissionError("transmission-firewall-readback-mismatch", readback)
+
+
+def ensure_namespace_peer_port(rpc_port: int, peer_port: Any) -> None:
+    if not _valid_port(peer_port):
+        raise TransmissionError("transmission-firewall-port-invalid", "namespace-firewall-input")
+    _ensure_namespace_input_rules(rpc_port, peer_port)
 
 
 def _ensure_namespace_output_rules(endpoint: Mapping[str, Any], provider: str) -> dict[str, Any]:
@@ -458,22 +509,10 @@ def _ensure_namespace_output_rules(endpoint: Mapping[str, Any], provider: str) -
     wanted_markers = [marker for _expression, marker in desired]
     if chain_row.get("policy") != "drop" or actual != expected or markers != wanted_markers:
         commands = [f"flush chain {family} {table} {chain}"]
-        for expression, marker in desired:
-            words: list[str] = []
-            index = 0
-            while index < len(expression):
-                token = expression[index]
-                words.append(token)
-                if token in {"iifname", "oifname"}:
-                    words.append(json.dumps(expression[index + 1]))
-                    index += 2
-                else:
-                    index += 1
-            commands.append("add rule " + family + " " + table + " " + chain + " "
-                            + " ".join(words) + " comment " + json.dumps(marker))
+        commands.extend(_nft_rule_line("add", _NAMESPACE_OUTPUT_CHAIN, expression, marker)
+                        for expression, marker in desired)
         replaced = _nft_run(["-f", "-"], "namespace-firewall-rules-replace",
-                            namespace=VPN_NAMESPACE,
-                            input_data=("\n".join(commands) + "\n").encode("utf-8"))
+                            namespace=VPN_NAMESPACE, input_data=_nft_batch(commands))
         if replaced.returncode != 0:
             raise TransmissionError("transmission-firewall-rules-replace-failed", "namespace-firewall-rules-replace")
 
@@ -498,32 +537,16 @@ def update_namespace_endpoint(endpoint: Mapping[str, Any], provider: str) -> dic
     return _ensure_namespace_output_rules(endpoint, provider)
 
 
-def _enable_host_forwarding_and_nat(wan: str) -> None:
+def _enable_host_forwarding() -> None:
     result = run([SYSCTL, "-w", "net.ipv4.ip_forward=1"], step="ip-forward-enable")
     if result.returncode != 0:
         raise TransmissionError("transmission-ip-forward-enable-failed", "ip-forward-enable")
     readback = run([SYSCTL, "-n", "net.ipv4.ip_forward"], step="ip-forward-readback")
     if readback.returncode != 0 or readback.stdout.strip() != b"1":
         raise TransmissionError("transmission-ip-forward-readback-failed", "ip-forward-readback")
-    _ensure_nft_rule(
-        "inet", "filter", "forward", _OUTBOUND_FORWARD_MARKER,
-        ["iifname", HOST_VETH, "oifname", wan, "ip", "saddr", "192.168.2.0/24", "accept"],
-        "outbound-forward-rule",
-    )
-    _ensure_nft_rule(
-        "inet", "filter", "forward", _RETURN_FORWARD_MARKER,
-        ["iifname", wan, "oifname", HOST_VETH, "ip", "daddr", "192.168.2.0/24",
-         "ct", "state", "established,related", "accept"],
-        "return-forward-rule",
-    )
-    _ensure_nft_rule(
-        "ip", "nat", "postrouting", _NAT_MASQUERADE_MARKER,
-        ["ip", "saddr", "192.168.2.0/24", "oifname", wan, "masquerade"],
-        "namespace-nat-rule",
-    )
 
 
-def ensure_rpc_lan_rules(rpc_port: int) -> list[str]:
+def _lan_rpc_interfaces() -> list[str]:
     result = run([IP, "-j", "-4", "addr", "show"], step="lan-interface-readback")
     if result.returncode != 0:
         raise TransmissionError("transmission-lan-interface-unavailable", "lan-interface-readback")
@@ -551,37 +574,92 @@ def ensure_rpc_lan_rules(rpc_port: int) -> list[str]:
             if isinstance(address, ipaddress.IPv4Address) and address.is_private:
                 interfaces.add(name)
                 break
-    desired_markers: set[str] = set()
-    for interface in interfaces:
-        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", interface)
-        desired_markers.add(f"agathodaimon-transmission-lan-rpc-{rpc_port}-{safe_name}")
-        desired_markers.add(f"agathodaimon-transmission-vpn-lan-rpc-{rpc_port}-{safe_name}")
-    _chain, current_rules = _nft_list("inet", "filter", "forward", "lan-rpc-stale-readback")
-    for rule in current_rules:
-        marker = _nft_rule_comment(rule)
-        if marker is None or not _LAN_RPC_MARKER.fullmatch(marker) or marker in desired_markers:
-            continue
-        handle = rule.get("handle")
-        if isinstance(handle, bool) or not isinstance(handle, int):
-            raise TransmissionError("transmission-firewall-owned-rule-unreadable", "lan-rpc-stale-cleanup")
-        deleted = _nft_run(["delete", "rule", "inet", "filter", "forward", "handle", str(handle)],
-                           "lan-rpc-stale-cleanup")
-        if deleted.returncode != 0:
-            raise TransmissionError("transmission-firewall-rule-repair-failed", "lan-rpc-stale-cleanup")
     if not interfaces:
         raise TransmissionError("transmission-lan-interface-unavailable", "lan-interface-readback")
-    for interface in sorted(interfaces):
-        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", interface)
-        _ensure_nft_rule(
-            "inet", "filter", "forward", f"agathodaimon-transmission-lan-rpc-{rpc_port}-{safe_name}",
-            ["iifname", interface, "oifname", HOST_VETH, "ip", "daddr", NS_ADDRESS_ONLY,
-             "tcp", "dport", str(rpc_port), "accept"],
-            "lan-rpc-forward-rule",
-        )
-        _ensure_nft_rule(
-            "inet", "filter", "forward", f"agathodaimon-transmission-vpn-lan-rpc-{rpc_port}-{safe_name}",
-            ["iifname", HOST_VETH, "oifname", interface, "ip", "saddr", NS_ADDRESS_ONLY,
-             "tcp", "sport", str(rpc_port), "ct", "state", "established,related", "accept"],
-            "vpn-lan-rpc-return-rule",
-        )
     return sorted(interfaces)
+
+
+def ensure_host_rules(wan: str, rpc_port: int) -> list[str]:
+    step = "host-firewall-rules"
+    if not _valid_port(rpc_port):
+        raise TransmissionError("transmission-firewall-port-invalid", step)
+    interfaces = _lan_rpc_interfaces()
+    desired = {
+        _HOST_FORWARD_CHAIN: {
+            _OUTBOUND_FORWARD_MARKER: ["iifname", HOST_VETH, "oifname", wan,
+                                       "ip", "saddr", "192.168.2.0/24", "accept"],
+            _RETURN_FORWARD_MARKER: ["iifname", wan, "oifname", HOST_VETH, "ip", "daddr", "192.168.2.0/24",
+                                     "ct", "state", "established,related", "accept"],
+        },
+        _HOST_NAT_CHAIN: {
+            _NAT_MASQUERADE_MARKER: ["ip", "saddr", "192.168.2.0/24", "oifname", wan, "masquerade"],
+        },
+    }
+    for interface in interfaces:
+        forward = desired[_HOST_FORWARD_CHAIN]
+        forward[f"agathodaimon-transmission-lan-rpc-{rpc_port}-{interface}"] = [
+            "iifname", interface, "oifname", HOST_VETH, "ip", "daddr", NS_ADDRESS_ONLY,
+            "tcp", "dport", str(rpc_port), "accept"]
+        forward[f"agathodaimon-transmission-vpn-lan-rpc-{rpc_port}-{interface}"] = [
+            "iifname", HOST_VETH, "oifname", interface, "ip", "saddr", NS_ADDRESS_ONLY,
+            "tcp", "sport", str(rpc_port), "ct", "state", "established,related", "accept"]
+    # Use the same commands for immediate application and for a firewall reload.
+    # Insert, rather than append, to retain precedence over terminal drops.
+    rules = [_nft_rule_line("insert", location, expression, marker)
+             for location, entries in desired.items() for marker, expression in entries.items()]
+
+    def owned_rows():
+        owned = []
+        for location in desired:
+            _chain, rows = _nft_list(*location, step + "-readback")
+            for row in rows:
+                marker = _nft_rule_comment(row)
+                if _owned_host_rule(location, marker):
+                    owned.append((location, marker, row))
+        return owned
+
+    def matches(owned):
+        if len(owned) != len(rules):
+            return False
+        seen = set()
+        for location, marker, row in owned:
+            expression = desired[location].get(marker)
+            if expression is None or (location, marker) in seen or not _rule_semantically_matches(row, _nft_expected_expr(expression)):
+                return False
+            seen.add((location, marker))
+        return True
+
+    def reconcile():
+        owned = owned_rows()
+        if matches(owned):
+            return
+        commands = []
+        for location, _marker, row in owned:
+            handle = row.get("handle")
+            if type(handle) is not int or handle <= 0:
+                raise TransmissionError("transmission-firewall-owned-rule-unreadable", step)
+            commands.append(f"delete rule {' '.join(location)} handle {handle}")
+        result = _nft_run(["-f", "-"], step, input_data=_nft_batch(commands + rules))
+        if result.returncode != 0:
+            raise TransmissionError("transmission-firewall-rule-failed", step)
+        if not matches(owned_rows()):
+            raise TransmissionError("transmission-firewall-rule-readback-failed", step)
+
+    _enable_host_forwarding()
+    path = runtime_path(_HOST_DROP_IN)
+    try:
+        path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        write_transaction([{"path": path, "candidate": _nft_batch(rules), "mode": 0o644}], readback=reconcile)
+    except WriteError as error:
+        if error.restore_errors:
+            raise TransmissionError("transmission-firewall-drop-in-rollback-failed", step) from error
+        if isinstance(error.cause, TransmissionError):
+            raise error.cause from error
+        raise TransmissionError("transmission-firewall-drop-in-write-failed", step) from error
+    except OSError as error:
+        raise TransmissionError("transmission-firewall-drop-in-write-failed", step) from error
+    return interfaces
+
+
+def remove_host_rules_drop_in() -> None:
+    runtime_path(_HOST_DROP_IN).unlink(missing_ok=True)

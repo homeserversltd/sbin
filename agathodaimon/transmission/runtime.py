@@ -102,10 +102,8 @@ from ._runtime_provider import (
 from ._runtime_nft import (
     _ct_state_bitmask,
     _ct_state_names,
-    _enable_host_forwarding_and_nat,
     _ensure_namespace_output_rules,
-    _ensure_nft_rule,
-    ensure_rpc_lan_rules,
+    ensure_namespace_peer_port,
     _LAN_RPC_MARKER,
     _NAMESPACE_OUTPUT_CHAIN,
     _NAT_MASQUERADE_MARKER,

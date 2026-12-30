@@ -349,9 +349,12 @@ def _preferences(*, client: bool = False) -> tuple[dict[str, Any] | None, str]:
         prefs = json.loads(result.stdout)
         routes = prefs.get("AdvertiseRoutes")
         hostname = prefs.get("Hostname")
+        corp_dns = prefs.get("CorpDNS")
         if not isinstance(prefs, dict) or (routes is not None and (not isinstance(routes, list) or any(not isinstance(x, str) for x in routes))) or not isinstance(hostname, str):
             raise ValueError("invalid preferences")
-        result = {"advertiseRoutes": sorted(set(routes or [])), "hostname": hostname}
+        if not isinstance(corp_dns, bool):
+            raise ValueError("invalid DNS acceptance")
+        result = {"advertiseRoutes": sorted(set(routes or [])), "hostname": hostname, "corpDNS": corp_dns}
         if client:
             if not isinstance(prefs.get("RouteAll"), bool):
                 raise ValueError("invalid route acceptance")
@@ -381,11 +384,12 @@ def _prepare_home(action: str, before: dict[str, Any]) -> tuple[dict[str, Any] |
     prefs, signal_name = _preferences(client=client)
     if prefs is None:
         return None, _receipt(action, False, signal_name, observed=before, attempt="read-preferences")
-    desired = {"advertiseRoutes": routes, "hostname": "" if client else "home"}
+    desired = {"advertiseRoutes": routes, "hostname": "" if client else "home", "corpDNS": False}
     if client:
         desired["routeAll"] = True
     up_flags = (["--accept-routes", "--advertise-routes=", "--hostname="] if client else
                 ["--advertise-routes=" + ",".join(routes), "--hostname=home"])
+    up_flags.append("--accept-dns=false")
     needs_change = prefs != desired
     observed = dict(before, preferences=prefs, homeRouteSignal=route_signal)
     if needs_change:
@@ -1394,6 +1398,17 @@ def _sync_unbound_ts_net(enabled: bool) -> dict[str, Any]:
     return {"status": "installed" if enabled else "removed", "changed": True}
 
 
+def _rebind_active_smbd() -> str:
+    service = "smbd.service"
+    active = unit.systemctl("is-active", "--quiet", service, runner=lambda argv: _run(argv, 5))
+    if active is None or active.returncode != 0:
+        return "skipped"
+    # Trixie's ExecReload sends SIGHUP, which reloads configuration but does
+    # not open new listeners. try-restart also guards a concurrent Stop.
+    restarted = unit.systemctl("try-restart", service, runner=lambda argv: _run(argv, 15))
+    return "restart-failed" if restarted is None or restarted.returncode != 0 else "try-restart-ok"
+
+
 def _up_receipt() -> dict[str, Any]:
     before, signal_name = _status()
     if before is None:
@@ -1405,6 +1420,8 @@ def _up_receipt() -> dict[str, Any]:
     if before["connected"]:
         final = dict(before, preferences=home["desired"], homeRouteSignal=home["routeSignal"])
         final["loginUrl"] = None
+        if home["changed"]:
+            final["smbdRebind"] = _rebind_active_smbd()
         if not home["client"]:
             final["unboundTsNet"] = _sync_unbound_ts_net(True)
         changed = home["changed"] or final.get("unboundTsNet", {}).get("changed", False)
@@ -1437,9 +1454,11 @@ def _up_receipt() -> dict[str, Any]:
     pending = result is not None and after["status"] == "needs-login" and bool(login_url)
     ok = (result is not None and after["connected"]) or pending
     changed = home["changed"] or before["status"] != after["status"] or before["loginUrl"] != final["loginUrl"] or (result is not None and result.returncode == 0)
-    if after["connected"] and not home["client"]:
-        final["unboundTsNet"] = _sync_unbound_ts_net(True)
-        changed = changed or final["unboundTsNet"]["changed"]
+    if after["connected"]:
+        final["smbdRebind"] = _rebind_active_smbd()
+        if not home["client"]:
+            final["unboundTsNet"] = _sync_unbound_ts_net(True)
+            changed = changed or final["unboundTsNet"]["changed"]
     return _receipt("up", ok, "none" if ok else "tailscale-up-not-connected", observed=home["observed"],
                     could_change_to=["tailscaled login state"],
                     attempt={"command": "tailscale up --timeout=12s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},
@@ -1502,8 +1521,10 @@ def _authkey_receipt(key: str | None) -> dict[str, Any]:
     ok = result is not None and result.returncode == 0 and after["connected"] is True
     changed = home["changed"] or before["status"] != after["status"] or (result is not None and result.returncode == 0)
     final = dict(after, preferences=prefs, homeRouteSignal=home["routeSignal"])
-    if ok and not home["client"]:
-        final["unboundTsNet"] = _sync_unbound_ts_net(True)
+    if ok:
+        final["smbdRebind"] = _rebind_active_smbd()
+        if not home["client"]:
+            final["unboundTsNet"] = _sync_unbound_ts_net(True)
     return _receipt("authkey", ok, "none" if ok else "tailscale-authkey-authentication-failed", observed=home["observed"],
                     could_change_to=["tailscaled login state"],
                     attempt={"command": "tailscale up --auth-key=file:/dev/stdin --timeout=18s", "preferenceFlags": up_flags, "returnCode": result.returncode if result else None},

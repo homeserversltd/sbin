@@ -33,15 +33,14 @@ from ._runtime_core import (
 )
 from ._runtime_provider import provider_face
 from ._runtime_nft import (
-    _enable_host_forwarding_and_nat,
+    _ensure_namespace_input_rules,
     _ensure_namespace_output_rules,
-    ensure_rpc_lan_rules,
-    _LAN_RPC_MARKER,
+    _NAMESPACE_INPUT_CHAIN,
     _NAMESPACE_OUTPUT_CHAIN,
-    _NAT_MASQUERADE_MARKER,
     _nft_rule_comment,
-    _OUTBOUND_FORWARD_MARKER,
-    _RETURN_FORWARD_MARKER,
+    _owned_host_rule,
+    ensure_host_rules,
+    remove_host_rules_drop_in,
 )
 
 def namespace_names() -> list[str]:
@@ -191,30 +190,34 @@ def _namespace_cleanup_probes(failures: list[dict[str, Any]]):
 def close_namespace_output(failures: list[dict[str, Any]], *,
                            preflight_step: str = "namespace-output-close-preflight",
                            flush_step: str = "namespace-output-close") -> tuple[bool | None, int | None]:
-    """Close and verify the VPN namespace's output chain before removing routes or links."""
+    """Close and verify both namespace chains before removing routes or links."""
     fail, command, rows, present = _namespace_cleanup_probes(failures)
     namespace_before = present(preflight_step, (IP, "-j", "netns", "list"), "name", VPN_NAMESPACE)
     output_rules_after_flush = None
     if namespace_before is not False:
-        family, table, chain = _NAMESPACE_OUTPUT_CHAIN
-        target = " ".join(_NAMESPACE_OUTPUT_CHAIN)
+        family, table, _ = _NAMESPACE_OUTPUT_CHAIN
         nft_inside = (IP, "netns", "exec", VPN_NAMESPACE, NFT)
-        # One nft transaction: even if setup left the chain missing or with the
-        # wrong policy, never expose an empty chain with policy accept.
-        close_output = (f"add table {family} {table}; add chain {target} "
-                        "{ type filter hook output priority 0; policy drop; }; "
-                        f"flush chain {target}")
-        if command(flush_step, *nft_inside, close_output) is not None:
-            step = f"{flush_step}-readback"
-            nft_rows = rows(step, *nft_inside, "-j", "list", "chain", family, table, chain, key="nftables")
-            if nft_rows is not None:
-                output_rules_after_flush = sum("rule" in row for row in nft_rows)
+        chains = (_NAMESPACE_OUTPUT_CHAIN, _NAMESPACE_INPUT_CHAIN)
+        commands = [f"add table {family} {table}"]
+        for location in chains:
+            target = " ".join(location)
+            commands.extend((f"add chain {target} {{ type filter hook {location[2]} priority 0; policy drop; }}",
+                             f"flush chain {target}"))
+        if command(flush_step, *nft_inside, "; ".join(commands)) is not None:
+            for location in chains:
+                chain = location[2]
+                step = f"{flush_step}-readback" if chain == "output" else "namespace-input-close-readback"
+                nft_rows = rows(step, *nft_inside, "-j", "list", "chain", *location, key="nftables")
+                if nft_rows is None:
+                    continue
+                rule_count = sum("rule" in row for row in nft_rows)
+                if chain == "output":
+                    output_rules_after_flush = rule_count
                 closed = any(isinstance(item := row.get("chain"), dict)
-                             and (item.get("family"), item.get("table"), item.get("name"))
-                             == _NAMESPACE_OUTPUT_CHAIN
-                             and item.get("type") == "filter" and item.get("hook") == "output"
+                             and (item.get("family"), item.get("table"), item.get("name")) == location
+                             and item.get("type") == "filter" and item.get("hook") == chain
                              and item.get("policy") == "drop" for row in nft_rows)
-                if not closed or output_rules_after_flush:
+                if not closed or rule_count:
                     fail(step, "mismatch")
     return namespace_before, output_rules_after_flush
 
@@ -228,28 +231,28 @@ def teardown_namespace() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     namespace_before, output_rules_after_flush = close_namespace_output(
         failures, preflight_step="namespace-teardown-preflight", flush_step="namespace-output-flush")
 
+    # Remove reload input before removing live rules so a later reload
+    # cannot resurrect stopped Transmission's allowances.
+    try:
+        remove_host_rules_drop_in()
+    except (OSError, TransmissionError):
+        fail("host-firewall-drop-in-remove")
+
     # List, never flush, the host ruleset. Only these marker/chain pairs belong to us.
     host_rows = rows("host-rules-teardown-readback", NFT, "-j", "-a", "list", "ruleset", key="nftables")
-    forward_chain = ("inet", "filter", "forward")
-    nat_chain = ("ip", "nat", "postrouting")
     for row in host_rows or []:
         rule = row.get("rule")
         if not isinstance(rule, dict):
             continue
         location = (rule.get("family"), rule.get("table"), rule.get("chain"))
         marker = _nft_rule_comment(rule)
-        if location == forward_chain and marker is not None and (
-                marker in {_OUTBOUND_FORWARD_MARKER, _RETURN_FORWARD_MARKER} or _LAN_RPC_MARKER.fullmatch(marker)):
-            owned_chain = forward_chain
-        elif location == nat_chain and marker == _NAT_MASQUERADE_MARKER:
-            owned_chain = nat_chain
-        else:
+        if not _owned_host_rule(location, marker):
             continue
         handle = rule.get("handle")
         if type(handle) is not int or handle <= 0:
             fail("host-rule-delete", "handle-invalid", marker=marker)
             continue
-        command("host-rule-delete", NFT, "delete", "rule", *owned_chain, "handle", str(handle),
+        command("host-rule-delete", NFT, "delete", "rule", *location, "handle", str(handle),
                 marker=marker, handle=handle)
 
     if present("veth-teardown-preflight", link_list, "ifname", HOST_VETH) is not False:
@@ -355,9 +358,9 @@ def _ensure_namespace(provider: str, rpc_port: int,
     if content != wanted_dns:
         write_atomic(DNS_PATH, wanted_dns, 0o644)
     wan = _read_route_device()
-    _enable_host_forwarding_and_nat(wan)
-    lan_interfaces = ensure_rpc_lan_rules(rpc_port)
+    _ensure_namespace_input_rules(rpc_port)
     namespace_firewall = _ensure_namespace_output_rules(endpoint, provider)
+    lan_interfaces = ensure_host_rules(wan, rpc_port)
     final = {
         "namespace": VPN_NAMESPACE in namespace_names(),
         "hostVethUp": link_up(None, HOST_VETH),

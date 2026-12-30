@@ -65,10 +65,9 @@ def _try_reconnect(reconnect: Callable[..., tuple[Any, dict[str, int]]],
     raise last_failure from None
 
 
-def _attempt_peer_port(forward: Mapping[str, Any]) -> tuple[int, int, str] | None:
+def _attempt_peer_port(forward: Mapping[str, Any], rpc_port: int) -> tuple[int, int, str] | None:
     """Best-effort RPC synchronization; absence never takes down the hold."""
     try:
-        rpc_port = rt.portal_port()
         if not rt.unit_active(rt.NATIVE_UNIT, step="daemon-readback"):
             return None
         peer_port = forward.get("port")
@@ -219,6 +218,10 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
 
         rung = "forward"
         forward = face.forward()
+        rpc_port = rt.portal_port()
+        # Open only the assigned peer port before publishing state or READY.
+        # Firewall errors are fatal; daemon RPC availability remains best-effort.
+        rt.ensure_namespace_peer_port(rpc_port, forward.get("port"))
         bound_monotonic = time.monotonic()
         bound_at = rt.now_utc()
         peer_state: tuple[int, int, str] | None = None
@@ -244,7 +247,7 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
                   "send-READY=1-after-bind-and-state-write", {"ready": True})
 
         rung = "daemon"
-        peer_state = _attempt_peer_port(forward)
+        peer_state = _attempt_peer_port(forward, rpc_port)
         state_identity = _write_state(provider, protocol, forward, interface, bound_at, peer_state)
         _publish_peer_state(result, peer_state)
         peer_retry_at = time.monotonic() + (_PEER_RETRY_INTERVAL if peer_state is None else forward["keepaliveInterval"])
@@ -275,9 +278,10 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
                     if replacement is None or stop.is_set():
                         break
                     tunnel, forward, attempt = replacement
+                    rt.ensure_namespace_peer_port(rpc_port, forward.get("port"))
                     bound_monotonic = time.monotonic()
                     bound_at = rt.now_utc()
-                    peer_state = _attempt_peer_port(forward)
+                    peer_state = _attempt_peer_port(forward, rpc_port)
                     if stop.is_set():
                         break
                     state_identity = _write_state(provider, protocol, forward, interface, bound_at, peer_state)
@@ -307,7 +311,7 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
             now = time.monotonic()
             if now >= peer_retry_at and now < keepalive_due:
                 rung = "daemon"
-                peer_state = _attempt_peer_port(forward)
+                peer_state = _attempt_peer_port(forward, rpc_port)
                 state_identity = _write_state(provider, protocol, forward, interface, bound_at, peer_state)
                 _publish_peer_state(result, peer_state)
                 peer_retry_at = time.monotonic() + (
@@ -324,7 +328,8 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
             bound_monotonic = time.monotonic()
             bound_at = rt.now_utc()
             forward = renewed
-            peer_state = _attempt_peer_port(forward)
+            rt.ensure_namespace_peer_port(rpc_port, forward.get("port"))
+            peer_state = _attempt_peer_port(forward, rpc_port)
             state_identity = _write_state(provider, protocol, forward, interface, bound_at, peer_state)
             result["forwardPort"] = forward.get("port")
             result["keepaliveInterval"] = forward.get("keepaliveInterval")
