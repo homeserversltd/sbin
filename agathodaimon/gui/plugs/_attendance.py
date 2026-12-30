@@ -15,6 +15,7 @@ PIN_REFUSALS = frozenset({
 })
 ATTENDANCE_REFUSALS = PIN_REFUSALS | frozenset({
     "agathodaimon-administrative-pin-required", "caduceus-administrative-pin-required",
+    "caduceus-hyalos-read-admin-required",
 })
 
 
