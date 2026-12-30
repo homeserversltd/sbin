@@ -361,13 +361,27 @@ def admit(envelope):
                                {"part_uuid": observed["partUuid"], "size_bytes": observed["sizeBytes"]},
                                proven_home=(host, port))
         result.pop("candidates", None)
-        if not result.get("ok"):
+        if result.get("ok") is not True:
             result["flashed"] = flashed
             return result
         if result.get("state") != "accepted":
             result = refusal("backup-pair-ask-not-standing")
             result["flashed"] = flashed
             return result
+        if ours:
+            # Reused drives skip the stamp's seat step. Attach also verifies an existing mount.
+            started = time.monotonic()
+            try:
+                attach = runtime.attach_role("backup", start_services=False)
+            except runtime.Refusal as failure:
+                attach = failure.receipt or {
+                    "ok": False, "firstMissingSignal": failure.signal_name, "failedStep": failure.step,
+                }
+            if (attach.get("ok") is not True or attach.get("alreadyMounted") is not True
+                    or (attach.get("shareStep") or {}).get("written") is True):
+                deed.finish("nas-attach", "nas-backup", attach, started, request=envelope.intent_id)
+            if attach.get("ok") is not True:
+                result = refusal(attach.get("firstMissingSignal") or "nas-attach-failed", "attach")
         result["flashed"] = flashed
         return result
     except DriveChoiceRequired as error:
