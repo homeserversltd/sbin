@@ -163,6 +163,9 @@ def _hestia_render(row: dict[str, Any], seat: dict[str, Any] | None,
     """Compose one complete route from already-read inputs, with no effects."""
     if not _nginx_safe(certificate) or not _nginx_safe(key_path):
         raise ValueError("agathodaimon-nginx-input-invalid")
+    default_server = row.get("default_server", False)
+    if type(default_server) is not bool:
+        raise ValueError("agathodaimon-nginx-input-invalid")
     templates = seat.get("templates", {}) if seat else {}
     template = row.get("template")
     if seat is None and template is not None:
@@ -186,6 +189,7 @@ def _hestia_render(row: dict[str, Any], seat: dict[str, Any] | None,
     includes = []
     error_pages = []
     aliases = []
+    headers_include = f'include "{snippets / "headers.conf"}";'
     exact_locations = {loc["path"][1:] for loc in locations or [] if loc["path"].startswith("=")}
     for note, definition in (seat.get("notes", {}) if seat else {}).items():
         field = definition.get("row_field", note.replace("-", "_"))
@@ -203,7 +207,7 @@ def _hestia_render(row: dict[str, Any], seat: dict[str, Any] | None,
             if not _nginx_safe(value) or not value.startswith("/"):
                 raise ValueError("agathodaimon-nginx-input-invalid")
             error_pages.append('error_page 403 404 500 502 503 504 = @fallback; '
-                               f'location @fallback {{ try_files {value} =503; '
+                               f'location @fallback {{ {headers_include} try_files {value} =503; '
                                'add_header Cache-Control "no-cache, no-store, must-revalidate" always; '
                                'add_header Pragma "no-cache" always; add_header Expires "0" always; }')
         elif definition.get("kind") == "location" and field != "locations":
@@ -218,7 +222,7 @@ def _hestia_render(row: dict[str, Any], seat: dict[str, Any] | None,
                 if path in exact_locations:
                     raise ValueError("agathodaimon-nginx-input-invalid")
                 exact_locations.add(path)
-                aliases.append(f'location = {path} {{ alias {file}; add_header Cache-Control no-store; }}')
+                aliases.append(f'location = {path} {{ {headers_include} alias {file}; add_header Cache-Control no-store; }}')
     locations_text = [_nginx_location(loc["path"], loc["upstream"], snippets / "proxy.conf", policy["read_timeout"], loc.get("strip_authorization", False), bool(error_pages)) for loc in locations or []]
     if primitive:
         template_body = _nginx_location('/', row["upstream"], snippets / "proxy.conf", policy["read_timeout"])
@@ -251,7 +255,8 @@ def _hestia_render(row: dict[str, Any], seat: dict[str, Any] | None,
     rendered = ' '.join([*includes, *error_pages, *aliases, *locations_text, template_body])
     shared = f'include "{snippets / "tls.conf"}"; client_max_body_size {policy["max_body_size"]};'
     common = f'http2 on; ssl_certificate {certificate}; ssl_certificate_key {key_path}; {shared} {rendered}'
-    result = f"server {{ listen 443 ssl; server_name {' '.join(names)}; {common} }}\n"
+    default_flag = " default_server" if default_server is True else ""
+    result = f"server {{ listen 443 ssl{default_flag}; server_name {' '.join(names)}; {common} }}\n"
     if port is not None:
         result += f"server {{ listen *:{port} ssl; {common} }}\n"
     return result
