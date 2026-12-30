@@ -7,7 +7,7 @@ PAGE_DOOR = _LOG + "list-one-page-of-the-appliance-log-by-its-offset-and-limit"
 PROBLEMS_DOOR = _LOG + "read-the-newest-appliance-log-lines-filtered-by-kind-organ-world-level-and-ok"
 READ_LEVEL_DOOR = _LOG + "read-the-appliance-log-level"
 SET_LEVEL_DOOR = _LOG + "set-the-appliance-log-level"
-CLEAR_DOOR = "/api/v1/log/clear"
+CLEAR_DOOR = _LOG + "clear-the-appliance-log-all-or-by-kind-and-verb"
 
 
 def read_activity_page(offset: int = 0, limit: int = 10) -> dict:
