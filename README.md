@@ -23,10 +23,15 @@ Ad-hoc admin scripts drift fast: one partial write leaves a broken Nginx file, t
 
 ### The staff
 
-`agathodaimon/cli.py` is the primary staff surface. Invoke it as
-`python3 agathodaimon/cli.py <noun…> <verb> [--field value …] [< envelope]`;
-use `--help` at each level to discover its declared stops. See
-[`agathodaimon/README.md`](agathodaimon/README.md) for the hand and envelope forms.
+**Use `caduceus` first.** Caduceus is the primary CLI and HTTP front door for
+appliance owners and assistants. A direct call to a PIN-protected stop as the
+unprivileged `owner` account refuses with `exousia-root-or-caduceus-required`
+and points the caller to `caduceus`.
+
+`agathodaimon/cli.py` is the local JSON staff backend used by Caduceus and for
+root maintenance, including local-only root commands such as
+`keyman secret get` and `keyman secret run`. See the
+[backend reference](agathodaimon/README.md) for invocation and envelope rules.
 Its declared stops cover appliance operations including networking, credentials,
 storage, and recovery.
 
