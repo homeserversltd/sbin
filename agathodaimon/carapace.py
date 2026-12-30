@@ -23,7 +23,7 @@ def normalize_profile(profile: Any) -> Any:
     base = profile.split("-", 1)[0]
     if base == "tv":
         return "hometv"
-    if base in ("homeserver", "homesi", "homeconsole", "hometv"):
+    if base in ("homeserver", "homesi", "homeconsole", "hometv", "specula"):
         return base
     return profile
 
