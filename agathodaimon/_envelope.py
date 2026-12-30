@@ -435,15 +435,11 @@ def attach(receipt: dict[str, Any], request: Request) -> dict[str, Any]:
                                           returned_context=request.returned_load_context is not None)
     result = dict(receipt)
     stamp = {"verb": request.verb, "outcome": _outcome(result), "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
-    carried = _declared_echo(request) if protected else copy.deepcopy(request.value)
-    prior = carried.get("stamps"); prior = list(prior) if isinstance(prior, list) else []
-    raw_envelope = json.dumps(carried, separators=(",", ":")) if protected else request.raw_envelope
-    envelope = carried
-    # Absent/list stamps are an additive custody lane. Preserve malformed
-    # caller data in the carried envelope while top-level custody stays usable.
+    envelope = _declared_echo(request) if protected else copy.deepcopy(request.value)
+    # Leave the redacted projection of malformed stamps in place.
     if "stamps" not in request.value or isinstance(request.value.get("stamps"), list):
-        envelope["stamps"] = prior + [dict(stamp)]
-    result.update(intent_id=carried.get("intent_id") if protected else request.intent_id, raw_envelope=raw_envelope, envelope=envelope, stamps=prior + [dict(stamp)], staff=dict(stamp))
+        envelope["stamps"] = envelope.get("stamps", []) + [stamp]
+    result["envelope"] = envelope
     return _load_trace.attach_context(result, explicit_context, protected=protected,
                                       returned_context=request.returned_load_context is not None)
 def read_fields(

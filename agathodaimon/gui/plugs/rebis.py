@@ -45,6 +45,10 @@ def _request(path, payload):
     return _common._settings_request(path, payload, timeout=45 if path in (_UP, _DOWN, _AUTHKEY) else 30)
 
 
+def _final_receipt(reply):
+    return reply.get("final_receipt", reply.get("final"))
+
+
 def build_widget():
     if PLUG is None:
         raise RuntimeError("Rebis Settings is only available on HomeTV")
@@ -173,17 +177,17 @@ def build_widget():
         posture_group.set_description("Couldn't read the current network mode. Choose Refresh to try again.")
 
     def posture_read(reply, ok):
-        final = reply.get("final")
+        final = _final_receipt(reply)
         if not ok or not show_posture(final):
             clear_posture()
             return
 
     def posture_changed(reply, ok):
-        if ok and show_posture(reply.get("final")):
+        if ok and show_posture(_final_receipt(reply)):
             return
         signal = _common._refusal_signal(reply)
         if reply.get("mutationPerformed") is False:
-            show_posture(reply.get("final"))
+            show_posture(_final_receipt(reply))
         elif signal not in ATTENDANCE_REFUSALS:
             clear_posture()
         alert("Couldn't change network mode", signal,
@@ -231,7 +235,7 @@ def build_widget():
             copy_timer = GLib.timeout_add(2000, restore)
 
     def show_tailscale(reply):
-        final = reply.get("final")
+        final = _final_receipt(reply)
         state = final.get("status") if isinstance(final, dict) else None
         if not isinstance(state, str) or state not in _CONNECTIONS:
             return False

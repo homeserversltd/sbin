@@ -19,7 +19,8 @@ def dispatch(request: Any) -> dict[str, Any]:
         rpc_port = rt.portal_port()
         result["rpcPort"] = rpc_port
         state = rt.ensure_namespace(provider, rpc_port, options)
-        rt._stamp(result, "namespace", state.get("observed"), state.get("could-change"),
+        could_change = state.get("could_change_to", state.get("could-change"))
+        rt._stamp(result, "namespace", state.get("observed"), could_change,
                   state.get("attempt"), state.get("finalState"))
         result["nextStartConfigurationSource"] = rt.CONFIG_PATH
         result["unitOverridePropagated"] = False

@@ -1,8 +1,7 @@
 """NAS-rooted staff operations over the in-tree Linker core."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import copy
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -98,7 +97,7 @@ def _scrub(value: Any, secrets: set[str]) -> Any:
     return value
 
 
-def _read_request() -> tuple[dict[str, Any], dict[str, Any], bool]:
+def _read_request() -> _envelope.Request:
     try:
         request = _envelope.read(known_fields=_REQUEST_FIELDS, max_input_bytes=MAX_INPUT)
     except _envelope.EnvelopeError as error:
@@ -123,33 +122,16 @@ def _read_request() -> tuple[dict[str, Any], dict[str, Any], bool]:
             raise
         raise StaffError("linker-scratch-root-invalid") from None
     if request.envelope:
-        return request.value, request.payload, True
+        return request
     # The legacy linker accepts a nested payload or, failing that, the whole object.
     nested = request.value.get("payload")
-    return request.value, dict(nested) if isinstance(nested, Mapping) else dict(request.value), False
+    return replace(request, payload=dict(nested) if isinstance(nested, Mapping) else dict(request.value))
 
 
-def _emit(receipt: dict[str, Any], request: tuple[dict[str, Any], dict[str, Any], bool] | None,
+def _emit(receipt: dict[str, Any], request: _envelope.Request | None,
           secrets: set[str]) -> int:
-    if request is not None and request[2]:
-        value = request[0]
-        carried = _scrub(copy.deepcopy(value), secrets)
-        prior = carried.get("stamps")
-        prior = list(prior) if isinstance(prior, list) else []
-        stamp = {
-            "verb": receipt.get("operation", "unknown"),
-            "outcome": "ok" if receipt.get("ok") is True else "failed",
-            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        }
-        if "stamps" not in value or isinstance(value.get("stamps"), list):
-            carried["stamps"] = prior + [dict(stamp)]
-        receipt.update(
-            intent_id=_scrub(value.get("intent_id"), secrets),
-            raw_envelope=json.dumps(carried, separators=(",", ":"), ensure_ascii=False),
-            envelope=carried,
-            stamps=prior + [dict(stamp)],
-            staff=dict(stamp),
-        )
+    if request is not None and request.envelope:
+        receipt = _envelope.attach(receipt, replace(request, transition=receipt.get("operation")))
     safe = _scrub(receipt, secrets)
     print(json.dumps(safe, separators=(",", ":"), ensure_ascii=False))
     return 0 if safe.get("ok") is True else 1
@@ -676,17 +658,17 @@ def main_for(verb: str, argv: list[str] | None = None) -> int:
     secrets: set[str] = set()
     try:
         request = _read_request()
-        _collect_secret_values(request[0], secrets)
-        _collect_secret_values(request[1], secrets)
+        _collect_secret_values(request.value, secrets)
+        _collect_secret_values(request.payload, secrets)
         if argv:
             raise RequestError("linker-argv-not-supported")
         nas, root = _roots()
         if verb in {"browse", "hardlink-scan"}:
-            receipt = (_read_operation(verb, request[1], nas, root)
-                       if verb == "browse" else _hardlink_scan(request[1], nas, root))
+            receipt = (_read_operation(verb, request.payload, nas, root)
+                       if verb == "browse" else _hardlink_scan(request.payload, nas, root))
         elif verb in {"delete", "deploy", "mkdir", "rename"}:
             with quiet_mutations():
-                receipt = _mutate(verb, request[1], nas, root)
+                receipt = _mutate(verb, request.payload, nas, root)
         else:
             raise RequestError("linker-verb-unknown")
     except StaffError as error:

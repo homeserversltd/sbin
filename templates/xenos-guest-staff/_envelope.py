@@ -90,17 +90,11 @@ def attach(receipt: dict[str, Any], request: Request) -> dict[str, Any]:
     result = redact_echo(receipt, request.secret_fields)
     if not request.envelope: return result
     envelope = redact_echo(request.value, request.secret_fields)
-    raw = request.raw_envelope
-    if envelope != request.value:
-        raw = json.dumps(envelope, separators=(",", ":"))
-    prior = envelope.get("stamps"); prior = list(prior) if isinstance(prior, list) else []
     stamp = {"verb": request.verb, "outcome": _outcome(receipt), "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
-    # Absent/list stamps are an additive custody lane. Preserve malformed
-    # caller data in the carried envelope while top-level custody stays usable.
+    # Do not replace a malformed caller value while appending our own stamps.
     if "stamps" not in request.value or isinstance(request.value.get("stamps"), list):
-        envelope["stamps"] = prior + [dict(stamp)]
-    result.update(intent_id=envelope.get("intent_id"), raw_envelope=raw, envelope=envelope,
-                  stamps=prior + [dict(stamp)], staff=dict(stamp))
+        envelope["stamps"] = envelope.get("stamps", []) + [stamp]
+    result["envelope"] = envelope
     return result
 def read_fields(*fields: str, flags: Sequence[str] = (), rooms: Sequence[str] = (),
                 secret: Sequence[str] = ()) -> Request:

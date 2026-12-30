@@ -469,7 +469,7 @@ def _read_boot_context() -> tuple[str | None, str | None]:
         return profile if isinstance(profile, str) else None, None
 
     ok, receipt = _post(_REBIS_STATUS, {}, 3)
-    final = receipt.get("final")
+    final = receipt.get("final_receipt", receipt.get("final"))
     if ok and _common._receipt_ok(receipt) and not _common._refusal_signal(receipt) and isinstance(final, dict):
         posture = final.get("posture")
         if posture in ("open-home", "armored-wild"):

@@ -1,12 +1,12 @@
 """Shared Keyman request and redaction helpers."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import copy
 import json
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping
+
+from agathodaimon import _envelope
 
 BACKEND = "keyman-rust-crown"
 PREFIX = ["/usr/bin/sudo", "-n", "/vault/keyman/keyman"]
@@ -88,22 +88,9 @@ def _scrub(value: Any, secrets: set[str]) -> Any:
 
 def _emit(receipt: dict[str, Any], request: Request | None, secrets: set[str]) -> int:
     if request is not None and request.is_envelope:
-        carried = _scrub(copy.deepcopy(request.value), secrets)
-        prior = carried.get("stamps")
-        prior = list(prior) if isinstance(prior, list) else []
-        stamp = {
-            "verb": receipt.get("operation", "unknown"),
-            "outcome": "ok" if receipt.get("ok") is True else "failed",
-            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        }
-        if "stamps" not in request.value or isinstance(request.value.get("stamps"), list):
-            carried["stamps"] = prior + [dict(stamp)]
-        receipt.update(
-            intent_id=_scrub(request.value.get("intent_id"), secrets),
-            raw_envelope=json.dumps(carried, separators=(",", ":"), ensure_ascii=False),
-            envelope=carried,
-            stamps=prior + [dict(stamp)],
-            staff=dict(stamp),
+        receipt = _envelope.attach(
+            receipt, _envelope.Request(request.value, True, request.payload, "",
+                                       transition=receipt.get("operation")),
         )
     safe = _scrub(receipt, secrets)
     print(json.dumps(safe, separators=(",", ":"), ensure_ascii=False))

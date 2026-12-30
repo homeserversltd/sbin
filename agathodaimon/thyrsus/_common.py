@@ -1010,14 +1010,9 @@ def _reply(receipt, request, flat_token):
     if request is None:
         return receipt
     reply = attach(receipt, request)
-    if request.envelope and request.secret_fields:
-        # Format the already projected echo as before. The legacy flat sender
-        # also saw the redaction placeholder at the top of its echoed object.
-        raw_echo = json.loads(reply["raw_envelope"])
-        if flat_token:
-            raw_echo = {"token": REDACTED, **raw_echo}
-            reply["envelope"] = {"token": REDACTED, **reply["envelope"]}
-        reply["raw_envelope"] = json.dumps(raw_echo)
+    if request.envelope and request.secret_fields and flat_token:
+        # Keep the existing placeholder for the legacy flat sender.
+        reply["envelope"] = {"token": REDACTED, **reply["envelope"]}
     return reply
 
 
