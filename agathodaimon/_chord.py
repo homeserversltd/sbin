@@ -235,18 +235,20 @@ def _walk_chord_inner(
     payload = envelope.get("payload")
     dry_run = isinstance(payload, dict) and payload.get("dry-run") is True
 
-    def preflight_refusal(reason):
-        if not dry_run:
-            _chord_deed(routine_id, [], False, False, reason, started)
-
     from agathodaimon._envelope import _pin_bearing_exousia, _redact_declared, _redact_pin_carriers
     echoed = _envelope.echo_undeclared(envelope)
     request = json.dumps(_redact_declared(_redact_pin_carriers(echoed), runtime.secret_names), separators=(",", ":"))
-    if _pin_bearing_exousia(envelope):
-        preflight_refusal("chord-secret-carrier-refused")
+
+    def preflight_refusal(reason, **extra):
+        if not dry_run:
+            _chord_deed(routine_id, [], False, False, reason, started)
         print(json.dumps({"schema": "caduceus.chord.receipt.v1", "ok": False, "routine_id": routine_id,
-                          "request": request, "stages": [], "failedStage": None, "firstMissingSignal": "chord-secret-carrier-refused"}))
+                          "request": request, "stages": [], "failedStage": None,
+                          "firstMissingSignal": reason, **extra}))
         return 1
+
+    if _pin_bearing_exousia(envelope):
+        return preflight_refusal("chord-secret-carrier-refused")
     try:
         index = runtime.index(path)
         seat = runtime.intent_seat(path)
@@ -259,16 +261,14 @@ def _walk_chord_inner(
         payload_seat = seat.get("payload") if seat is not None else None
         required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
         # Required is a presence check, including for nullable values.
-        if isinstance(required, list) and any(
-            not isinstance(payload, dict) or key not in payload for key in required
-        ):
-            raise _ChordError("caduceus-one-name-required-field-missing")
+        if isinstance(required, list):
+            for key in required:
+                if not isinstance(payload, dict) or key not in payload:
+                    return preflight_refusal("caduceus-one-name-required-field-missing",
+                                             firstMissingField=key, observed={"missing_field": key})
     except (OSError, ValueError, _ChordError) as exc:
         reason = str(exc) if isinstance(exc, _ChordError) else "chord-stage-invalid"
-        preflight_refusal(reason)
-        print(json.dumps({"schema": "caduceus.chord.receipt.v1", "ok": False, "routine_id": routine_id,
-                          "request": request, "stages": [], "failedStage": None, "firstMissingSignal": reason}))
-        return 1
+        return preflight_refusal(reason)
     if isinstance(payload, dict) and "dry-run" in payload:
         ring_stages = ([{"stage_id": "observe", "snake": ring["observe"]}] if ring is not None else [])
         for stage in ring_stages + serve + rescue + final:

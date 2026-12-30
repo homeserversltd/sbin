@@ -441,6 +441,17 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
         return 2
     if path.is_dir():
         return _walk_chord(path, envelope)
+    if path.is_file():
+        seat = _intent_seat(path.parent)
+        payload_seat = seat.get("payload") if seat is not None else None
+        required = payload_seat.get("required") if isinstance(payload_seat, dict) else None
+        if isinstance(required, list):
+            payload = envelope.get("payload")
+            for key in required:
+                if not isinstance(payload, dict) or key not in payload:
+                    _front_answer("caduceus-one-name-required-field-missing", "payload", path,
+                                  observed_extra={"missing_field": key})
+                    return 2
     if _index(path.parent).get("hand") == "envelope":
         original_stdin = sys.stdin
         output = _capture_output()
@@ -713,18 +724,28 @@ def _crossing_resolved_target(args: list[str]) -> str | None:
 
 
 def _lit_children(path: Path) -> list[str]:
-    """Project declared forks only when they lead to a published callable."""
+    """Project callable forks, using the static report for help when available."""
     profile, profile_ok = _profile_for_crossing()
     publication = _crossing_publication(profile) if profile_ok else None
+    prefix = path.relative_to(ROOT).parts
     if publication is None:
-        return []
+        if prefix[:1] == ("lib",):
+            return []
+
+        def leads_to_callable(candidate: Path) -> bool:
+            if _slash_target(candidate.relative_to(ROOT).as_posix()) is not None:
+                return True
+            return any(leads_to_callable(candidate / child) for child in _children(candidate)
+                       if _CROSSING_PART.fullmatch(child))
+
+        return [child for child in _children(path) if child != "lib"
+                and _CROSSING_PART.fullmatch(child) and leads_to_callable(path / child)]
     bands, verbs, _, _, _ = publication
     targets = {band for band in bands if _slash_target(band) is not None}
     for pair in verbs:
         target = _crossing_resolved_target(list(pair))
         if target and _slash_target(target) is not None:
             targets.add(target)
-    prefix = path.relative_to(ROOT).parts
     return [child for child in _children(path)
             if child != "lib" and any(
                 tuple(target.split("/"))[:len(prefix) + 1] == (*prefix, child)
@@ -756,29 +777,18 @@ def _refuse_crossing(profile: str, requested: str) -> int:
 
 def _admit_caduceus_crossing(args: list[str]) -> bool:
     # Both warm and cold crossings enter here exactly once.
-    if _refuse_unlit_gateway_stop(args):
-        return False
-    profile, profile_ok = _profile_for_crossing()
     form, request_key, requested, first_is_lib = _crossing_request(args)
     resolved_target = _crossing_resolved_target(args) if form == "verb" else None
     resolved_is_lib = bool(resolved_target and resolved_target.split("/", 1)[0] == "lib")
-    publication = _crossing_publication(profile) if profile_ok else None
-    if not profile_ok or publication is None or first_is_lib or resolved_is_lib:
+    profile, profile_ok = _profile_for_crossing()
+    if first_is_lib or resolved_is_lib:
         _refuse_crossing(profile, requested)
         return False
-    bands, verbs, _admin_bands, _admin_verbs, _admin_routes = publication
-    published_verb_targets = {
-        target
-        for pair in verbs
-        if (target := _crossing_resolved_target(list(pair))) is not None
-    }
-    admitted = (
-        isinstance(request_key, str) and form == "band" and request_key in bands
-    ) or (
-        form == "verb"
-        and resolved_target is not None
-        and resolved_target in published_verb_targets
-    )
+    if _refuse_unlit_gateway_stop(args):
+        return False
+    # The compiled Caduceus serve selects crossings; the JSON is a report.
+    target = request_key if form == "band" else resolved_target
+    admitted = (profile_ok and isinstance(target, str) and _slash_target(target) is not None)
     if not admitted:
         _refuse_crossing(profile, requested)
         return False
@@ -1407,8 +1417,6 @@ def _scoped_main(argv=None, *, warm_crossing=False):
 
 def _run_request(args, *, warm_crossing):
     started = time.monotonic()
-    if warm_crossing and _crossing_peer.get() == "caduceus" and not _admit_caduceus_crossing(args):
-        raise _CrossingNotAdmitted()
     try:
         folder = appliance_runtime_path("seats")
         seats = read_seats(folder)
@@ -1425,6 +1433,8 @@ def _run_request(args, *, warm_crossing):
         _request_state.set(_request_state.get()._replace(seat={"folder": str(folder), "absent": absent}))
     token = _front_intents.set((intents,))
     try:
+        if warm_crossing and _crossing_peer.get() == "caduceus" and not _admit_caduceus_crossing(args):
+            raise _CrossingNotAdmitted()
         return _dispatch_scoped(args, folder, seats, intents, warm_crossing, started)
     finally:
         _front_intents.reset(token)
