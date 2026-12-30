@@ -300,6 +300,15 @@ def _run(argv):
     return nidus_run(argv, timeout=60, discard_stdout=True, discard_stderr=True)
 
 
+def _write_receipt_parts(parts):
+    return {
+        'observed': {'files': parts['observed']},
+        'could_change_to': {'paths': parts['could_change_to']},
+        'attempt': parts['attempt'],
+        'final_receipt': parts['final_receipt'],
+    }
+
+
 @identity_locked
 def _install(sources, ordered):
     config, live = paths()
@@ -325,13 +334,13 @@ def _install(sources, ordered):
     except WriteError as exc:
         signal = str(exc.cause) if isinstance(exc.cause, Refusal) else 'blocklist-config-write-failed'
         result = receipt(False, 'failed', sources, current_count, signal)
-        result.update({key: exc.parts[key] for key in ('observed', 'could_change_to', 'attempt', 'final_receipt')})
+        result.update(_write_receipt_parts(exc.parts))
         if exc.restore_errors:
             result['restoreFailed'] = True
         return result
     _, count, _ = live_info()
     result = receipt(True, 'applied', sources, count, changed=parts['changed'])
-    result.update({key: parts[key] for key in ('observed', 'could_change_to', 'attempt', 'final_receipt')})
+    result.update(_write_receipt_parts(parts))
     return result
 
 
