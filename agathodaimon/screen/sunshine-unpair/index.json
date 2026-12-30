@@ -1,6 +1,5 @@
 {
   "hand": "envelope",
-  "dry-run": false,
   "children": [],
   "mutation_allowed": true,
   "sclerite": {

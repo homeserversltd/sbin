@@ -2,7 +2,7 @@
   "hand": "envelope",
   "envelope": {"stdin": "stream"},
   "children": [],
-  "mutation_allowed": "seat",
+  "mutation_allowed": false,
   "sclerite": {"name": "transmission", "features": {"transmission": {
     "band": true, "verbs": [], "routes": [],
     "administrative": {"band": false, "verbs": [], "routes": []}

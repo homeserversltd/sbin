@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive appliance crossings from Agathodaimon sclerite declarations."""
+"""Validate Agathodaimon declarations and derive appliance crossings."""
 from __future__ import annotations
 
 import json
@@ -288,20 +288,142 @@ def _validate_claim(claim: Any, locus: str) -> dict[str, Any]:
     }
 
 
+ROOT_INDEX_KEYS = {"children", "aliases", "service_aliases"}
+INDEX_KEYS = {"children", "sclerite", "hand", "mutation_allowed", "dry-run", "seat"}
+STOP_INDEX_KEYS = {"deed", "exousia_gate", "help_extra", "envelope"}
+DECLARATIVE_INDEX_KEYS = {"description", "serve", "rescue", "finally", "ouroboros"}
+VPN_INDEX = Path("transmission/vpn/index.json")
+# Match the runtime provider reader without importing its runtime dependencies.
+PROVIDER_PART = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+def _allow_keys(value: dict[str, Any], allowed: set[str], locus: str) -> None:
+    if unknown := sorted(value.keys() - allowed):
+        raise CarapaceError(f"{locus}: unknown fields {unknown}")
+
+
+def _nonempty_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _validate_aliases(value: Any, locus: str) -> None:
+    for name, parts in _object(value, locus).items():
+        if not PART.fullmatch(name) or not isinstance(parts, list) or not parts or any(
+            not isinstance(part, str) or not PART.fullmatch(part) for part in parts
+        ):
+            raise CarapaceError(f"{locus}.{name}: expected a PART alias and a non-empty PART path list")
+
+
+def _validate_envelope(value: Any, locus: str) -> None:
+    policy = _object(value, locus)
+    _allow_keys(policy, {"stdin", "stdout", "stdin_required_signal", "forbid_argv_options"}, locus)
+    if "stdin" in policy and policy["stdin"] not in ("stream", "required"):
+        raise CarapaceError(f"{locus}.stdin: expected 'stream' or 'required'")
+    if "stdout" in policy and policy["stdout"] != "raw":
+        raise CarapaceError(f"{locus}.stdout: expected 'raw'")
+    if policy.get("stdin") == "required":
+        if not _nonempty_text(policy.get("stdin_required_signal")):
+            raise CarapaceError(f"{locus}.stdin_required_signal: non-empty string required")
+        if "forbid_argv_options" in policy:
+            options = policy["forbid_argv_options"]
+            if not isinstance(options, list) or not options or any(
+                not isinstance(option, str) for option in options
+            ):
+                raise CarapaceError(f"{locus}.forbid_argv_options: non-empty string list required")
+    elif keys := sorted(policy.keys() & {"stdin_required_signal", "forbid_argv_options"}):
+        raise CarapaceError(f"{locus}: {keys} require stdin='required'")
+
+
+def _validate_provider_choices(
+    metadata: dict[str, Any], choices_key: str, default_key: str, locus: str,
+) -> list[str]:
+    choices = _strings(metadata.get(choices_key), f"{locus}.{choices_key}", pattern=PROVIDER_PART)
+    if not choices:
+        raise CarapaceError(f"{locus}.{choices_key}: non-empty list required")
+    if metadata.get(default_key) not in choices:
+        raise CarapaceError(f"{locus}.{default_key}: must name an entry in {choices_key}")
+    return choices
+
+
+def _validate_index(path: Path, metadata: dict[str, Any], extra_keys: set[str]) -> None:
+    rel = path.relative_to(ROOT)
+    locus = rel.as_posix()
+    is_root = rel == Path("index.json")
+    if is_root:
+        allowed = ROOT_INDEX_KEYS
+    else:
+        callable_stop = (path.parent / "index.py").is_file()
+        allowed = INDEX_KEYS | (STOP_INDEX_KEYS if callable_stop else DECLARATIVE_INDEX_KEYS) | extra_keys
+    _allow_keys(metadata, allowed, locus)
+    if is_root or "children" in metadata:
+        for child in _strings(metadata.get("children"), f"{locus}.children", pattern=PART):
+            target = path.parent / child
+            if not ((target / "index.json").is_file() or (target / "index.py").is_file()):
+                raise CarapaceError(f"{locus}.children: {child!r} has no adjacent child index.json or index.py")
+    for key in ("aliases", "service_aliases"):
+        if key in metadata:
+            _validate_aliases(metadata[key], f"{locus}.{key}")
+    for key in ("mutation_allowed", "dry-run"):
+        if key in metadata and type(metadata[key]) is not bool and metadata[key] != "seat":
+            raise CarapaceError(f"{locus}.{key}: expected a boolean or 'seat'")
+    if "hand" in metadata and metadata["hand"] != "envelope":
+        raise CarapaceError(f"{locus}.hand: expected 'envelope'")
+    if "description" in metadata and not _nonempty_text(metadata["description"]):
+        raise CarapaceError(f"{locus}.description: non-empty string required")
+    if "exousia_gate" in metadata and metadata["exousia_gate"] not in ("stop", "startup_unenveloped"):
+        raise CarapaceError(f"{locus}.exousia_gate: expected 'stop' or 'startup_unenveloped'")
+    if "help_extra" in metadata and metadata["help_extra"] is not True:
+        raise CarapaceError(f"{locus}.help_extra: expected true")
+    if "seat" in metadata:
+        seat = metadata["seat"]
+        if not isinstance(seat, str) or not all(PART.fullmatch(part) for part in seat.split("/")):
+            raise CarapaceError(f"{locus}.seat: expected a slash-separated PART path")
+    if "deed" in metadata:
+        deed = _object(metadata["deed"], f"{locus}.deed")
+        if deed.keys() != {"verb", "target"} or not all(map(_nonempty_text, deed.values())):
+            raise CarapaceError(f"{locus}.deed: expected exactly non-empty 'verb' and 'target' strings")
+    if "envelope" in metadata:
+        _validate_envelope(metadata["envelope"], f"{locus}.envelope")
+
+
+def _load_indexes() -> dict[Path, dict[str, Any]]:
+    root_index = ROOT / "index.json"
+    paths = {root_index, *ROOT.rglob("index.json")}
+    indexes = {path: _object(_read_json(path), path.relative_to(ROOT).as_posix()) for path in sorted(paths)}
+    vpn_path = ROOT / VPN_INDEX
+    provider_paths = set()
+    if vpn_path in indexes:
+        vpn = indexes[vpn_path]
+        _validate_index(vpn_path, vpn, {"providers", "defaultProvider"})
+        providers = _validate_provider_choices(vpn, "providers", "defaultProvider", VPN_INDEX.as_posix())
+        provider_paths = {vpn_path.parent / provider / "index.json" for provider in providers}
+    for path, metadata in indexes.items():
+        if path in provider_paths:
+            _validate_index(path, metadata, {"protocols", "defaultProtocol", "nativeUnit"})
+            locus = path.relative_to(ROOT).as_posix()
+            _validate_provider_choices(metadata, "protocols", "defaultProtocol", locus)
+            if "nativeUnit" in metadata:
+                unit = metadata["nativeUnit"]
+                if not _nonempty_text(unit) or not unit.endswith(".service"):
+                    raise CarapaceError(f"{locus}.nativeUnit: expected a non-empty string ending in '.service'")
+        elif path != vpn_path:
+            _validate_index(path, metadata, set())
+    return indexes
+
+
 def _load_sclerites(tree: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    indexes = _load_indexes()
     index_paths = sorted(ROOT.rglob("index.py"))
     owners: dict[str, dict[str, Any]] = {}
     for index_path in index_paths:
         band_path = index_path.parent
         rel = band_path.relative_to(ROOT).as_posix()
         metadata_path = band_path / "index.json"
-        if not metadata_path.is_file():
+        if metadata_path not in indexes:
             raise CarapaceError(f"{rel}: index.py has no adjacent index.json sclerite seat")
-        metadata = _object(_read_json(metadata_path), f"{rel}/index.json")
-        if "sclerite" not in metadata:
+        if "sclerite" not in indexes[metadata_path]:
             raise CarapaceError(f"{rel}/index.json: sclerite declaration missing")
-    for metadata_path in sorted(ROOT.rglob("index.json")):
-        metadata = _object(_read_json(metadata_path), metadata_path.relative_to(ROOT).as_posix())
+    for metadata_path, metadata in indexes.items():
         if "sclerite" not in metadata:
             continue
         rel = metadata_path.parent.relative_to(ROOT).as_posix()

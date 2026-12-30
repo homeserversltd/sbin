@@ -682,16 +682,3 @@ def main_for(verb: str, argv: list[str] | None = None) -> int:
             if receipt["ok"]:
                 receipt.update(ok=False, firstMissingSignal="linker-ledger-write-failed")
     return _emit(receipt, request, secrets)
-
-
-def main(argv=None):
-    import json
-    args = list(argv or [])
-    if args and args != ["--help"]:
-        print(json.dumps(_failure("linker", "linker-verb-unknown"), separators=(",", ":")))
-        return 1
-    print(json.dumps({"ok": True, "firstMissingSignal": "none",
-                      "noun": "linker",
-                      "verbs": ["browse", "delete", "deploy", "hardlink-scan", "mkdir", "rename", "tui"],
-                      "mutationPerformed": False}, separators=(",", ":")))
-    return 0

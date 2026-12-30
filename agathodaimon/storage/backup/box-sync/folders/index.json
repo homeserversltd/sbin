@@ -1,7 +1,6 @@
 {
   "hand": "envelope",
   "children": ["read", "set"],
-  "administrative": true,
   "mutation_allowed": "seat",
   "sclerite": {
     "name": "all",

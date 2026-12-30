@@ -1,7 +1,6 @@
 {
   "children": ["status", "set"],
   "exousia_gate": "stop",
-  "administrative": true,
   "sclerite": {
     "name": "games",
     "features": {
