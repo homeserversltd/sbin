@@ -64,6 +64,10 @@ def select_action(request: Any = None, argv: Any = None, *, envelope: Any = None
     return "status"
 
 
+def requires_exousia(envelope: dict | None, remainder: list[str]) -> bool:
+    return select_action(envelope=envelope, argv=remainder) in {"replace", "rotate"}
+
+
 def _receipt(action: str | None, service: str | None = None) -> dict[str, Any]:
     return {
         "ok": False,

@@ -8,5 +8,10 @@ def help_extra() -> dict | None:
     return {"slot_parameters": parameters} if parameters is not None else None
 
 
+def requires_exousia(envelope: dict | None, remainder: list[str]) -> bool:
+    # The systemd launcher must remain noninteractive.
+    return select_action(envelope=envelope, argv=remainder) != "run"
+
+
 def main(args=None):
     return _main('slot', args)

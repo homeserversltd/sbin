@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
 from typing import Sequence
 
-from agathodaimon._envelope import EnvelopeError, attach, read
+from agathodaimon._envelope import SCHEMA, EnvelopeError, attach, invalid_kernel_fields, read
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import atomic_replace_at
 
@@ -20,6 +21,54 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _NOFOLLOW | _CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | _NOFOLLOW | _CLOEXEC
+_READ_WORDS = ("read", "status", "get")
+_REQUEST_FIELDS = ("passwordless", "op")
+
+
+def _effective_operation(payload: dict, remainder: Sequence[str] = ()) -> str | None:
+    if len(remainder) > 1 or (remainder and remainder[0] not in _READ_WORDS):
+        return None
+    if "passwordless" in payload:
+        if not remainder and "op" not in payload and type(payload["passwordless"]) is bool:
+            return "set"
+        return None
+    op = payload.get("op", remainder[0] if remainder else None)
+    return op if op in _READ_WORDS else None
+
+
+def requires_exousia(envelope: dict | None, remainder: list[str]) -> bool:
+    if envelope is None:
+        return _effective_operation({}, remainder) not in _READ_WORDS
+    if not isinstance(envelope, dict):
+        return True
+    payload = envelope
+    if "schema" in envelope:
+        if envelope["schema"] != SCHEMA or invalid_kernel_fields(envelope):
+            return True
+        payload = envelope.get("payload")
+    elif "payload" in envelope:
+        return True
+    if not isinstance(payload, dict) or _effective_operation(payload, remainder) not in _READ_WORDS:
+        return True
+
+    # Hints cannot establish a read. They can only invalidate the exemption
+    # when they disagree with the operation the stop actually understands.
+    containers = (payload,) if envelope is payload else (payload, envelope)
+    for container in containers:
+        for hint in (container, container.get("metadata", {})):
+            if not isinstance(hint, dict) or "passwordless" in hint or "args" in hint:
+                return True
+            if any(hint[key] not in _READ_WORDS
+                   for key in ("op", "action", "operation", "verb") if key in hint):
+                return True
+    if "transition" in envelope:
+        transition = envelope["transition"]
+        if not isinstance(transition, str):
+            return True
+        parts = [part for part in re.split(r"[./:]", transition) if part]
+        if not parts or parts[-1] not in (*_READ_WORDS, "sudo-passwordless", "appliance-sudo-passwordless"):
+            return True
+    return False
 
 
 class _VisudoRefused(Exception):
@@ -258,7 +307,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     request = None
     request_valid = True
     try:
-        request = read(known_fields=("passwordless", "op"))
+        request = read(known_fields=_REQUEST_FIELDS)
     except (EnvelopeError, OSError, UnicodeError, ValueError):
         request_valid = False
 
@@ -282,14 +331,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     payload = request.payload
-    if "op" in payload:
-        if payload.get("op") != "read" or "passwordless" in payload:
-            return _failure("payload-invalid", request, None, False)
+    operation = _effective_operation(payload)
+    if operation == "read":
         return _read_only(request)
-    value = payload.get("passwordless")
-    if "passwordless" not in payload or type(value) is not bool:
-        return _failure("payload-invalid", request, None, False)
-    return _converge(value, request)
+    if operation == "set":
+        return _converge(payload["passwordless"], request)
+    return _failure("payload-invalid", request, None, False)
 
 
 if __name__ == "__main__":

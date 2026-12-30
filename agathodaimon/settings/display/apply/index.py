@@ -5,6 +5,9 @@ from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon.settings.display import backends, _acts as display
 
 
+def startup_apply_allowed() -> bool:
+    return display.startup_apply_allowed()
+
 
 def main(argv=None):
     try:

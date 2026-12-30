@@ -1103,71 +1103,25 @@ def _stdin_required_signal(args: list[str]) -> str | None:
     return None
 
 
-def _envelope_operation(envelope: dict | None, remainder: list[str]) -> str | None:
-    if remainder:
-        if remainder[0] == "whitelist" and len(remainder) > 1:
-            return f"whitelist {remainder[1]}"
-        if remainder[0] in {"resolver", "device-name", "alias"} and len(remainder) > 1:
-            return remainder[1].lower()
-        return remainder[0].lower()
-    if not isinstance(envelope, dict):
-        return None
-    payload = envelope.get("payload")
-    containers = [payload, envelope]
-    for container in containers:
-        if not isinstance(container, dict):
-            continue
-        metadata = container.get("metadata")
-        if isinstance(metadata, dict):
-            containers.append(metadata)
-        for key in ("action", "op", "operation", "verb"):
-            value = container.get(key)
-            if isinstance(value, str) and value:
-                return value.lower()
-    transition = envelope.get("transition")
-    if isinstance(transition, str) and transition:
-        parts = [part for part in re.split(r"[./:]", transition) if part]
-        if parts:
-            return parts[-1].lower()
-    return None
-
-
-def _display_startup_reapplication_without_pin(
-    target: str, remainder: list[str], envelope: dict | None,
+def _requires_exousia(
+    path: Path, remainder: list[str], envelope: dict | None,
+    startup_unenveloped: bool,
 ) -> bool:
-    flat_apply = target == "settings/display" and remainder == ["apply"]
-    split_apply = target == "settings/display/apply" and not remainder
-    if not (flat_apply or split_apply) or envelope is not None:
-        return False
     try:
-        module = _load(ROOT / "settings" / "display" / "_acts.py")
-        allowed = getattr(module, "startup_apply_allowed", None)
-        return bool(callable(allowed) and allowed())
+        declaration = _index(path)
+        if "exousia_gate" not in declaration:
+            return _boolean_word(_intent_seat(path), "exousia") is not False
+        gate = declaration["exousia_gate"]
+        if gate == "startup_unenveloped":
+            startup_envelope = None if startup_unenveloped else envelope
+            if startup_envelope is None and not remainder:
+                fn = getattr(_load(path / "index.py"), "startup_apply_allowed", None)
+                return not (callable(fn) and bool(fn()))
+        elif gate == "stop":
+            fn = getattr(_load(path / "index.py"), "requires_exousia", None)
+            return not (callable(fn) and fn(envelope, remainder) is False)
     except Exception:
-        return False
-
-
-def _admin_mutation_request(target: str, remainder: list[str], envelope: dict | None) -> bool:
-    if target == "local-ai/slot":
-        # The systemd launcher reads config and must remain noninteractive.
-        # All other actions (including malformed ones) retain the PIN gate.
-        try:
-            module = _load(ROOT / "local-ai" / "slot" / "index.py")
-            return module.select_action(envelope=envelope, argv=remainder) != "run"
-        except Exception:
-            return True
-    if target == "transmission/keys":
-        try:
-            module = _load(ROOT / "transmission" / "keys" / "index.py")
-            action = module.select_action(envelope=envelope, argv=remainder)
-        except Exception:
-            return True
-        return action in {"replace", "rotate"}
-    operation = _envelope_operation(envelope, remainder)
-    if _display_startup_reapplication_without_pin(target, remainder, envelope):
-        return False
-    if target == "appliance/sudo-passwordless":
-        return operation not in {"read", "status", "get"}
+        return True
     return True
 
 
@@ -1189,11 +1143,9 @@ def _verify_administrative_pin(pin: object) -> bool:
     if not isinstance(pin, str):
         return False
     try:
-        module = _load(ROOT / "lib" / "sacred_credential" / "index.py")
-        verify = getattr(module, "verify_and_derive_caduceus", None)
-        if not callable(verify):
-            return False
-        derived = verify(pin)
+        from agathodaimon.lib.sacred_credential.index import verify_and_derive_caduceus
+
+        derived = verify_and_derive_caduceus(pin)
         close = getattr(derived, "close", None)
         if callable(close):
             close()
@@ -1219,14 +1171,7 @@ def _administrative_pin_admits(
 ) -> bool:
     if not pin_required or caduceus_root or target is None:
         return True
-    startup_envelope = None if startup_unenveloped else envelope
-    if _display_startup_reapplication_without_pin(target, remainder, startup_envelope):
-        return True
-    if target in {"local-ai/slot", "transmission/keys",
-                  "appliance/sudo-passwordless"}:
-        if not _admin_mutation_request(target, remainder, envelope):
-            return True
-    if _boolean_word(_intent_seat(ROOT / target), "exousia") is False:
+    if not _requires_exousia(ROOT / target, remainder, envelope, startup_unenveloped):
         return True
     if pin_required == "permission-denied":
         _front_answer("exousia-root-or-caduceus-required", "administrative-pin", ROOT / target,
@@ -1797,9 +1742,8 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             if cli_target is None:
                 _front_answer("invalid-stream-path", "stream-path")
                 return 2
-            # A stream is not inspected here, so it cannot prove the absence
-            # of input required for the display startup exception.
-            gate_envelope = {} if cli_target == "settings/display/apply" else None
+            # An unread stream cannot prove the absence of input.
+            gate_envelope = {}
             if not _required_payload_admits(stream_target, gate_envelope):
                 return 2
             if not _administrative_pin_admits(

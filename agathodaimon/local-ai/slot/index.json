@@ -1,6 +1,7 @@
 {
   "children": [],
   "help_extra": true,
+  "exousia_gate": "stop",
   "sclerite": {
     "name": "local-ai",
     "features": {

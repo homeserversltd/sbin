@@ -1,5 +1,6 @@
 {
   "hand": "envelope",
+  "exousia_gate": "startup_unenveloped",
   "children": [],
   "mutation_allowed": "seat",
   "sclerite": {
