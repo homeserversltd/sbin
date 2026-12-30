@@ -1,4 +1,4 @@
-"""Local AI slot staff door."""
+"""Legacy alias to local AI slot apply and run."""
 from agathodaimon.lib.local_ai import main as _main, slot_action as select_action
 from agathodaimon.lib.local_ai import slot_parameter_help
 

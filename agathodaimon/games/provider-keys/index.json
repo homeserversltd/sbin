@@ -1,5 +1,7 @@
 {
-  "children": [],
+  "children": ["status", "set"],
+  "exousia_gate": "stop",
+  "administrative": true,
   "sclerite": {
     "name": "games",
     "features": {
@@ -11,7 +13,7 @@
           "/api/v1/gaming/provider-keys"
         ],
         "administrative": {
-          "band": false,
+          "band": true,
           "verbs": [],
           "routes": []
         }

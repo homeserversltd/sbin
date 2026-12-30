@@ -1,7 +1,6 @@
 {
   "children": [
     "harmonia-pending-interactables",
-    "harmonia-press",
     "harmonia-update-engine",
     "journal-vacuum",
     "power",

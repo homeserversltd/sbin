@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 from importlib import import_module
-from io import StringIO
 from pathlib import Path
 from typing import Sequence
 
@@ -18,6 +17,8 @@ if __name__ == "__main__" and not __package__:
     os.chdir(shelf.parent)
     os.execv(sys.executable, [sys.executable, "-E", "-s", "-B", "-m",
                              "agathodaimon.settings.default-apps.desktop-cache.index", *sys.argv[1:]])
+
+from agathodaimon import _envelope
 
 _cache = import_module("agathodaimon.settings.default-apps._cache")
 DOMAINS = _cache.DOMAINS
@@ -43,12 +44,16 @@ def _emit(call) -> int:
     return 0 if value.get("ok") else 1
 
 
+def _arguments_invalid() -> int:
+    print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-settings-default-apps-desktop-cache-arguments-invalid",
+                      "mutationPerformed": False}))
+    return 2
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agathodaimon-desktop-cache")
-    sub = parser.add_subparsers(dest="command", required=True)
-    refresh_parser = sub.add_parser("refresh")
-    refresh_parser.add_argument("--user", default="owner")
-    refresh_parser.add_argument(
+    parser.add_argument("--user", default="owner")
+    parser.add_argument(
         "--domain",
         action="append",
         required=True,
@@ -56,34 +61,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="DOMAIN[:optional]",
         help=f"repeatable; one of {', '.join(DOMAINS)}; append :optional when absence is allowed",
     )
-    # Keep the front door's transition retry (including argparse help) without argv.
-    argument_sets = [argv]
-    if argv == [] and isinstance(sys.stdin, StringIO):
-        from agathodaimon._envelope import SCHEMA as STAFF_SCHEMA
-
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments in (["--help"], ["-h"], ["refresh", "--help"], ["refresh", "-h"]):
+        parser.print_help()
+        return 0
+    try:
+        request = _envelope.read(known_fields=("user", "domain", "args"), quiet_on_tty=True)
+    except _envelope.EnvelopeError as error:
+        cause = error.__cause__
+        if not isinstance(cause, json.JSONDecodeError) or cause.doc.strip():
+            return _arguments_invalid()
+        request = None
+    payload = request.payload if request else {}
+    if "user" in payload or "domain" in payload:
+        user, domains = payload.get("user", "owner"), payload.get("domain")
+        if isinstance(domains, str):
+            domains = [domains]
+        if (not isinstance(user, str) or not user or not isinstance(domains, list)
+                or not domains or not all(isinstance(domain, str) for domain in domains)):
+            return _arguments_invalid()
         try:
-            request = json.loads(sys.stdin.getvalue())
-        except (ValueError, RecursionError):
-            request = None
-        if isinstance(request, dict) and request.get("schema") == STAFF_SCHEMA:
-            transition, payload = request.get("transition"), request.get("payload")
-            supplied = payload.get("args") if isinstance(payload, dict) else None
-            explicit_args = isinstance(supplied, list) and all(isinstance(arg, str) for arg in supplied)
-            if isinstance(transition, str) and not explicit_args:
-                argument_sets.append([transition.rstrip("/").rsplit("/", 1)[-1]])
-    for arguments in argument_sets:
-        try:
-            args = parser.parse_args(arguments)
-            break
-        except SystemExit as exc:
-            if exc.code == 0:
-                return 0
-            if exc.code != 2:
-                raise
-    else:
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-settings-default-apps-desktop-cache-arguments-invalid",
-                          "mutationPerformed": False}))
-        return 2
+            declarations = [_domain(domain) for domain in domains]
+        except argparse.ArgumentTypeError:
+            return _arguments_invalid()
+        return _emit(lambda: refresh(user, declarations))
+    arguments = payload.get("args", arguments)
+    if not isinstance(arguments, list) or not all(isinstance(arg, str) for arg in arguments):
+        return _arguments_invalid()
+    if arguments[:1] == ["refresh"]:
+        arguments = arguments[1:]
+    try:
+        args = parser.parse_args(arguments)
+    except SystemExit as exc:
+        return 0 if exc.code == 0 else _arguments_invalid()
     return _emit(lambda: refresh(args.user, args.domain))
 
 

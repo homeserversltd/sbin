@@ -1948,20 +1948,37 @@ def main(verb: str, args=None) -> int:
     action = verb
     name = None
     try:
-        if verb == "slot":
-            arguments, request = _request(arguments)
+        if verb in ("slot", "slot/apply", "slot/run"):
+            if verb == "slot":
+                arguments, request = _request(arguments)
+            else:
+                request = _optional_request("slot")
+                supplied = request.payload.get("slot") if request else None
+                arguments = [verb.rsplit("/", 1)[-1], supplied] if not arguments else []
             if len(arguments) != 2 or arguments[0] not in {"apply", "run"}:
                 raise LocalAIError("local-ai-slot-arguments-invalid")
             action, name = arguments
+            if not isinstance(name, str):
+                raise LocalAIError("local-ai-slot-arguments-invalid")
+            if name not in _seat_spec()["roles"]:
+                raise LocalAIError("local-ai-slot-unknown")
             local = _config()
             _slot(local, name)
             attempted = action == "apply"
             reply = apply(local, name) if action == "apply" else run(local, name)
         elif verb == "edition":
-            if len(arguments) != 2 or arguments[0] != "check" or arguments[1] not in {"memory", "none"}:
+            request = _optional_request("target", "args")
+            payload = request.payload if request else {}
+            if "target" in payload:
+                arguments = [payload["target"]]
+            elif "args" in payload:
+                arguments = payload["args"]
+            if isinstance(arguments, list) and arguments[:1] == ["check"]:
+                arguments = arguments[1:] if len(arguments) == 2 else []
+            if not isinstance(arguments, list) or len(arguments) != 1 or arguments[0] not in ("memory", "none"):
                 raise LocalAIError("local-ai-edition-arguments-invalid")
-            request = _optional_request()
-            reply = edition_check({} if arguments[1] == "none" else _config(), arguments[1])
+            target = arguments[0]
+            reply = edition_check({} if target == "none" else _config(), target)
         else:
             if arguments:
                 raise LocalAIError("local-ai-read-arguments-invalid")

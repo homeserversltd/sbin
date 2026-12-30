@@ -1,4 +1,4 @@
 {
-  "children": ["post", "act"],
+  "children": ["post"],
   "sclerite": {"name": "all", "features": {}}
 }

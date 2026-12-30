@@ -1,0 +1,5 @@
+{
+  "hand": "envelope",
+  "children": [],
+  "sclerite": {"name": "local-ai", "features": {"local-ai": {"band": true, "verbs": [], "routes": [], "administrative": {"band": true, "verbs": [], "routes": []}}}}
+}

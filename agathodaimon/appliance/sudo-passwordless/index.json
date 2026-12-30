@@ -1,7 +1,7 @@
 {
   "hand": "envelope",
   "exousia_gate": "stop",
-  "children": [],
+  "children": ["read", "set"],
   "sclerite": {
     "name": "all",
     "features": {

@@ -7,7 +7,16 @@
       "all": {
         "band": true,
         "verbs": [],
-        "routes": []
+        "routes": [
+          "/api/v1/interactables/:id/unsilence"
+        ],
+        "administrative": {
+          "band": false,
+          "verbs": [],
+          "routes": [
+            "POST /api/v1/interactables/{id}/unsilence"
+          ]
+        }
       }
     }
   }

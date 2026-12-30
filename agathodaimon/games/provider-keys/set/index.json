@@ -1,0 +1,15 @@
+{
+  "hand": "envelope",
+  "children": [],
+  "sclerite": {
+    "name": "games",
+    "features": {
+      "games": {
+        "band": true,
+        "verbs": [],
+        "routes": [],
+        "administrative": {"band": true, "verbs": [], "routes": []}
+      }
+    }
+  }
+}

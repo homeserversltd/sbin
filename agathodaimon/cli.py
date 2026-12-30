@@ -1851,8 +1851,13 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
         return 2
     if declared_children and has_index and not remainder and (not isinstance(sys.stdin, _EnvelopeStdin) or not sys.stdin.getvalue()):
         print(json.dumps({"noun":" ".join(path.relative_to(ROOT).parts),"verbs":children},indent=2)); return 0
+    # model-slot@.service supplies the slot as a single positional word.
+    slot_word = (remainder[0] if cli_target == "local-ai/slot/run" and len(remainder) == 1
+                 and not remainder[0].startswith("-") else None)
+    if slot_word is not None:
+        remainder = []
     # Choose the existing launch form before wrapping a legacy object.
-    hand_form = (chord or (bool(remainder) and remainder[0].startswith("--"))
+    hand_form = (chord or slot_word is not None or (bool(remainder) and remainder[0].startswith("--"))
                  or (not remainder and (envelope is None or "schema" in envelope)))
     if envelope is not None:
         try:
@@ -1899,7 +1904,8 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
             if payload["dry-run"] is True and options["dry-run"] is False:
                 _front_answer("agathodaimon-dry-run-conflict", "dry-run", path)
                 return 2
-        envelope["payload"] = {**(payload or {}), **options}
+        positional = {"slot": slot_word} if slot_word is not None else {}
+        envelope["payload"] = {**positional, **(payload or {}), **options}
         target = path if chord else path / "index.py"
         if not _dry_run_admits(target, envelope, remainder or None, hand_options=True):
             return 2

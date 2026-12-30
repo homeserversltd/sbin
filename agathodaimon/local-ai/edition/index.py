@@ -1,4 +1,4 @@
-"""Local AI edition eligibility staff door."""
+"""Check eligibility for the requested local AI edition."""
 from agathodaimon.lib.local_ai import main as _main
 
 
