@@ -4,10 +4,8 @@ from __future__ import annotations
 import configparser
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
-from agathodaimon._nidus.run import run as nidus_run
 
 def _read(path: str) -> str:
     try:
@@ -31,14 +29,6 @@ def _json(path: str) -> dict[str, Any]:
     except (json.JSONDecodeError, TypeError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def _command(*args: str) -> str:
-    try:
-        result = nidus_run(args, timeout=3)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    return result.stdout.strip()
 
 
 def _bool(value: Any) -> bool:

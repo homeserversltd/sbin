@@ -5,13 +5,11 @@ import configparser
 import json
 import math
 import os
-import subprocess
 import threading
 import uuid
 from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Callable
-from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._caduceus_socket import open_local_caduceus_connection, request_local_caduceus
 from ._common_manager import add_manager_row
 from ._common_requests import (
@@ -20,9 +18,7 @@ from ._common_requests import (
     _local_url_override,
     _local_connection,
     _local_request,
-    _staff_envelope,
     _HTTPRefusal,
-    _request,
     _direct_request,
     _read_gate_status,
     _DOOR_LIST,
@@ -40,7 +36,6 @@ from ._common_values import (
     _read,
     _ini,
     _json,
-    _command,
     _bool,
     _number,
     _SWAY_ONLY_SIGNALS,

@@ -365,7 +365,7 @@ class UpdatesStatus:
         self.render_update_buttons()
         self.show_update_message("Checking for updates…")
 
-        _background(self.GLib, lambda: _attended_request(CHECK_DOOR, {}, lambda: self.prompt_pin(partial(self.check_is_current, sequence)), flat=True), partial(self.finish_check, button, had_focus, sequence))
+        _background(self.GLib, lambda: _attended_request(CHECK_DOOR, {}, lambda: self.prompt_pin(partial(self.check_is_current, sequence))), partial(self.finish_check, button, had_focus, sequence))
 
     def check_is_current(self, sequence) -> bool:
         return self.state.alive and sequence == self.state.check_sequence

@@ -173,7 +173,7 @@ class UpdatesHistory:
         self.schedule_feedback.set_text("Saving schedule…")
         self.render_schedule()
         _background(self.GLib, lambda: _attended_request(SCHEDULE_DOOR, {"calendar": calendar},
-                                                    lambda: self.prompt_pin(partial(self.schedule_is_current, generation)), flat=True), partial(self.finish_schedule_save, calendar, generation))
+                                                    lambda: self.prompt_pin(partial(self.schedule_is_current, generation))), partial(self.finish_schedule_save, calendar, generation))
 
     def schedule_is_current(self, generation) -> bool:
         return self.state.alive and generation == self.reads["schedule"]

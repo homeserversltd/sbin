@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 from ._attendance import GATE, PIN_REFUSALS
-from ._common import _read_gate_status, _receipt_ok, _refusal_signal, _request, _settings_request
+from ._common import _direct_request, _read_gate_status, _receipt_ok, _refusal_signal, _settings_request
 from ._harmonia_updates_format import _receipt_error
 
 PLUG = {
@@ -51,8 +51,7 @@ def _matches_read_schema(receipt: Any, former: str, path: str) -> bool:
 
 
 def _attended_request(path: str, payload: dict[str, Any] | None,
-                      prompt: Callable[[], str | None], *, precheck: bool = False,
-                      flat: bool = False) -> dict[str, Any]:
+                      prompt: Callable[[], str | None], *, precheck: bool = False) -> dict[str, Any]:
     if precheck:
         gate = _read_gate_status()
         pin_state = gate.get("pin")
@@ -61,8 +60,7 @@ def _attended_request(path: str, payload: dict[str, Any] | None,
         if pin_state["pin_required"] and not GATE.attendance:
             GATE.ask(prompt)
     def post() -> dict[str, Any]:
-        return _settings_request(path, payload if payload is not None else {}) if flat else _request(
-            path, "POST", payload, headers=GATE.headers())
+        return _settings_request(path, payload if payload is not None else {})
 
     receipt = post()
     if not _receipt_ok(receipt) and _refusal_signal(receipt) in PIN_REFUSALS:
@@ -72,17 +70,17 @@ def _attended_request(path: str, payload: dict[str, Any] | None,
 
 
 def _read_door(path: str) -> dict[str, Any]:
-    return _request(path) if path == TIMER_DOOR else _settings_request(path, {})
+    return _direct_request(TIMER_DOOR, method="GET") if path == TIMER_DOOR else _settings_request(path, {})
 
 
 def _update_now(prompt: Callable[[], str | None]) -> dict[str, Any]:
-    return _attended_request(UPDATE_DOOR, {}, prompt, flat=True)
+    return _attended_request(UPDATE_DOOR, {}, prompt)
 
 
 def _interactable_action(action: str, identifier: str, prompt: Callable[[], str | None]) -> dict[str, Any]:
     path = {"run": INTERACTABLE_RUN_DOOR, "silence": INTERACTABLE_SILENCE_DOOR,
             "unsilence": INTERACTABLE_UNSILENCE_DOOR}[action]
-    return _attended_request(path, {"id": identifier}, prompt, precheck=True, flat=True)
+    return _attended_request(path, {"id": identifier}, prompt, precheck=True)
 
 
 def _toggle_timer(payload: dict[str, Any] | None, prompt: Callable[[], str | None]) -> dict[str, Any]:
@@ -101,7 +99,7 @@ def _read_safe_modules() -> set[str]:
 
 def _set_safe_mode(identifier: str, safe: bool, prompt: Callable[[], str | None]) -> dict[str, Any]:
     payload = {"module": identifier, "mode": "safe" if safe else "developer"}
-    return _attended_request(MODULE_MODE_DOOR, payload, prompt, flat=True)
+    return _attended_request(MODULE_MODE_DOOR, payload, prompt)
 
 
 def _is_core_module(item: dict[str, Any], safe_modules: set[str] | None) -> bool:
@@ -112,7 +110,7 @@ def _is_core_module(item: dict[str, Any], safe_modules: set[str] | None) -> bool
 
 def _toggle_module(identifier: str, payload: dict[str, Any], prompt: Callable[[], str | None]) -> dict[str, Any]:
     body = {"id": identifier, "state": "on" if payload["enabled"] else "off"}
-    return _attended_request(MODULE_TOGGLE_DOOR, body, prompt, flat=True)
+    return _attended_request(MODULE_TOGGLE_DOOR, body, prompt)
 
 
 def _has_history(receipt: Any) -> bool:

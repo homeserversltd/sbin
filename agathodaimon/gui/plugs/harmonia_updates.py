@@ -10,7 +10,7 @@ from typing import Any, Callable
 from .notifications import _profile
 from ._attendance import GATE, PIN_REFUSALS
 from ._common import (
-    _HTTPRefusal, _background, _direct_request, _read_gate_status, _receipt_ok, _refusal_signal, _request,
+    _HTTPRefusal, _background, _direct_request, _read_gate_status, _receipt_ok, _refusal_signal,
     _settings_request,
 )
 from ._harmonia_updates_doors import (
