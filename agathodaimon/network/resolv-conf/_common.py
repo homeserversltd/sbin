@@ -109,8 +109,8 @@ def _act(converge, answer):
         before, info = _read(dir_fd)
         immutable = _attributes(path, info)
         answer["immutable"] = immutable
-        answer["observed"] = [{"phase": "before", "canonical": before == _CANONICAL,
-                               "immutable": immutable}]
+        answer["observed"] = {"before": {"canonical": before == _CANONICAL,
+                                         "immutable": immutable}}
         if _current(before, immutable):
             return "none"
         if not converge:
@@ -132,8 +132,8 @@ def _act(converge, answer):
             signal = "resolv-conf-readback-mismatch"
             data, after_info = _read(dir_fd)
             sealed = _attributes(path, after_info)
-            answer["observed"].append({"phase": "readback", "canonical": data == _CANONICAL,
-                                       "immutable": sealed})
+            answer["observed"]["readback"] = {"canonical": data == _CANONICAL,
+                                              "immutable": sealed}
             if not _current(data, sealed):
                 raise ResolverFailure(signal)
         except Exception:
@@ -151,7 +151,7 @@ def _act(converge, answer):
 def main_for(*, converge):
     request = None
     answer = {"changed": False, "mutationPerformed": False, "observed": None,
-              "could_change_to": ["sealed HomeServer loopback resolver"],
+              "could_change_to": {"target": "sealed HomeServer loopback resolver"},
               "attempt": {"attempted": False, "steps": []}}
     try:
         request = _envelope.read_fields(quiet_on_tty=True)

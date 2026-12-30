@@ -192,7 +192,7 @@ def _act(name, converge, answer):
     if not converge:
         status = _post(_STATUS, {"id": routine_id}, "pid2-status-failed")
         current = _compare(status, routine_id, stages, "pid2-status-failed")
-        answer["observed"] = [{"routine_id": routine_id, "current": current}]
+        answer["observed"] = {"routine_id": routine_id, "current": current}
         return "none" if current else "pid2-routine-drifted"
 
     answer["attempt"].update(attempted=True, step=_ENABLE)
@@ -206,14 +206,14 @@ def _act(name, converge, answer):
         return "pid2-readback-mismatch"
     answer["readback"] = readback
     current = _compare(readback, routine_id, stages, "pid2-readback-mismatch")
-    answer["observed"] = [{"routine_id": routine_id, "current": current}]
+    answer["observed"] = {"routine_id": routine_id, "current": current}
     return "none" if current else "pid2-readback-mismatch"
 
 
 def main_for(*, converge):
     request = None
     answer = {"changed": False, "mutationPerformed": False, "observed": None,
-              "could_change_to": ["enabled declared routine"], "attempt": {"attempted": False}}
+              "could_change_to": {"target": "enabled declared routine"}, "attempt": {"attempted": False}}
     try:
         request = _envelope.read_fields("routine_name", quiet_on_tty=True)
         signal = _act(request.payload.get("routine_name"), converge, answer)
