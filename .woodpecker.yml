@@ -11,9 +11,9 @@ steps:
         python3 agathodaimon/carapace.py --check
         apk add --no-cache git
         mkdir -p dist
-        git archive --format=tar.gz --prefix="sbin-${CI_COMMIT_SHA}/" "$CI_COMMIT_SHA" > dist/sbin-source.tar.gz
-        digest="$(sha256sum dist/sbin-source.tar.gz | cut -d ' ' -f 1)"
-        printf '%s  sbin-source.tar.gz\n' "$digest" > dist/sbin-source.tar.gz.sha256
+        git archive --format=tar.gz --prefix="sbin-$${CI_COMMIT_SHA}/" "$${CI_COMMIT_SHA}" > dist/sbin-source.tar.gz
+        digest="$$(sha256sum dist/sbin-source.tar.gz | cut -d ' ' -f 1)"
+        printf '%s  sbin-source.tar.gz\n' "$${digest}" > dist/sbin-source.tar.gz.sha256
   - name: pool-publish-sbin
     image: python:3.12-alpine
     environment:
@@ -21,15 +21,26 @@ steps:
         from_secret: FORGEJO_TOKEN
       GITHUB_TOKEN:
         from_secret: github_token
+      CI_CONTROL_URL:
+        from_secret: CI_CONTROL_URL
+      CI_FORGE_ORIGIN:
+        from_secret: CI_FORGE_ORIGIN
+      CI_POOL_REPO_URL:
+        from_secret: CI_POOL_REPO_URL
       WUKONG_STAFF_SHA: a185cb4f13a4117857b45898c84d2e45c33825c6
     commands:
       - |
         set -eu
+        : "$${CI_CONTROL_URL:?CI_CONTROL_URL is required}"
+        : "$${CI_FORGE_ORIGIN:?CI_FORGE_ORIGIN is required}"
+        : "$${CI_POOL_REPO_URL:?CI_POOL_REPO_URL is required}"
+        export CI_POOL_REPO_URL
         apk add --no-cache git
-        python3 - <<'PY'
+        python3 - "$${CI_CONTROL_URL%/}/v1/trust/ca-bundle" <<'PY'
+        import sys
         import urllib.request
 
-        with urllib.request.urlopen("http://192.168.123.1:7100/v1/trust/ca-bundle") as response:
+        with urllib.request.urlopen(sys.argv[1]) as response:
             ca_bundle = response.read()
         with open("/tmp/house-ca.pem", "wb") as bundle_file:
             bundle_file.write(ca_bundle)
@@ -38,40 +49,40 @@ steps:
         export SSL_CERT_FILE=/tmp/house-ca.pem
         export GIT_SSL_CAINFO=/tmp/house-ca.pem
         export GIT_CONFIG_COUNT=1
-        export GIT_CONFIG_KEY_0=credential.https://git.home.arpa.helper
+        export GIT_CONFIG_KEY_0="credential.$${CI_FORGE_ORIGIN%/}.helper"
         export GIT_CONFIG_VALUE_0='!f() { if [ "$${1}" = get ]; then printf "username=x-token\npassword=%s\n" "$${FORGEJO_TOKEN}"; fi; }; f'
-        deadline=$(($(date +%s) + $${WUKONG_BOOTSTRAP_BUDGET_SECONDS:-300}))
+        deadline=$$(($$(date +%s) + $${WUKONG_BOOTSTRAP_BUDGET_SECONDS:-300}))
         delay=$${WUKONG_BOOTSTRAP_WAIT_SECONDS:-5}
         while :; do
-          remaining=$((deadline - $(date +%s)))
-          if output=$(timeout "$${remaining}" sh -c '
-            git clone --no-checkout --depth 1 https://git.home.arpa/HOMESERVERSLTD/wukong-staff.git wukong-staff &&
-            git -C wukong-staff fetch --depth 1 origin "$${WUKONG_STAFF_SHA}" &&
-            git -C wukong-staff checkout --detach "$${WUKONG_STAFF_SHA}"
+          remaining=$$((deadline - $$(date +%s)))
+          if output=$$(timeout "$${remaining}" sh -c '
+            git clone --no-checkout --depth 1 "$${CI_POOL_REPO_URL}" .ci-pool &&
+            git -C .ci-pool fetch --depth 1 origin "$${WUKONG_STAFF_SHA}" &&
+            git -C .ci-pool checkout --detach "$${WUKONG_STAFF_SHA}"
           ' 2>&1); then
             break
           else
-            status=$?
+            status=$$?
           fi
-          remaining=$((deadline - $(date +%s)))
+          remaining=$$((deadline - $$(date +%s)))
           if [ "$${remaining}" -le 0 ]; then
             printf '%s\n' "$${output}" >&2
             exit "$${status}"
           fi
-          rm -rf wukong-staff
+          rm -rf .ci-pool
           wait=$${delay}
           if [ "$${wait}" -gt "$${remaining}" ]; then wait=$${remaining}; fi
           sleep "$${wait}"
-          remaining=$((deadline - $(date +%s)))
+          remaining=$$((deadline - $$(date +%s)))
           if [ "$${remaining}" -le 0 ]; then
             printf '%s\n' "$${output}" >&2
             exit "$${status}"
           fi
-          delay=$((delay * 2))
+          delay=$$((delay * 2))
           if [ "$${delay}" -gt 30 ]; then delay=30; fi
         done
-        test "$(git -C wukong-staff rev-parse HEAD)" = "$${WUKONG_STAFF_SHA}"
-        WUKONG_MEMBER_ROOT=$${PWD} exec sh wukong-staff/ci/sbin/pipeline.sh
+        test "$$(git -C .ci-pool rev-parse HEAD)" = "$${WUKONG_STAFF_SHA}"
+        WUKONG_MEMBER_ROOT=$${PWD} exec sh .ci-pool/ci/sbin/pipeline.sh
   - name: ci-outcome-sbin
     image: python:3.12-alpine
     backend_options:
@@ -82,19 +93,23 @@ steps:
         event: push
         branch: main
     environment:
-      KETHER_URL:
-        from_secret: KETHER_URL
+      CI_CONTROL_URL:
+        from_secret: CI_CONTROL_URL
+      CI_OUTCOME_SCHEMA_URL:
+        from_secret: CI_OUTCOME_SCHEMA_URL
+      CI_OUTCOME_SCHEMA_ID:
+        from_secret: CI_OUTCOME_SCHEMA_ID
+      CI_FORGE_ORIGIN:
+        from_secret: CI_FORGE_ORIGIN
       FORGEJO_TOKEN:
         from_secret: FORGEJO_TOKEN
     commands:
       - |
         set -eu
-        KETHER_ENDPOINT="${KETHER_URL:-}"
-        KETHER_ENDPOINT="${KETHER_ENDPOINT%/}"
-        if [ -z "$KETHER_ENDPOINT" ]; then
-          KETHER_ENDPOINT="http://192.168.123.1:7100"
-        fi
-        export KETHER_ENDPOINT
+        : "$${CI_CONTROL_URL:?CI_CONTROL_URL is required}"
+        : "$${CI_OUTCOME_SCHEMA_URL:?CI_OUTCOME_SCHEMA_URL is required}"
+        : "$${CI_OUTCOME_SCHEMA_ID:?CI_OUTCOME_SCHEMA_ID is required}"
+        : "$${CI_FORGE_ORIGIN:?CI_FORGE_ORIGIN is required}"
         python3 - <<'PY'
         import http.client
         import json
@@ -103,11 +118,13 @@ steps:
         import sys
         import tempfile
         import urllib.error
+        import urllib.parse
         import urllib.request
         from datetime import datetime, timezone
 
-        CA_URL = "http://192.168.123.1:7100/v1/trust/ca-bundle"
-        SEAT_URL = "https://git.home.arpa/HOMESERVERSLTD/fulcrum/raw/branch/main/schema/kether.ci_pipeline_outcome.v1.json"
+        CONTROL_URL = os.environ["CI_CONTROL_URL"].rstrip("/")
+        CA_URL = CONTROL_URL + "/v1/trust/ca-bundle"
+        SEAT_URL = os.environ["CI_OUTCOME_SCHEMA_URL"]
         OUTCOME_PATH = "/v1/ci/pipeline-outcome"
 
         class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -118,10 +135,16 @@ steps:
             print(f"ci-outcome-sbin: refusal: {message}", file=sys.stderr)
 
         def load_seat():
+            schema_url = urllib.parse.urlsplit(SEAT_URL)
+            forge_origin = urllib.parse.urlsplit(os.environ["CI_FORGE_ORIGIN"])
+            if (schema_url.scheme != "https" or forge_origin.scheme != "https"
+                    or not schema_url.hostname or schema_url.username is not None
+                    or schema_url.netloc != forge_origin.netloc):
+                raise RuntimeError("schema URL must use the configured HTTPS forge origin")
             token = os.environ.get("FORGEJO_TOKEN", "")
             ca_path = None
             try:
-                with tempfile.NamedTemporaryFile(prefix="kether-ca-", suffix=".pem", delete=False) as ca_file:
+                with tempfile.NamedTemporaryFile(prefix="ci-ca-", suffix=".pem", delete=False) as ca_file:
                     ca_path = ca_file.name
                     ca_request = urllib.request.Request(CA_URL, method="GET")
                     ca_opener = urllib.request.build_opener(NoRedirect())
@@ -156,8 +179,8 @@ steps:
                     except OSError:
                         pass
 
-            if not isinstance(seat, dict) or seat.get("schema") != "kether.ci_pipeline_outcome.v1":
-                raise RuntimeError("seat schema != kether.ci_pipeline_outcome.v1")
+            if not isinstance(seat, dict) or seat.get("schema") != os.environ["CI_OUTCOME_SCHEMA_ID"]:
+                raise RuntimeError("seat schema does not match CI_OUTCOME_SCHEMA_ID")
             report = seat.get("report")
             if not isinstance(report, dict):
                 raise RuntimeError("seat report is invalid")
@@ -210,7 +233,7 @@ steps:
             return payload
 
         def post_outcome(opener, payload):
-            endpoint = os.environ["KETHER_ENDPOINT"].rstrip("/") + OUTCOME_PATH
+            endpoint = CONTROL_URL + OUTCOME_PATH
             request = urllib.request.Request(
                 endpoint,
                 data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
