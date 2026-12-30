@@ -19,7 +19,11 @@ from agathodaimon.hermes.kanban import runner
 
 def main(arguments=None):
     try:
-        request = _envelope.read(known_fields=('board', 'cause', 'dry_run'))
+        request = _envelope.read(known_fields=('board', 'cause', 'dry-run', 'dry_run'))
+        for field in ('dry-run', 'dry_run'):
+            value = request.payload.get(field)
+            if value is not None and not isinstance(value, bool):
+                raise ValueError(f'{field} must be a boolean or null')
         user = os.environ.get('CADUCEUS_HERMES_USER', 'hermes')
         if pwd.getpwuid(os.geteuid()).pw_name == user:
             receipt = runner.run(request.payload)

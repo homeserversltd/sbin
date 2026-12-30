@@ -1,4 +1,5 @@
 {
+  "dry-run": "seat",
   "children": [],
   "mutation_allowed": "seat",
   "hand": "envelope",

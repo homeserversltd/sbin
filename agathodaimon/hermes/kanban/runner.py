@@ -249,7 +249,7 @@ def run(payload, *, locked=False):
     if not home.is_dir() or not (home / 'config.yaml').is_file() or not Path(decision.hermes_cli()).is_file() or not kanban_home.is_dir():
         response.update(ok=False, firstMissingSignal='hermes-kanban-hermes-absent')
         return response
-    dry = payload.get('dry_run') is True
+    dry = payload.get('dry-run') is True or payload.get('dry_run') is True
     board = payload.get('board')
     if board is not None and not _board_available(kanban_home, board):
         response.update(ok=False, firstMissingSignal='hermes-kanban-board-list-failed')

@@ -24,10 +24,11 @@ def resolve_paths(settings, profile, home):
 
 def dispatch(request=None, *, dry_run=False, user_id=None):
     if request is not None:
-        requested_dry = request.payload.get("dry_run", False)
-        if not isinstance(requested_dry, bool):
+        canonical_dry = request.payload.get("dry-run", False)
+        legacy_dry = request.payload.get("dry_run", False)
+        if not isinstance(canonical_dry, bool) or not isinstance(legacy_dry, bool):
             return {"ok": False, "firstMissingSignal": "nap-arguments-invalid"}
-        dry_run = dry_run or requested_dry
+        dry_run = dry_run or canonical_dry is True or legacy_dry is True
         user_id = request.payload.get("user_id", user_id)
     filter_spec = request.payload.get("filter") if request is not None else None
     filter_arg = ""
@@ -98,7 +99,7 @@ def main(args=None):
                           "mutationPerformed": False}))
         return 2
     try:
-        request = _optional_request("dry_run", "user_id", "filter")
+        request = _optional_request("dry-run", "dry_run", "user_id", "filter")
     except UnicodeDecodeError:
         raise  # transport failure, as with the former read before parsing
     except ValueError:
