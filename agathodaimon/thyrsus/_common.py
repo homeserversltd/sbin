@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import replace
+from functools import partial
 import http.client
 import json
 import os
@@ -21,7 +22,9 @@ import time
 import tomllib
 from types import SimpleNamespace
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import quote
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as HTTPRequest, build_opener
 import uuid
 
 from agathodaimon import _envelope
@@ -35,6 +38,7 @@ from agathodaimon._nidus import run as nidus_run
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 
 FORGE = "git.home.arpa"
+HOMESERVER_ENSURE_CARTRIDGE = "http://home.arpa:3014/api/v1/woodpecker/ensure-cartridge"
 SERVICE = "forgejo_token"
 VAULT_TOKEN = "/vault/.keys/" + SERVICE + ".key"
 ROOT_TOKEN = "/etc/default/forgejo"
@@ -675,6 +679,48 @@ def _prepare_tab(seed, directory, tab_id, display, owner, account):
     return head
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _ensure_cartridge_on_homeserver(tab_id, forge_id):
+    invalid = {"ok": False, "firstMissingSignal": "woodpecker-homeserver-invalid-reply"}
+    request = HTTPRequest(
+        HOMESERVER_ENSURE_CARTRIDGE,
+        data=json.dumps({"id": tab_id, "forge_remote_id": forge_id}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    opener = build_opener(ProxyHandler({}), _NoRedirect())
+    try:
+        try:
+            response = opener.open(request, timeout=20)
+        except HTTPError as error:
+            response = error
+        with response:
+            status = response.getcode()
+            if 300 <= status < 400:
+                return invalid
+            body = response.read(MAX_RESPONSE + 1)
+    except OSError:
+        return {"ok": False, "firstMissingSignal": "woodpecker-homeserver-unreachable"}
+    except http.client.HTTPException:
+        return invalid
+    try:
+        data = json.loads(body) if len(body) <= MAX_RESPONSE else None
+    except (ValueError, RecursionError):
+        return invalid
+    if not isinstance(data, dict) or type(data.get("ok")) is not bool:
+        return invalid
+    signal = data.get("firstMissingSignal")
+    ok = (200 <= status < 300 and data["ok"] is True
+          and data.get("activated") is True and data.get("secret_seeded") is True)
+    if not isinstance(signal, str) or not signal or (not ok and signal == "none"):
+        return invalid
+    return {"ok": ok, "firstMissingSignal": signal}
+
+
 def _new_tab(payload, profile, receipt):
     from agathodaimon.woodpecker import _ci
 
@@ -753,9 +799,15 @@ def _new_tab(payload, profile, receipt):
         "When the first Release is ready, turn on Admin Mode on your HomeServer, press +, choose Add a tab, "
         "under Install a custom tab paste " + receipt["repo_url"] + " into Git repository link, and press Install tab.",
     ]
-    retry_ci = False
+    ensure_ci = None
     if profile in _ci.HOME_SERVER:
-        ci = _ci.ensure_cartridge_for_tab(tab_id, forge_id, profile=profile, expected_owner=owner)
+        ensure_ci = partial(_ci.ensure_cartridge_for_tab, profile=profile, expected_owner=owner)
+    elif profile in _ci.HOME_SI:
+        ensure_ci = _ensure_cartridge_on_homeserver
+
+    retry_ci = False
+    if ensure_ci is not None:
+        ci = ensure_ci(tab_id, forge_id)
         retry_ci = ci["firstMissingSignal"] == "woodpecker-empty-repo-activation-refused"
         receipt.update(ci_activated=ci["ok"], ci_reason="woodpecker-ready-before-push" if ci["ok"] else ci["firstMissingSignal"])
     else:
@@ -765,8 +817,8 @@ def _new_tab(payload, profile, receipt):
 
     _push(repo, "main", profile, owner, repo.name, account=account, source_ref=head, **api_auth)
     receipt["attempt"].append({"step": "push", "ok": True})
-    if retry_ci:
-        ci = _ci.ensure_cartridge_for_tab(tab_id, forge_id, profile=profile, expected_owner=owner)
+    if ensure_ci is not None and retry_ci:
+        ci = ensure_ci(tab_id, forge_id)
         if ci["ok"]:
             try:
                 _ci.redeliver_initial_push(tab_id, owner, forge_id)
