@@ -2,32 +2,16 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 
 _FIELDS = ("action", "packages", "install_recommends", "include_log", "log_lines")
 
 
-def _fields(request):
-    # A declared payload is authoritative; accept the other envelope rooms for
-    # existing staff callers without treating absent or null as a true flag.
-    value = request.value
-    payload = value.get("payload") if request.envelope else value
-    result = {}
-    for container in (value, payload):
-        if not isinstance(container, Mapping):
-            continue
-        for source in (container.get("target"), container.get("flags"), container):
-            if isinstance(source, Mapping):
-                result.update({key: source[key] for key in _FIELDS if key in source})
-    return result
-
-
 def main(mode):
     try:
-        request = read(known_fields=_FIELDS, declared_flags=_FIELDS)
-        payload = _fields(request)
+        request = read(known_fields=_FIELDS)
+        payload = request.payload
         if mode == "simulate":
             from ._apt import simulate
             result = simulate(payload.get("action"), payload.get("packages", []),

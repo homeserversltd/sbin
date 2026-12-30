@@ -63,7 +63,7 @@ def main(argv=None) -> int:
         "published": False, "firstMissingSignal": "none",
     }
     try:
-        request = rt.read_request(known_fields=("provider", "flags"), declared_flags=("vpn",))
+        request = rt.read_request(known_fields=("provider",), declared_flags=("vpn",))
         options, _provider_names = rt.resolve_bound_vpn(request)
         provider = options["provider"]
         if not isinstance(provider, str):

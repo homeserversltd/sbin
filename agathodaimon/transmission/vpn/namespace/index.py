@@ -47,7 +47,7 @@ def main(argv=None) -> int:
     del argv
     request = None
     try:
-        request = rt.read_request(known_fields=("provider", "flags"), declared_flags=("vpn",))
+        request = rt.read_request(known_fields=("provider",), declared_flags=("vpn",))
         result = dispatch(request)
     except Exception as failure:
         result = rt.finish(rt.failure_receipt(failure), request)

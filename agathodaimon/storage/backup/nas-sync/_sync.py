@@ -80,7 +80,7 @@ def dispatch(x):
  return sync(baseline,override,planned)
 def read_envelope():
  try:
-  return _envelope.read(max_input_bytes=MAX_INPUT).value
+  return _envelope.read(max_input_bytes=MAX_INPUT)
  except _envelope.EnvelopeError as e:
   if str(e)=="agathodaimon-envelope-input-too-large":
    raise Refusal("agathodaimon-nas-request-too-large") from e
@@ -120,14 +120,15 @@ def main(argv=None):
  try:
   # Reject extra invocation words; argv never supplies any request data.
   if extra_words: raise Refusal("agathodaimon-nas-cli-arguments-invalid")
-  request=read_envelope(); v=dispatch(request)
+  request=read_envelope(); v=dispatch(request.value)
  except Refusal as e: v=refused("sync",str(e))
  except Exception as e: v=finish(receipt("sync","failed",reason="agathodaimon-nas-unexpected:"+bounded(e)))
- body=request.get("payload") if isinstance(request,dict) else None
- metadata=request.get("metadata") if isinstance(request,dict) else None
- if metadata is None and isinstance(body,dict): metadata=body.get("metadata")
- if isinstance(metadata,dict) and metadata.get("action")=="sync" and metadata.get("dryRun") is not True:
-  record_deed(v,started)
- if isinstance(request,dict): v["envelope"]=request
+ if request is not None:
+  body=request.value.get("payload")
+  metadata=request.value.get("metadata")
+  if metadata is None and isinstance(body,dict): metadata=body.get("metadata")
+  if isinstance(metadata,dict) and metadata.get("action")=="sync" and metadata.get("dryRun") is not True:
+   record_deed(v,started)
+  v=_envelope.attach(v,request)
  print(json.dumps(v,sort_keys=True)); return 0 if v["outcome"]=="ok" else int(v.get("exitCode",1)) or 1
 if __name__=="__main__": raise SystemExit(main())
