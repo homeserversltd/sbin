@@ -269,7 +269,7 @@ def _walk_chord_inner(
         print(json.dumps({"schema": "caduceus.chord.receipt.v1", "ok": False, "routine_id": routine_id,
                           "request": request, "stages": [], "failedStage": None, "firstMissingSignal": reason}))
         return 1
-    if dry_run:
+    if isinstance(payload, dict) and "dry-run" in payload:
         ring_stages = ([{"stage_id": "observe", "snake": ring["observe"]}] if ring is not None else [])
         for stage in ring_stages + serve + rescue + final:
             target = runtime.slash_target(stage["snake"])

@@ -220,9 +220,15 @@ def _help_result(path: Path) -> dict:
                                  for name in fields]}
     if kind == "chord":
         stages = _chord._chord_source(declaration, seat)
-        result["stages"] = [stage.get("stage_id") for name in ("serve", "rescue", "finally")
-                            if isinstance(stages.get(name), list)
-                            for stage in stages[name] if isinstance(stage, dict)]
+        has_ouroboros = isinstance(stages.get("ouroboros"), dict)
+        stage_ids = []
+        for name in ("observe", "serve", "rescue", "reobserve", "finally"):
+            if name in ("observe", "reobserve"):
+                if has_ouroboros:
+                    stage_ids.append(name)
+            elif isinstance(stages.get(name), list):
+                stage_ids.extend(stage.get("stage_id") for stage in stages[name] if isinstance(stage, dict))
+        result["stages"] = stage_ids
         if declaration.get("children"):
             result["children"] = _lit_children(path)
     if seat is not None:
@@ -381,8 +387,13 @@ def _dry_run_admits(path: Path, envelope: dict | None, argv: list[str] | None = 
     stop = path if path.is_dir() else path.parent
     declaration = _index(stop)
     stop_seat = _intent_seat(stop)
-    if (path.is_dir() and _is_chord(stop, declaration, stop_seat) and payload["dry-run"] is True
-            and stop_seat is None):
+    if (path.is_dir() and _is_chord(stop, declaration, stop_seat)
+            and declaration.get("dry-run") is not False
+            and _boolean_word(stop_seat, "dry-run") is not False):
+        if not isinstance(payload["dry-run"], bool):
+            _front_answer("agathodaimon-dry-run-invalid", "dry-run", path,
+                          error="agathodaimon-dry-run-invalid")
+            return False
         return True
     if not _declares_dry_run(stop, declaration):
         signal = "agathodaimon-dry-run-undeclared"
