@@ -54,6 +54,7 @@ class UpdatesViewState:
     agree_sequence: int = 0
     agree_busy: dict[str, Any] = field(default_factory=dict)
     agree_messages: dict[str, Any] = field(default_factory=dict)
+    agree_advance: dict[str, tuple[int, int, float | None]] = field(default_factory=dict)
     history_ready: bool = False
     history_error: str = ''
     history: list[Any] = field(default_factory=list)
