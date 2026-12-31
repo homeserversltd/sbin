@@ -9,6 +9,11 @@ _LEGACY_FIELDS = {
 }
 
 
+def receipt_field_spellings(name):
+    """Return the spellings to consume before forwarding receipt metadata."""
+    return name, _LEGACY_FIELDS[name]
+
+
 def receipt_member(receipt, name, default=None):
     """Select a spelling by presence, before interpreting null or other values."""
     if name in receipt:

@@ -41,7 +41,7 @@ from ._transaction import (
     _live_state,
     _read_images,
 )
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_field_spellings, receipt_signal
 
 def _receipt(action: str, ok: bool, changed: bool, message: str,
              revision: str | None, first_missing_signal: str | None = None, **extra: Any) -> dict[str, Any]:
@@ -54,6 +54,15 @@ def _receipt(action: str, ok: bool, changed: bool, message: str,
         "revision": revision,
         **extra,
     }
+
+
+_TRANSACTION_FIELDS = frozenset({
+    "ok", "changed", "revision", "rollback", *receipt_field_spellings("first_missing_signal"),
+})
+
+
+def _transaction_extra(transaction: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in transaction.items() if key not in _TRANSACTION_FIELDS}
 
 
 def _dhcp_manager(factory: Any) -> Any:
@@ -411,8 +420,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                     pinned={"ip": pinned_ip, "created": created}, mac=mac, way=None,
                                     hostnames=None, enforcement=None,
                                     rollback=transaction.get("rollback", "failed"),
-                                    **{key: value for key, value in transaction.items()
-                                       if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
+                                    **_transaction_extra(transaction))
                 if selected_way == "blocked":
                     final_leases: dict[str, dict[str, str]] = {}
                 else:
@@ -435,8 +443,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                 pinned={"ip": pinned_ip, "created": created}, mac=mac, way=selected_way,
                                 hostnames=selected_names, enforcement=enforcement,
                                 rollback=transaction.get("rollback", "not-needed"),
-                                **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
+                                **_transaction_extra(transaction))
 
             if action == "unregister":
                 if mac not in bound:
@@ -456,8 +463,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                 transaction.get("revision", revision), receipt_signal(transaction),
                                 mac=mac, way=bound[mac]["way"], enforcement=enforcement,
                                 rollback=transaction.get("rollback", "not-needed"),
-                                **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
+                                **_transaction_extra(transaction))
 
             if action == "whitelist-set":
                 if mac not in bound:
@@ -481,8 +487,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                     enforcement=(_enforcement(mac, bound[mac], leases or {})
                                                  if rollback_state == "restored" else None),
                                     rollback=transaction.get("rollback", "failed"),
-                                    **{key: value for key, value in transaction.items()
-                                       if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
+                                    **_transaction_extra(transaction))
                 try:
                     _observed_leases, final_leases = _lease_rows(manager)
                 except FirewallRefused as exc:
@@ -498,8 +503,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                 receipt_signal(transaction), mac=mac, way="allowlist",
                                 hostnames=list(candidate[mac]["hostnames"]), enforcement=enforcement,
                                 rollback=transaction.get("rollback", "not-needed"),
-                                **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
+                                **_transaction_extra(transaction))
 
             if action == "way-set":
                 if mac not in bound:
@@ -526,8 +530,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                     mac=mac, way=actual["way"], hostnames=list(actual["hostnames"]),
                                     enforcement=_enforcement(mac, actual, leases or {}) if restored else None,
                                     rollback=transaction.get("rollback", "failed"),
-                                    **{key: value for key, value in transaction.items()
-                                       if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
+                                    **_transaction_extra(transaction))
                 if requested_way == "blocked":
                     final_leases: dict[str, dict[str, str]] = {}
                 else:
@@ -546,8 +549,7 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                 way=requested_way, hostnames=list(target["hostnames"]),
                                 enforcement=_enforcement(mac, target, final_leases),
                                 rollback=transaction.get("rollback", "not-needed"),
-                                **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
+                                **_transaction_extra(transaction))
             raise FirewallRefused("firewall-action-invalid")
     except Exception as exc:
         if isinstance(exc, FirewallRefused):
