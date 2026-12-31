@@ -10,6 +10,7 @@ from pathlib import Path
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.write import rename
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 ROOT_PREFIX = "/mnt/nas"
 # Caduceus sends this at the top level, not as a hand option.
@@ -18,8 +19,8 @@ _REQUEST_FIELDS = ("metadata",)
 
 def receipt(ok, action, planned=False, mutation=False, commands=None, signal=None, **facts):
     value = {"ok": ok, "action": action,
-             "planned": planned, "mutationPerformed": mutation, "commands": commands or [],
-             "firstMissingSignal": "none" if ok else (signal or "file_ingress.refused")}
+             "planned": planned, "mutation_performed": mutation, "commands": commands or [],
+             "first_missing_signal": nullable_signal("none" if ok else (signal or "file_ingress.refused"))}
     value.update(facts)
     print(json.dumps(value, sort_keys=True))
     return 0 if ok else 1

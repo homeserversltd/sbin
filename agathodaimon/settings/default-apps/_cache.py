@@ -13,6 +13,7 @@ SCHEMA = "caduceus.desktop-cache.v1"
 DOMAINS = ("desktop-entry-database", "kde-kservice", "wofi-drun")
 
 
+from agathodaimon._nidus.receipt_fields import nullable_signal
 class DesktopCacheError(ValueError):
     """A stable desktop-cache refusal."""
 
@@ -29,7 +30,7 @@ def receipt(
         "primitive": primitive,
         "ok": ok,
         "changed": changed,
-        "firstMissingSignal": first_missing_signal,
+        "first_missing_signal": nullable_signal(first_missing_signal),
         **fields,
     }
 
@@ -261,7 +262,7 @@ def refresh(user: str, declarations: Sequence[tuple[str, bool]], *, home=None) -
         "refresh",
         ok=blocker == "none",
         changed=changed,
-        first_missing_signal=blocker,
+        first_missing_signal=nullable_signal(blocker),
         state_schema=SCHEMA,
         user={"name": account.pw_name, "uid": account.pw_uid, "gid": account.pw_gid},
         directories={name: str(path) for name, path in directories.items()},

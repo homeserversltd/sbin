@@ -150,7 +150,7 @@ def _seed_calibre_library(receipt: dict[str, Any], root_fd: int, mountpoint: str
                     except FileExistsError:
                         skip("already-present", present=True)
                         return
-                    receipt["mutationPerformed"] = True
+                    receipt["mutation_performed"] = True
                     os.fsync(books_fd)
         _record(receipt, step, True, path=path, skipped=False, present=True, uid=uid, gid=gid, rc=0)
     except Interrupted:
@@ -299,14 +299,14 @@ def _seed_portal_layout(receipt: dict[str, Any], info: dict[str, Any]) -> None:
                 changed = (opened.st_uid, opened.st_gid) != (owner_entry.pw_uid, group_entry.gr_gid)
                 if changed:
                     if not receipt.get("_seatDetails"):
-                        receipt["mutationPerformed"] = True
+                        receipt["mutation_performed"] = True
                     _seat_change(receipt, active_fd, mountpoint, actual_path,
                                  lambda: os.fchown(active_fd, owner_entry.pw_uid, group_entry.gr_gid))
                 _permission_mount_guard(root_fd, mountpoint, mapper_identity, root_identity)
                 if stat.S_IMODE(os.fstat(current_fd).st_mode) != mode:
                     changed = True
                     if not receipt.get("_seatDetails"):
-                        receipt["mutationPerformed"] = True
+                        receipt["mutation_performed"] = True
                     _seat_change(receipt, active_fd, mountpoint, actual_path,
                                  lambda: os.fchmod(active_fd, mode))
                 _permission_mount_guard(root_fd, mountpoint, mapper_identity, root_identity)

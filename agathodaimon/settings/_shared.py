@@ -20,6 +20,7 @@ from typing import Any, Iterable, Sequence
 
 from agathodaimon.lib.owner_session import OWNER_HOME, OWNER_SESSION_TOOLS, OWNER_USER
 from agathodaimon.lib.sway_bindings import hypr_lua_lines
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 FIELDS: dict[str, tuple[str, ...]] = {
@@ -121,8 +122,8 @@ class ReceiptFailure(ValueError):
         self.mutation_performed = mutation_performed
 
     def reply(self) -> dict[str, Any]:
-        return {"ok": False, "changed": False, "mutationPerformed": self.mutation_performed,
-                "firstMissingSignal": str(self), "receipt": self.receipt}
+        return {"ok": False, "changed": False, "mutation_performed": self.mutation_performed,
+                "first_missing_signal": nullable_signal(str(self)), "receipt": self.receipt}
 
 
 def hypr_json(name: str) -> Any:

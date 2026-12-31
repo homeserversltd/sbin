@@ -8,6 +8,7 @@ import subprocess
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _POSTURES = ("open-home", "armored-wild")
 _FAILURE = {"status": "rebis-status-failed", "toggle": "rebis-transition-failed"}
@@ -27,8 +28,8 @@ def _receipt(attempt, signal="none", *, observed=None, final=None, mutation=Fals
         "could-change": targets,
         "attempt": attempt if isinstance(attempt, dict) else {"action": attempt, "attempted": bool(attempted)},
         "final": final,
-        "firstMissingSignal": signal,
-        "mutationPerformed": mutation,
+        "first_missing_signal": nullable_signal(signal),
+        "mutation_performed": mutation,
     }
 
 

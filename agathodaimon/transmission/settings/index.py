@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from agathodaimon.transmission import runtime as rt
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 _RPC_READY_TIMEOUT = 60
@@ -59,19 +60,19 @@ def dispatch(request: Any) -> dict[str, Any]:
         else:
             result["rescan"] = {"requested": False, "performed": False}
         result["ok"] = True
-        result["firstMissingSignal"] = "none"
+        result["first_missing_signal"] = None
     except Exception as failure:
         if isinstance(failure, rt.TransmissionError):
-            result["firstMissingSignal"] = failure.signal_name
+            result["first_missing_signal"] = nullable_signal(failure.signal_name)
             result["failedRung"] = failure.step
             result["failedCommandError"] = {"signal": failure.signal_name, "step": failure.step}
             if failure.detail:
                 result.update(failure.detail)
         else:
-            result["firstMissingSignal"] = "transmission-settings-failed"
+            result["first_missing_signal"] = "transmission-settings-failed"
             result["failedRung"] = "settings"
             result["failedCommandError"] = {
-                "signal": result["firstMissingSignal"], "step": "settings"}
+                "signal": result["first_missing_signal"], "step": "settings"}
         result["ok"] = False
         rt._stamp(result, "error", {"failedRung": result.get("failedRung")},
                   ["Transmission settings"], "report-settings-failure", {"ok": False})

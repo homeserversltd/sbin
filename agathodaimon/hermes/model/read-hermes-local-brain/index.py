@@ -13,5 +13,5 @@ def main(arguments=None):
         _envelope.read(quiet_on_tty=True)
         receipt.update(_common.read_state(_common.root()))
     except _common.STATE_ERRORS:
-        return emit(dict(receipt, ok=False, firstMissingSignal="hermes-local-brain-read-failed"))
-    return emit(dict(receipt, ok=True, firstMissingSignal="none"))
+        return emit(dict(receipt, ok=False, first_missing_signal="hermes-local-brain-read-failed"))
+    return emit(dict(receipt, ok=True, first_missing_signal=None))

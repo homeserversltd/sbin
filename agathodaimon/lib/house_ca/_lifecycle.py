@@ -29,6 +29,7 @@ from agathodaimon.lib.house_ca._nginx import (
     apply_nginx,
 )
 from agathodaimon.lib.house_ca._trust import _browser_bridge, _trust_store_layout
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_member, receipt_signal
 
 
 def _cert_dir_leaves(directory: Path) -> dict[str, tuple[list[str], list[str]]]:
@@ -168,7 +169,7 @@ def rotate_ca(understood: bool) -> dict[str, Any]:
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         # The ring is committed even when nginx cannot activate it.
         signal = "agathodaimon-house-ca-timeout" if isinstance(error, subprocess.TimeoutExpired) else "agathodaimon-house-ca-refused"
-        return _receipt("rotate_ca", changed=True, ok=False, firstMissingSignal=signal, **fields)
+        return _receipt("rotate_ca", changed=True, ok=False, first_missing_signal=nullable_signal(signal), **fields)
     return _receipt("rotate_ca", changed=True, **fields)
 
 
@@ -198,21 +199,21 @@ def constituent_lock(portal: str, lan_ip: str, aliases: Sequence[str] = (), *, d
             try:
                 row = create_alias(label, "home", manager=manager)
             except Exception as error:
-                row = {"mutationPerformed": False, "first_failing_boundary": str(error)}
+                row = {"mutation_performed": False, "first_failing_boundary": str(error)}
             if not isinstance(row, dict):
-                row = {"mutationPerformed": False, "first_failing_boundary": "dns-alias-result-invalid"}
+                row = {"mutation_performed": False, "first_failing_boundary": "dns-alias-result-invalid"}
             results.append(row)
             if row.get("state") not in ("applied", "noop"):
                 failure = {
                     "ok": False,
-                    "firstMissingSignal": "agathodaimon-constituent-dns-alias-failed",
+                    "first_missing_signal": "agathodaimon-constituent-dns-alias-failed",
                     "first_failing_boundary": row.get("first_failing_boundary", "dns-alias-result-state-invalid"),
                     "failed_name": name,
                 }
                 break
             names_bound.append(name)
     return _receipt(
-        "constituent_lock", changed=any(row.get("mutationPerformed", False) for row in results),
+        "constituent_lock", changed=any(receipt_member(row, "mutation_performed", False) for row in results),
         dry_run=dry_run, portal=portal, aliases=names[1:], lan_ip=ip,
         dns_target="home.arpa", dns_names=dns_names,
         names_bound=names_bound, dns_aliases=results,
@@ -274,17 +275,17 @@ def portal_admit(portal: str, lan_ip: str, upstream: str | None, aliases: Sequen
         locked = constituent_lock(portal, lan_ip, aliases, dry_run=dry_run)
         children.append(locked)
         if not locked.get("ok"):
-            raise RuntimeError(locked["firstMissingSignal"])
+            raise RuntimeError(receipt_signal(locked) or "agathodaimon-portal-child-failed")
         failed = "issue_leaf"
         leaf = issue_leaf(portal, [*aliases, *([tailnet_name] if tailnet_name else [])], [lan_ip], dry_run=dry_run, exact=True)
         children.append(leaf)
         if not leaf.get("ok"):
-            raise RuntimeError(leaf["firstMissingSignal"])
+            raise RuntimeError(receipt_signal(leaf) or "agathodaimon-portal-child-failed")
         failed = "apply_nginx"
         applied = apply_nginx(portal, row.get("upstream"), str(cert_dir() / f"{portal}.pem"), str(cert_dir() / f"{portal}.key.pem"), aliases, tailnet_port=row.get("tailnet_port"), locations=row.get("locations"), dry_run=dry_run, max_body_size=row["max_body_size"], read_timeout=row["read_timeout"], row=row)
         children.append(applied)
         if not applied.get("ok"):
-            raise RuntimeError(applied["firstMissingSignal"])
+            raise RuntimeError(receipt_signal(applied) or "agathodaimon-portal-child-failed")
         failed = "state_commit"
         row.update({"fqdn": portal, "aliases": applied["aliases"], "lan_ip": lan_ip})
         if row.get("upstream") is None:
@@ -309,7 +310,7 @@ def portal_admit(portal: str, lan_ip: str, upstream: str | None, aliases: Sequen
         committed = state_commit(transition, dry_run=dry_run)
         children.append(committed)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        return _receipt("portal_admit", changed=any(child.get("changed", False) for child in children), dry_run=dry_run, ok=False, firstMissingSignal="agathodaimon-portal-child-failed", portal=portal, failed_child=failed, child_signal=str(error), held_generation=_generation(), children=children)
+        return _receipt("portal_admit", changed=any(child.get("changed", False) for child in children), dry_run=dry_run, ok=False, first_missing_signal="agathodaimon-portal-child-failed", portal=portal, failed_child=failed, child_signal=str(error), held_generation=_generation(), children=children)
     generation = committed.get("state_generation", _generation())
     return _receipt("portal_admit", changed=not dry_run, dry_run=dry_run, portal=portal, generation=generation, state_generation=generation, children=children, hestia_seat=applied.get("hestia_seat"), skipped_fields=applied.get("skipped_fields", []), proof="four-child-composition")
 
@@ -420,7 +421,7 @@ def portal_retire(portal: str, owner_mac: str, *, dry_run: bool = False) -> dict
                 _reload_nginx()
             except Exception as rollback:
                 rollback_errors.append(str(rollback))
-        return _receipt("portal_retire", changed=bool(rollback_errors), ok=False, firstMissingSignal="agathodaimon-portal-retire-child-failed", portal=portal, failed_child=failed, child_signal=str(error), rollback_errors=rollback_errors, children=children)
+        return _receipt("portal_retire", changed=bool(rollback_errors), ok=False, first_missing_signal="agathodaimon-portal-retire-child-failed", portal=portal, failed_child=failed, child_signal=str(error), rollback_errors=rollback_errors, children=children)
     return _receipt("portal_retire", changed=True, portal=portal, state_generation=value["generation"], children=children, proof="retirement-committed")
 
 

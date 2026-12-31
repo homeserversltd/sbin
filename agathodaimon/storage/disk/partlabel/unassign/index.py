@@ -8,6 +8,7 @@ from typing import Any
 
 from agathodaimon import _deed, _envelope
 from agathodaimon.storage.nas import labels, runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _ROLES = frozenset({"homeserver-primary-nas", "homeserver-backup-nas"})
 _LABEL = "data"
@@ -90,16 +91,16 @@ def _perform(current):
                 raise runtime.Refusal("agathodaimon-nas-partlabel-readback-mismatch", "partlabel-readback", check.returncode)
             runtime._record(receipt, "partlabel-readback", True, partition=partition, identity=identity, label=_LABEL)
             receipt.update(ok=True, state="partlabel-unassigned", partition=partition,
-                           deviceIdentity=identity, firstMissingSignal="none")
+                           deviceIdentity=identity, first_missing_signal=None)
     except runtime.Refusal as error:
         runtime._attach_failure(receipt, error)
     if attempted and not _deed.send("sbin", "partlabel-unassign", receipt["ok"], target="nas-partition",
                                     duration_ms=int((time.monotonic() - started) * 1000),
-                                    signal=receipt["firstMissingSignal"]):
+                                    signal=receipt["first_missing_signal"]):
         signal = "agathodaimon-nas-deed-log-unavailable"
         receipt["deedLogSignal"] = signal
         if receipt["ok"]:
-            receipt.update(ok=False, firstMissingSignal=signal, failedStep="deed-log",
+            receipt.update(ok=False, first_missing_signal=nullable_signal(signal), failedStep="deed-log",
                            mutationOutcome="completed-deed-unrecorded")
             runtime._record(receipt, "deed-log", False, recorded=False)
     return receipt
@@ -112,7 +113,7 @@ def main(argv=None):
         request = _envelope.read_fields("current_label")
         receipt = _perform(request.payload.get("current_label"))
     except _envelope.EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-request-invalid",
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-request-invalid",
                    "failedStep": "request", "steps": []}
     if request is not None:
         receipt = _envelope.attach(receipt, request)

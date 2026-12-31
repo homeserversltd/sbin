@@ -325,8 +325,8 @@ def _sync():
 
 
 def _arguments_invalid():
-    print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-games-sync-arguments-invalid",
-                      "mutationPerformed": False}))
+    print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-games-sync-arguments-invalid",
+                      "mutation_performed": False}))
     return 2
 
 
@@ -346,7 +346,7 @@ def main(argv=None):
         receipt = _sync()
     except Exception as error:
         # A failure does not tell us whether the sync already changed files.
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-games-sync-failed",
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-games-sync-failed",
                    "exceptionType": type(error).__name__}
     print(json.dumps(receipt, sort_keys=True))
     return 0 if receipt["ok"] else 1

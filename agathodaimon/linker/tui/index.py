@@ -17,7 +17,7 @@ def main(argv=None):
             raise
         print(json.dumps({
             "ok": False,
-            "firstMissingSignal": "agathodaimon-linker-tui-arguments-invalid",
+            "first_missing_signal": "agathodaimon-linker-tui-arguments-invalid",
         }))
         return 2
     LinkerTUI(start_dir=arguments.start_dir).run()

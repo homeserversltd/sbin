@@ -41,15 +41,16 @@ from ._transaction import (
     _live_state,
     _read_images,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 def _receipt(action: str, ok: bool, changed: bool, message: str,
-             revision: str | None, first_missing_signal: str = "none", **extra: Any) -> dict[str, Any]:
+             revision: str | None, first_missing_signal: str | None = None, **extra: Any) -> dict[str, Any]:
     return {
         "action": action,
         "ok": ok,
         "changed": changed,
         "message": message,
-        "firstMissingSignal": first_missing_signal,
+        "first_missing_signal": nullable_signal(first_missing_signal),
         "revision": revision,
         **extra,
     }
@@ -406,12 +407,12 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                 if not transaction["ok"]:
                     return _receipt(action, False, bool(transaction["changed"] or created),
                                     "Firewall registration did not converge.",
-                                    transaction.get("revision", revision), transaction.get("firstMissingSignal", "none"),
+                                    transaction.get("revision", revision), receipt_signal(transaction),
                                     pinned={"ip": pinned_ip, "created": created}, mac=mac, way=None,
                                     hostnames=None, enforcement=None,
                                     rollback=transaction.get("rollback", "failed"),
                                     **{key: value for key, value in transaction.items()
-                                       if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
+                                       if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
                 if selected_way == "blocked":
                     final_leases: dict[str, dict[str, str]] = {}
                 else:
@@ -430,12 +431,12 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                 message = ("Firewall filter takes-hold-on-renewal when the device renews its lease."
                            if pending_message else "Child firewall registration is applied.")
                 return _receipt(action, bool(transaction["ok"]), bool(transaction["changed"] or created), message,
-                                transaction.get("revision", revision), transaction.get("firstMissingSignal", "none"),
+                                transaction.get("revision", revision), receipt_signal(transaction),
                                 pinned={"ip": pinned_ip, "created": created}, mac=mac, way=selected_way,
                                 hostnames=selected_names, enforcement=enforcement,
                                 rollback=transaction.get("rollback", "not-needed"),
                                 **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
+                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
 
             if action == "unregister":
                 if mac not in bound:
@@ -452,11 +453,11 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                 return _receipt(action, bool(transaction["ok"]), bool(transaction["changed"]),
                                 ("Child firewall registration removed; DHCP reservation retained." if transaction["ok"]
                                  else "Child firewall removal did not converge."),
-                                transaction.get("revision", revision), transaction.get("firstMissingSignal", "none"),
+                                transaction.get("revision", revision), receipt_signal(transaction),
                                 mac=mac, way=bound[mac]["way"], enforcement=enforcement,
                                 rollback=transaction.get("rollback", "not-needed"),
                                 **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
+                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
 
             if action == "whitelist-set":
                 if mac not in bound:
@@ -475,13 +476,13 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                     fields = ({"hostnames": list(bound[mac]["hostnames"])} if rollback_state == "restored"
                               else {"attemptedHostnames": list(candidate[mac]["hostnames"])})
                     return _receipt(action, False, bool(transaction["changed"]), "Child whitelist update did not converge.",
-                                    transaction.get("revision", revision), transaction.get("firstMissingSignal", "none"),
+                                    transaction.get("revision", revision), receipt_signal(transaction),
                                     mac=mac, way=bound[mac]["way"], **fields,
                                     enforcement=(_enforcement(mac, bound[mac], leases or {})
                                                  if rollback_state == "restored" else None),
                                     rollback=transaction.get("rollback", "failed"),
                                     **{key: value for key, value in transaction.items()
-                                       if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
+                                       if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
                 try:
                     _observed_leases, final_leases = _lease_rows(manager)
                 except FirewallRefused as exc:
@@ -494,11 +495,11 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                 enforcement = _enforcement(mac, candidate[mac], final_leases)
                 return _receipt(action, bool(transaction["ok"]), bool(transaction["changed"]),
                                 "Child whitelist updated.", transaction.get("revision", revision),
-                                transaction.get("firstMissingSignal", "none"), mac=mac, way="allowlist",
+                                receipt_signal(transaction), mac=mac, way="allowlist",
                                 hostnames=list(candidate[mac]["hostnames"]), enforcement=enforcement,
                                 rollback=transaction.get("rollback", "not-needed"),
                                 **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
+                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
 
             if action == "way-set":
                 if mac not in bound:
@@ -521,12 +522,12 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                     actual = bound[mac] if restored else target
                     return _receipt(action, False, bool(transaction["changed"]),
                                     "Firewall way update did not converge.",
-                                    transaction.get("revision", revision), transaction.get("firstMissingSignal", "none"),
+                                    transaction.get("revision", revision), receipt_signal(transaction),
                                     mac=mac, way=actual["way"], hostnames=list(actual["hostnames"]),
                                     enforcement=_enforcement(mac, actual, leases or {}) if restored else None,
                                     rollback=transaction.get("rollback", "failed"),
                                     **{key: value for key, value in transaction.items()
-                                       if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
+                                       if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
                 if requested_way == "blocked":
                     final_leases: dict[str, dict[str, str]] = {}
                 else:
@@ -541,12 +542,12 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                                         rollback=transaction.get("rollback", "not-needed"))
                 return _receipt(action, bool(transaction["ok"]), bool(transaction["changed"]),
                                 "Child firewall way updated.", transaction.get("revision", revision),
-                                transaction.get("firstMissingSignal", "none"), mac=mac,
+                                receipt_signal(transaction), mac=mac,
                                 way=requested_way, hostnames=list(target["hostnames"]),
                                 enforcement=_enforcement(mac, target, final_leases),
                                 rollback=transaction.get("rollback", "not-needed"),
                                 **{key: value for key, value in transaction.items()
-                                   if key not in {"ok", "changed", "revision", "firstMissingSignal", "rollback"}})
+                                   if key not in {"ok", "changed", "revision", "first_missing_signal", "rollback"}})
             raise FirewallRefused("firewall-action-invalid")
     except Exception as exc:
         if isinstance(exc, FirewallRefused):

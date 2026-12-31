@@ -6,6 +6,7 @@ from pathlib import Path
 
 from agathodaimon._envelope import EnvelopeError, attach, read, redact_text
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 
 class MalformedInput(ValueError):
@@ -109,7 +110,7 @@ def invoke_library(verb, value):
 
 
 def _unprovisioned(result):
-    signal = result.get("firstMissingSignal")
+    signal = receipt_signal(result)
     if result.get("ok") is False and isinstance(signal, str) and signal:
         raise ExousiaUnprovisioned(signal)
 
@@ -134,7 +135,7 @@ def verify():
     _last_request = read(known_fields=("pin",))
     pin = _last_request.payload.get("pin")
     if not isinstance(pin, str) or not pin or len(pin) > 512:
-        return {"ok": False, "verified": False, "firstMissingSignal": "exousia-pin-required"}
+        return {"ok": False, "verified": False, "first_missing_signal": "exousia-pin-required"}
     try:
         verified = verify_caduceus_pin(pin)
     except CaduceusAccessRefused as exc:
@@ -147,8 +148,8 @@ def verify():
             signal = "exousia-pin-not-yet-provisioned"
         elif signal != "agathodaimon-staff-root-required":
             raise
-        return {"ok": False, "verified": False, "firstMissingSignal": signal}
-    return {"ok": True, "verified": verified, "firstMissingSignal": "none"}
+        return {"ok": False, "verified": False, "first_missing_signal": nullable_signal(signal)}
+    return {"ok": True, "verified": verified, "first_missing_signal": None}
 
 
 def execute(action):
@@ -170,14 +171,14 @@ def run(action, argv=None):
             result = verify()
         except Exception as exc:  # noqa: BLE001
             result = {"ok": False, "verified": False,
-                      "firstMissingSignal": "agathodaimon-stop-raised",
+                      "first_missing_signal": "agathodaimon-stop-raised",
                       "exceptionType": type(exc).__name__}
         if _last_request is not None:
             try:
                 result = attach(result, _last_request)
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "verified": False,
-                          "firstMissingSignal": "agathodaimon-stop-raised",
+                          "first_missing_signal": "agathodaimon-stop-raised",
                           "exceptionType": type(exc).__name__}
         print(json.dumps(result, separators=(",", ":")))
         return 0
@@ -191,7 +192,7 @@ def run(action, argv=None):
         print(str(exc), file=sys.stderr)
         return 2
     except ExousiaUnprovisioned as exc:
-        result = {"ok": False, "firstMissingSignal": str(exc)}
+        result = {"ok": False, "first_missing_signal": nullable_signal(str(exc))}
         if _last_request is not None:
             result = attach(result, _last_request)
         print(json.dumps(result, separators=(",", ":")))

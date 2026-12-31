@@ -447,7 +447,7 @@ def screenshot(payload: dict[str, Any]) -> Mapping[str, Any]:
             geometry = _screenshot_area_geometry(slurp, environment)
             if geometry is None:
                 return {
-                    "ok": True, "firstMissingSignal": "none", "mode": mode,
+                    "ok": True, "first_missing_signal": None, "mode": mode,
                     "editor": None, "captured": False, "cancelled": True,
                     "detached": False, "socket_source": socket_source,
                 }
@@ -497,7 +497,7 @@ def screenshot(payload: dict[str, Any]) -> Mapping[str, Any]:
                     ], environment, capture_fd,
                 )
                 return {
-                    "ok": True, "firstMissingSignal": "none", "mode": mode,
+                    "ok": True, "first_missing_signal": None, "mode": mode,
                     "editor": editor_name, "captured": True, "detached": True,
                     "pid": process.pid, "socket_source": socket_source,
                 }
@@ -512,7 +512,7 @@ def screenshot(payload: dict[str, Any]) -> Mapping[str, Any]:
                     waiter_argv, environment, capture_fd, input_bytes=raw_capture,
                 )
                 return {
-                    "ok": True, "firstMissingSignal": "none", "mode": mode,
+                    "ok": True, "first_missing_signal": None, "mode": mode,
                     "editor": editor_name, "captured": True, "detached": True,
                     "pid": process.pid, "socket_source": socket_source,
                 }

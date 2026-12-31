@@ -21,6 +21,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.lib.keyman_export.index import export_credential
 from agathodaimon.storage.backup import _nas_sync_guard as nas
 from agathodaimon.storage.nas import deed
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 HERE = Path(__file__).resolve()
 
@@ -230,7 +231,7 @@ def report_home(result, password, started):
     connection = None
     body = bytearray()
     try:
-        signal = "none" if result["outcome"] == "ok" else result["firstMissingSignal"].split(":", 1)[0]
+        signal = "none" if result["outcome"] == "ok" else (result["first_missing_signal"] or "nas-operation-failed").split(":", 1)[0]
         if signal == "current-boot-kernel-error-names-backing-drive":
             signal = "kernel-error-on-backup-drive"
         if not re.fullmatch(r"[a-z0-9-]{1,40}", signal) or password in signal.encode("ascii"):
@@ -273,7 +274,7 @@ def report_home(result, password, started):
 def pull(metadata):
     started = time.monotonic()
     result = {"ok": False, "converged": False, "outcome": "refused",
-              "planned": False, "firstMissingSignal": "none", "checks": [], "rsyncExitCode": None,
+              "planned": False, "first_missing_signal": None, "checks": [], "rsyncExitCode": None,
               "rsyncStats": None, "maxDelete": None, "homeserver": None}
     lock = None
     username = password = None
@@ -342,7 +343,7 @@ def pull(metadata):
                 raise nas.Refusal("source-shrink-refused:" + ",".join(reasons))
             nas.checked(result["checks"], "shrink-canary")
         if dry_run:
-            result.update(ok=False, outcome="planned", converged=False, firstMissingSignal="planned-only")
+            result.update(ok=False, outcome="planned", converged=False, first_missing_signal="planned-only")
         else:
             attempted = True
             run = run_rsync(host, port, username, password, dest, cap, False)
@@ -353,20 +354,20 @@ def pull(metadata):
             final_files, final_bytes = source_measure(result["rsyncStats"])
             nas.checked(result["checks"], "source-remeasured-after-sync", fileCount=final_files, totalBytes=final_bytes)
             result.update(finalFileCount=final_files, finalTotalBytes=final_bytes)
-            result.update(ok=True, converged=True, outcome="ok", firstMissingSignal="none")
+            result.update(ok=True, converged=True, outcome="ok", first_missing_signal=None)
     except nas.Refusal as error:
-        result.update(outcome="failed" if attempted else "refused", firstMissingSignal=str(error))
+        result.update(outcome="failed" if attempted else "refused", first_missing_signal=nullable_signal(str(error)))
     except Exception:
-        result.update(outcome="failed" if attempted else "refused", firstMissingSignal="mirror-pull-unavailable")
+        result.update(outcome="failed" if attempted else "refused", first_missing_signal="mirror-pull-unavailable")
     finally:
         try:
             if lock is not None:
                 os.close(lock)
             if not result["planned"] and proof_valid:
                 try:
-                    deed_receipt = {**result, "firstMissingSignal": result["firstMissingSignal"].split(":", 1)[0]}
-                    if deed_receipt["firstMissingSignal"] == "current-boot-kernel-error-names-backing-drive":
-                        deed_receipt["firstMissingSignal"] = "kernel-error-on-backup-drive"
+                    deed_receipt = {**result, "first_missing_signal": nullable_signal((result["first_missing_signal"] or "nas-operation-failed").split(":", 1)[0])}
+                    if deed_receipt["first_missing_signal"] == "current-boot-kernel-error-names-backing-drive":
+                        deed_receipt["first_missing_signal"] = "kernel-error-on-backup-drive"
                     counts = ({"file_count": result["finalFileCount"], "total_bytes": result["finalTotalBytes"]}
                               if result["ok"] else None)
                     deed.record("mirror-pull", "nas-sync", deed_receipt, started, counts=counts)
@@ -382,7 +383,7 @@ def pull(metadata):
 def main(argv=None):
     words = sys.argv[1:] if argv is None else list(argv)
     if words:
-        print(json.dumps({"ok": False, "firstMissingSignal": "mirror-arguments-invalid"}, sort_keys=True))
+        print(json.dumps({"ok": False, "first_missing_signal": "mirror-arguments-invalid"}, sort_keys=True))
         return 1
     try:
         request = _envelope.read(max_input_bytes=65536).value
@@ -398,7 +399,7 @@ def main(argv=None):
         if isinstance(error, _envelope.EnvelopeError) and isinstance(error.__cause__, OSError):
             raise error.__cause__  # Transport I/O was never a mirror validation refusal.
         result = {"ok": False, "converged": False, "outcome": "refused",
-                  "planned": False, "firstMissingSignal": "mirror-request-invalid", "checks": [],
+                  "planned": False, "first_missing_signal": "mirror-request-invalid", "checks": [],
                   "rsyncExitCode": None, "rsyncStats": None, "maxDelete": None, "homeserver": None}
     print(json.dumps(result, sort_keys=True))
     return 0 if result["ok"] or result["outcome"] == "planned" else 1

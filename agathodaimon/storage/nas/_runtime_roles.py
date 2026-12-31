@@ -46,6 +46,7 @@ from ._runtime_services import (
     _start_nas_services,
     _stop_service,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 KEYMAN_EXPORTER = "/vault/keyman/keyman"
 
@@ -54,7 +55,7 @@ def _attach_failure(receipt: dict[str, Any], failure: Refusal) -> Refusal:
     if not receipt.get("steps") or receipt["steps"][-1].get("step") != failure.step:
         _record(receipt, failure.step, False, rc=failure.return_code)
     receipt["ok"] = False
-    receipt["firstMissingSignal"] = failure.signal_name
+    receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
     receipt["failedStep"] = _safe_step(failure.step)
     if failure.return_code is not None:
         receipt["returnCode"] = failure.return_code
@@ -77,7 +78,7 @@ def _share_step(receipt: dict[str, Any], role: str, *, exclude_role: bool,
         failed = True
     if (not failed and role == "backup" and isinstance(result, dict)
             and result.get("ok") is False
-            and result.get("firstMissingSignal") == "agathodaimon-drive-shares-smb-conf-unavailable"):
+            and receipt_signal(result) == "agathodaimon-drive-shares-smb-conf-unavailable"):
         receipt["shareStep"] = {
             "ok": True, "role": role, "share": share, "step": step,
             "action": "skipped-no-samba", "served": False, "written": False,
@@ -87,7 +88,7 @@ def _share_step(receipt: dict[str, Any], role: str, *, exclude_role: bool,
         _record(receipt, step, True, served=False, written=False, reloaded=False, skipped="no-samba")
         return
     if not failed and (not isinstance(result, dict) or result.get("ok") is not True):
-        cause = result.get("firstMissingSignal") if isinstance(result, dict) else "rebuild-raised"
+        cause = receipt_signal(result) if isinstance(result, dict) else "rebuild-raised"
         failed = True
     served = written = reloaded = False
     shares = []
@@ -121,7 +122,7 @@ def _share_step(receipt: dict[str, Any], role: str, *, exclude_role: bool,
 
 def _receipt(role: str | None) -> dict[str, Any]:
     return {
-        "ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete",
+        "ok": False, "first_missing_signal": "agathodaimon-nas-not-complete",
         "role": role, "partlabel": None, "partition": None, "mapper": None,
         "mountpoint": None, "steps": [], "unitsStarted": [], "unitStatesBefore": {},
         "services": [], "servicesStarted": [], "servicesNotRunning": [],
@@ -172,7 +173,7 @@ def attach_role(role: str, *, start_services: bool = True,
             _observe_nas_services(receipt, runtime_info, track_started=False)
             receipt["alreadyMounted"] = True
             receipt["ok"] = True
-            receipt["firstMissingSignal"] = "none"
+            receipt["first_missing_signal"] = None
             _record(receipt, "attach-noop", True, alreadyMounted=True,
                     startStopAttempted=False, mapperMatches=True, xfs=True)
             return receipt
@@ -230,7 +231,7 @@ def attach_role(role: str, *, start_services: bool = True,
             _observe_nas_services(receipt, runtime_info)
         receipt["servicesStarted"] = list(runtime_info.get("servicesStarted", []))
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
         _record(receipt, "attach-complete", True, servicesStarted=list(receipt["servicesStarted"]),
                 unitsStarted=list(receipt["unitsStarted"]))
         return receipt
@@ -314,7 +315,7 @@ def open_role(role: str) -> dict[str, Any]:
         if current.get("exists") is True:
             receipt["alreadyOpen"] = True
             receipt["ok"] = True
-            receipt["firstMissingSignal"] = "none"
+            receipt["first_missing_signal"] = None
             _record(receipt, "open-noop", True, **current, alreadyOpen=True,
                     mountAttempted=False, servicesAttempted=False)
             return receipt
@@ -346,7 +347,7 @@ def open_role(role: str) -> dict[str, Any]:
                           command.returncode, receipt)
         receipt["alreadyOpen"] = False
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
         return receipt
     except Refusal as failure:
         raise _attach_failure(receipt, failure) from None
@@ -481,7 +482,7 @@ def detach_role(role: str) -> dict[str, Any]:
             raise Refusal("agathodaimon-nas-mapper-busy", "mapper-absent-readback", receipt=receipt)
         receipt["mapperReadback"] = {"exists": False, "backingMatches": False}
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
         _record(receipt, "detach-complete", True,
                 servicesStopped=list(receipt["servicesStopped"]),
                 unitsStopped=list(receipt["unitsStopped"]))

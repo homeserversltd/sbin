@@ -6,6 +6,7 @@ import os
 import stat
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class KeyUnavailable(Exception):
@@ -70,7 +71,7 @@ def main(argv=None):
     finally:
         if candidate is not None:
             _envelope.wipe_bytes(candidate)
-    print(json.dumps({'ok': matched, 'matched': matched, 'firstMissingSignal': signal}, separators=(',', ':')))
+    print(json.dumps({'ok': matched, 'matched': matched, 'first_missing_signal': nullable_signal(signal)}, separators=(',', ':')))
     return 0 if matched else 1
 
 

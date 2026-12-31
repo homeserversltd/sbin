@@ -17,6 +17,7 @@ from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.lib.identity_lock import identity_lock_path
 from .common import _scrub
 from .newkey import store_key
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _PREFIX = "keyman-secret-"
 SECRET_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
@@ -180,7 +181,7 @@ def _put_locked(name, about, value, secrets, receipt):
         os.close(directory)
     # Custody may launch a child; it must finish before taking the house lock.
     outcome = store_key(name, value, username="secret", replace=True)
-    receipt["mutationPerformed"] = outcome.mutation
+    receipt["mutation_performed"] = outcome.mutation
     if not outcome.ok:
         match = _NEWKEY_SIGNAL.fullmatch(outcome.signal)
         tail = match[1] if match and all(secret not in match[1] for secret in secrets) else "refused"
@@ -218,14 +219,14 @@ def _safe_refusal_signal(signal, secrets, *, deed=False):
 
 
 def _put_receipt():
-    return {"ok": False, "firstMissingSignal": "none", "mutationPerformed": False,
+    return {"ok": False, "first_missing_signal": None, "mutation_performed": False,
             "name": None, "about": None, "replaced": False}
 
 
 def put_request_refusal(*, value_invalid: bool, started: float):
     """Record a refusal at the request boundary, before entering custody."""
     receipt = _put_receipt()
-    receipt["firstMissingSignal"] = _PREFIX + ("value-invalid" if value_invalid else "request-invalid")
+    receipt["first_missing_signal"] = nullable_signal(_PREFIX + ("value-invalid" if value_invalid else "request-invalid"))
     return _finish_put(receipt, set(), started)
 
 
@@ -259,9 +260,9 @@ def put_secret(name: str, about: str | None, value: bytes | bytearray | None, *,
         _put(name, about, buffer, secrets, receipt)
         receipt["ok"] = True
     except Refusal as error:
-        receipt["firstMissingSignal"] = _PREFIX + str(error)
+        receipt["first_missing_signal"] = nullable_signal(_PREFIX + str(error))
     except (OSError, ValueError, RecursionError):
-        receipt["firstMissingSignal"] = _PREFIX + "config-unavailable"
+        receipt["first_missing_signal"] = nullable_signal(_PREFIX + "config-unavailable")
     finally:
         if buffer is not None:
             wipe_bytes(buffer)
@@ -273,10 +274,10 @@ def _finish_put(receipt, secrets, started):
     for key in ("name", "about"):
         safe = _scrub(receipt[key], secrets)
         receipt[key] = None if isinstance(safe, str) and any(secret in safe for secret in secrets) else safe
-    signal = receipt["firstMissingSignal"]
+    signal = receipt["first_missing_signal"]
     if not receipt["ok"]:
-        receipt["firstMissingSignal"] = _safe_refusal_signal(signal, secrets)
-        signal = _safe_refusal_signal(receipt["firstMissingSignal"], secrets, deed=True)
+        receipt["first_missing_signal"] = nullable_signal(_safe_refusal_signal(signal, secrets))
+        signal = _safe_refusal_signal(receipt["first_missing_signal"], secrets, deed=True)
     from agathodaimon._deed import send
     send("keyman", "secret-put", receipt["ok"], signal=signal,
          duration_ms=int((time.monotonic() - started) * 1000))

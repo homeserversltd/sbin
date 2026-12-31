@@ -3,6 +3,7 @@ import json
 from agathodaimon import _envelope
 from agathodaimon._nidus.refusal import named_signal
 from agathodaimon.settings.display import _hdmi_hold as manager
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 def main(argv=None):
     try:
@@ -11,6 +12,6 @@ def main(argv=None):
         result = _envelope.attach(result, request)
     except (_envelope.EnvelopeError, ValueError, OSError) as error:
         signal = named_signal(error, "hdmi-hold-hold")
-        result = {"ok": False, "firstMissingSignal": signal, "mutationPerformed": False}
+        result = {"ok": False, "first_missing_signal": nullable_signal(signal), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1

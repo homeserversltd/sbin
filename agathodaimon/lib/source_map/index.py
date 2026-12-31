@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from agathodaimon._nidus.path import _RUNTIME_PATHS, appliance_runtime_path, runtime_root
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 SCHEMA = "homeserver.device-profile.v1"
 # The wire names the production coordinate even when a scratch root is active
@@ -234,7 +235,7 @@ def _receipt(*, ok: bool, changed: bool, signal: str, **fields: Any) -> dict[str
         "certificatePath": CERTIFICATE_PATH,
         "sourceMapPath": SOURCE_MAP_PATH,
         "writer": "agathodaimon.lib.source_map",
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
         **fields,
     }
 
@@ -307,8 +308,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if exc.code != 2:
                 raise
     else:
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-lib-source-map-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-lib-source-map-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
     value = reseed() if args.command == "reseed" else _receipt(ok=False, changed=False, signal="agathodaimon-source-map-command-invalid")
     print(json.dumps(value, sort_keys=True))

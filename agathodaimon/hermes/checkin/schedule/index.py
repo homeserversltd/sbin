@@ -20,6 +20,7 @@ from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.hermes.matrix import _common as matrix
 from agathodaimon.hermes.model import _common as model
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _NAME = "homesi-proactive-checkin"
 _PROMPT = (
@@ -37,8 +38,8 @@ _ERRORS = (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.
 
 
 def _receipt():
-    return dict.fromkeys(_OBSERVATIONS) | dict(ok=False, mutationPerformed=False,
-                                              firstMissingSignal="none")
+    return dict.fromkeys(_OBSERVATIONS) | dict(ok=False, mutation_performed=False,
+                                              first_missing_signal=None)
 
 
 def _schedule(payload):
@@ -175,10 +176,10 @@ def _secure(fd, mode, owner, receipt):
     info = os.fstat(fd)
     if owner is not None and (info.st_uid, info.st_gid) != owner:
         os.fchown(fd, *owner)
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
     if owner is not None and stat.S_IMODE(info.st_mode) != mode:
         os.fchmod(fd, mode)
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
 
 
 @contextmanager
@@ -191,7 +192,7 @@ def _cron_directory(home, *, create, receipt, owner):
             return
         try:
             os.mkdir("cron", 0o700, dir_fd=home)
-            receipt["mutationPerformed"] = True
+            receipt["mutation_performed"] = True
         except FileExistsError:
             pass
         directory = os.open("cron", _DIR_FLAGS, dir_fd=home)
@@ -208,7 +209,7 @@ def _locked_store(directory, owner, receipt):
     try:
         lock = os.open(".jobs.lock", os.O_RDWR | os.O_CREAT | os.O_EXCL | _FILE_FLAGS,
                        0o600, dir_fd=directory)
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
     except FileExistsError:
         lock = os.open(".jobs.lock", os.O_RDWR | _FILE_FLAGS, dir_fd=directory)
     try:
@@ -275,7 +276,7 @@ def _update(target_root, home, enabled, expression, receipt):
                 store["jobs"] = jobs
                 data = (json.dumps(store, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
                 # A rename can have succeeded even if the directory fsync fails.
-                receipt["mutationPerformed"] = True
+                receipt["mutation_performed"] = True
                 atomic_replace_at(directory, "jobs.json", data, 0o600, owner, fsync_dir=True)
             elif owner is not None:
                 try:
@@ -286,7 +287,7 @@ def _update(target_root, home, enabled, expression, receipt):
                                          or (info.st_uid, info.st_gid) != owner):
                     store["jobs"] = jobs
                     data = (json.dumps(store, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-                    receipt["mutationPerformed"] = True
+                    receipt["mutation_performed"] = True
                     atomic_replace_at(directory, "jobs.json", data, 0o600, owner, fsync_dir=True)
             _observe(receipt, _read_store(directory))
 
@@ -300,23 +301,23 @@ def main(arguments=None):
             raise ValueError("invalid enabled")
         expression = _schedule(payload) if enabled is True else None
     except (_envelope.EnvelopeError, ValueError, TypeError, RecursionError):
-        return emit(dict(receipt, firstMissingSignal="hermes-checkin-invalid-schedule"))
+        return emit(dict(receipt, first_missing_signal="hermes-checkin-invalid-schedule"))
 
     try:
         target_root = model.root()
         with model._hermes_home(target_root, shared=True) as home:
             if home is None:
-                return emit(dict(receipt, firstMissingSignal="hermes-checkin-hermes-absent"))
+                return emit(dict(receipt, first_missing_signal="hermes-checkin-hermes-absent"))
         try:
             receipt["matrix_ready"] = bool(matrix.read_state(target_root).get("connected"))
         except _ERRORS:
             if enabled is not False:
                 raise
         if enabled is True and not receipt["matrix_ready"]:
-            return emit(dict(receipt, firstMissingSignal="hermes-checkin-matrix-not-configured"))
+            return emit(dict(receipt, first_missing_signal="hermes-checkin-matrix-not-configured"))
         with model._hermes_home(target_root, shared=True) as home:
             if home is None:
-                return emit(dict(_receipt(), firstMissingSignal="hermes-checkin-hermes-absent"))
+                return emit(dict(_receipt(), first_missing_signal="hermes-checkin-hermes-absent"))
             if enabled is None:
                 with _cron_directory(home, create=False, receipt=receipt, owner=None) as directory:
                     _observe(receipt, _read_store(directory))
@@ -324,8 +325,8 @@ def main(arguments=None):
                 _update(target_root, home, enabled, expression, receipt)
     except _ERRORS:
         signal = "hermes-checkin-read-failed" if enabled is None else "hermes-checkin-write-failed"
-        return emit(dict(receipt, firstMissingSignal=signal))
-    return emit(dict(receipt, ok=True, firstMissingSignal="none"))
+        return emit(dict(receipt, first_missing_signal=nullable_signal(signal)))
+    return emit(dict(receipt, ok=True, first_missing_signal=None))
 
 
 if __name__ == "__main__":

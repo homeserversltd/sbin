@@ -4,6 +4,7 @@ import json, subprocess
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 OWNER="owner"
 SUNSHINE_UNIT="app-dev.lizardbyte.app.Sunshine.service"; SEAT_UNIT="sddm.service"
@@ -33,25 +34,25 @@ def _scope(user):
 
 
 def _refusal(degree,signal,*,command_results=None,**fields):
-    return {"ok":False,"degree":degree,"units_touched":[],"processes_touched":[],"command_results":command_results or [],"mutation_performed":False,"firstMissingSignal":signal,**fields}
+    return {"ok":False,"degree":degree,"units_touched":[],"processes_touched":[],"command_results":command_results or [],"mutation_performed":False,"first_missing_signal":nullable_signal(signal),**fields}
 
 
 def restart(degree):
     if degree not in {"stream","seat"}: return _refusal(degree,"console-restart-degree-required-one-of-stream-seat")
     unit=SUNSHINE_UNIT if degree=="stream" else SEAT_UNIT; user=degree=="stream"; present,checks=_unit_state(unit,user)
-    base={"ok":False,"degree":degree,"units_touched":[],"processes_touched":[],"command_results":checks,"mutation_performed":False,"firstMissingSignal":f"console-restart-{degree}-unit-absent","target_unit":unit}
+    base={"ok":False,"degree":degree,"units_touched":[],"processes_touched":[],"command_results":checks,"mutation_performed":False,"first_missing_signal":f"console-restart-{degree}-unit-absent","target_unit":unit}
     if not present: return base
     outcome=_command(*_scope(user), "restart", unit); results=[*checks,outcome]
     attempted={**base,"units_touched":[unit],"command_results":results,"mutation_performed":True}
-    if not outcome["ok"]: return {**attempted,"firstMissingSignal":f"console-restart-{degree}-command-failed"}
+    if not outcome["ok"]: return {**attempted,"first_missing_signal":f"console-restart-{degree}-command-failed"}
     readback=_command(*_scope(user), "is-active", unit); results.append(readback); active=readback["ok"] and readback["stdout"]=="active"
-    return {**attempted,"ok":active,"command_results":results,"firstMissingSignal":"none" if active else f"console-restart-{degree}-active-readback-failed"}
+    return {**attempted,"ok":active,"command_results":results,"first_missing_signal":None if active else f"console-restart-{degree}-active-readback-failed"}
 
 
 def main(argv=None):
     if argv:
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-console-restart-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-console-restart-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
     try:
         degree = _envelope.read_fields("degree", quiet_on_tty=True).payload.get("degree")

@@ -95,7 +95,7 @@ def schedule_restart(name: object) -> dict:
     rows, _ = list_restartable()
     row = next((row for row in rows if row["name"] == name), None)
     if row is None:
-        return {"ok": False, "firstMissingSignal": "appliance-restart-not-listed"}
+        return {"ok": False, "first_missing_signal": "appliance-restart-not-listed"}
     unit = row["unit"]
     try:
         if row["kind"] == "assistant":
@@ -107,11 +107,11 @@ def schedule_restart(name: object) -> dict:
                 runner=lambda argv: run([*_TIMER, _SYSTEMCTL, *argv[1:]]),
             )
     except (KeyError, OSError, subprocess.SubprocessError, UnicodeError):
-        return {"ok": False, "firstMissingSignal": "appliance-restart-schedule-failed"}
+        return {"ok": False, "first_missing_signal": "appliance-restart-schedule-failed"}
     ok = scheduled.returncode == 0
     receipt = {
         "ok": ok,
-        "firstMissingSignal": "none" if ok else "appliance-restart-schedule-failed",
+        "first_missing_signal": None if ok else "appliance-restart-schedule-failed",
         "output": (scheduled.stdout or scheduled.stderr).strip(),
     }
     if ok:

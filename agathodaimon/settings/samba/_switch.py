@@ -7,6 +7,7 @@ from typing import Any
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.settings.samba import _acts as samba
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 SWITCH_UNITS = (*samba.UNITS, ("wsdd2", "wsdd2.service"))
 
@@ -19,7 +20,7 @@ def _apply(enabled: bool) -> dict[str, Any]:
         try:
             observed[unit] = {"loadState": samba._load_state(name, unit)}
         except samba.ObservationFailure as exc:
-            observed[unit] = {"firstMissingSignal": exc.signal}
+            observed[unit] = {"first_missing_signal": nullable_signal(exc.signal)}
             signals.append(exc.signal)
 
     steps = []
@@ -46,12 +47,12 @@ def _apply(enabled: bool) -> dict[str, Any]:
         if signal != "none":
             signals.append(signal)
         steps.append({"unit": unit, "ok": signal == "none", "returncode": returncode,
-                      "firstMissingSignal": signal})
+                      "first_missing_signal": nullable_signal(signal)})
 
     status = samba.status()
     readback = status["readback"]
     if not status["ok"]:
-        signals.append(status["firstMissingSignal"])
+        signals.append(receipt_signal(status) or "agathodaimon-settings-samba-status-failed")
     else:
         smbd = readback["services"]["smbd"]
         # The status booleans alone can read false for a transition or runtime enablement.
@@ -61,7 +62,7 @@ def _apply(enabled: bool) -> dict[str, Any]:
 
     return {
         "ok": not signals,
-        "firstMissingSignal": signals[0] if signals else "none",
+        "first_missing_signal": nullable_signal(signals[0] if signals else "none"),
         "observed": {"loadStates": observed},
         "could_change_to": {"active": enabled, "enabled": enabled},
         "attempt": {"attempted": bool(steps), "command": command, "steps": steps},
@@ -74,7 +75,7 @@ def main(*, enabled: bool) -> int:
     try:
         request = read()
     except EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-settings-samba-envelope-read-failed"}
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-settings-samba-envelope-read-failed"}
     else:
         receipt = attach(_apply(enabled), request)
     print(json.dumps(receipt, sort_keys=True))

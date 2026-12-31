@@ -16,6 +16,7 @@ from agathodaimon._nidus import unit, write as nidus_write
 from agathodaimon._nidus.lock import LockUnavailable, held_dir
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 SCHEMA = "caduceus.household.tls.v1"
@@ -141,13 +142,13 @@ def _receipt(primitive: str, *, changed: bool, dry_run: bool = False, ok: bool =
         "dry_run": dry_run,
         "state_generation": fields.pop("state_generation", _generation()),
         "client_reinstall_required": False,
-        "firstMissingSignal": "none" if ok else fields.pop("firstMissingSignal", "agathodaimon-house-ca-refused"),
+        "first_missing_signal": nullable_signal("none" if ok else fields.pop("first_missing_signal", "agathodaimon-house-ca-refused")),
         **fields,
     }
 
 
 def _refusal(primitive: str, signal: str, **fields: Any) -> dict[str, Any]:
-    return _receipt(primitive, changed=False, ok=False, firstMissingSignal=signal, **fields)
+    return _receipt(primitive, changed=False, ok=False, first_missing_signal=nullable_signal(signal), **fields)
 
 
 def _merge_inventory(previous: Any, incoming: Any, key: str) -> list[dict[str, Any]]:

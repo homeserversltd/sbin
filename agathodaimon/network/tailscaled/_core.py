@@ -34,6 +34,7 @@ from agathodaimon._nidus.run import popen as nidus_popen
 from agathodaimon._nidus.write import WriteError, atomic_replace
 from agathodaimon._nidus.write import write as write_transaction
 from agathodaimon.carapace import normalize_profile
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 NOUN = "tailscale"
 TAILSCALE = "/usr/bin/tailscale"
@@ -97,8 +98,8 @@ def _receipt(action: str, ok: bool, signal_name: str = "none", *, observed: dict
     result = {
         "ok": ok,
         "action": action,
-        "firstMissingSignal": signal_name,
-        "mutationPerformed": mutation,
+        "first_missing_signal": nullable_signal(signal_name),
+        "mutation_performed": mutation,
         "observed": observed,
         "could_change_to": {"actions": list(could_change_to)} if could_change_to else None,
         "attempt": {"action": attempt} if isinstance(attempt, str) else attempt,
@@ -1030,7 +1031,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
         return make_receipt(
             False,
             failed_signal if good else "tailscale-tailnet-rollback-failed",
-            attempt={"stages": stages, "failedStage": failed_stage, "rollback": "restored" if good else "failed",
+            attempt={"stages": stages, "failed_stage": failed_stage, "rollback": "restored" if good else "failed",
                      "rollbackFailures": sorted(set(errors)), "nginxTestReturnCode": test.returncode if test else None,
                      "nginxReloadReturnCode": reload.returncode if reload else None},
             final_receipt={"declaredTailnet": prior_tailnet if good else normalized, "changedFiles": public_paths(mismatches),
@@ -1187,7 +1188,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             if isinstance(certificate, dict):
                 attempted.extend(item for item in certificate.get("writtenPaths", []) if isinstance(item, str))
             if not isinstance(certificate, dict) or certificate.get("ok") is not True:
-                signal_name = certificate.get("firstMissingSignal") if isinstance(certificate, dict) else None
+                signal_name = receipt_signal(certificate) if isinstance(certificate, dict) else None
                 raise Refused(signal_name if isinstance(signal_name, str) and signal_name != "none" else "tailscale-tailnet-certificate-refresh-failed")
             changed_files.extend(item for item in certificate.get("writtenPaths", []) if isinstance(item, str))
         stage = "hestia-leaves"
@@ -1261,7 +1262,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             return rollback(failed_signal, stage)
         return make_receipt(
             False, failed_signal,
-            attempt={"failedStage": stage, "rollback": "not-needed-before-first-write"},
+            attempt={"failed_stage": stage, "rollback": "not-needed-before-first-write"},
             final_receipt={"declaredTailnet": prior_tailnet, "changedFiles": []},
             mutation=False, changed=[],
         )
@@ -1386,7 +1387,7 @@ def _sync_unbound_ts_net(enabled: bool) -> dict[str, Any]:
     except WriteError as error:
         if error.restore_errors:
             return {"status": "rollback-failed", "changed": True}
-        phase_signal = error.parts["final_receipt"]["firstMissingSignal"]
+        phase_signal = error.parts["final_receipt"]["first_missing_signal"]
         status = "checkconf-failed" if phase_signal == "verify-failed" else "write-failed"
         return {"status": status, "changed": False}
     if not parts["changed"]:

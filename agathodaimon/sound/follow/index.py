@@ -13,6 +13,7 @@ from typing import Any
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.owner_session import desktop_tool_command
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 HDMI_STATUS_ROOT = Path("/sys/class/drm")
 HDMI_PROFILE_PREFIX = "output:hdmi-stereo"
@@ -348,7 +349,7 @@ def _response(
     result = {
         "ok": ok,
         "changed": changed,
-        "mutationPerformed": mutation_performed,
+        "mutation_performed": mutation_performed,
         "observed": observed,
         "could_change_to": could_change_to,
         "attempt": attempt,
@@ -356,7 +357,7 @@ def _response(
         "default_sink_after": default_sink_after,
     }
     if first_missing is not None:
-        result["firstMissingSignal"] = first_missing
+        result["first_missing_signal"] = nullable_signal(first_missing)
     if skipped is not None:
         result["skipped"] = skipped
     return result
@@ -370,7 +371,7 @@ def _follow(request: Any) -> dict[str, Any]:
             observed=None,
             could_change_to=None,
             attempt=None,
-            final_receipt={"ok": False, "firstMissingSignal": "sound-follow-dry-run-invalid"},
+            final_receipt={"ok": False, "first_missing_signal": "sound-follow-dry-run-invalid"},
             default_sink_after=None,
             first_missing="sound-follow-dry-run-invalid",
         )
@@ -561,7 +562,7 @@ def _follow(request: Any) -> dict[str, Any]:
             observed=observed,
             could_change_to=could_change_to,
             attempt=attempt,
-            final_receipt={"ok": False, "firstMissingSignal": error.signal_name},
+            final_receipt={"ok": False, "first_missing_signal": nullable_signal(error.signal_name)},
             default_sink_after=default_sink_after,
             first_missing=error.signal_name,
             changed=changed,
@@ -573,7 +574,7 @@ def _follow(request: Any) -> dict[str, Any]:
             observed=observed,
             could_change_to=could_change_to,
             attempt=attempt,
-            final_receipt={"ok": False, "firstMissingSignal": "sound-follow-failed"},
+            final_receipt={"ok": False, "first_missing_signal": "sound-follow-failed"},
             default_sink_after=default_sink_after,
             first_missing="sound-follow-failed",
             changed=changed,
@@ -591,13 +592,13 @@ def main(argv: list[str] | None = None) -> int:
         result = {
             "ok": False,
             "changed": False,
-            "mutationPerformed": False,
+            "mutation_performed": False,
             "observed": None,
             "could_change_to": None,
             "attempt": None,
-            "final_receipt": {"ok": False, "firstMissingSignal": signal_name},
+            "final_receipt": {"ok": False, "first_missing_signal": nullable_signal(signal_name)},
             "default_sink_after": None,
-            "firstMissingSignal": signal_name,
+            "first_missing_signal": nullable_signal(signal_name),
         }
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1

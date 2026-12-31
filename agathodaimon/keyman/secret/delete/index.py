@@ -73,7 +73,7 @@ def _delete_file(root, name, fields):
     env = os.environ.copy()
     if root != Path("/"):
         env["KEYMAN_ROOT"] = str(root)
-    fields["mutationPerformed"] = None
+    fields["mutation_performed"] = None
     try:
         result = nidus_run(
             [root / KEYMAN.lstrip("/"), "delete", name], env=env,
@@ -81,13 +81,13 @@ def _delete_file(root, name, fields):
             timeout=10, check=False, text=False,
         )
     except OSError:
-        fields["mutationPerformed"] = False
+        fields["mutation_performed"] = False
         raise Refusal("vault-backend-unavailable") from None
     except subprocess.TimeoutExpired:
         raise Refusal("vault-backend-failed") from None
     if result.returncode != 0:
         raise Refusal("vault-backend-failed")
-    fields["mutationPerformed"] = True
+    fields["mutation_performed"] = True
 
 
 def _delete(name, fields):
@@ -105,24 +105,24 @@ def _delete(name, fields):
             fields["name"] = canonical
             updated = _without_entry(raw, index)
             _delete_file(root, canonical, fields)
-            previous_mutation = fields["mutationPerformed"]
+            previous_mutation = fields["mutation_performed"]
             if previous_mutation is False:
-                fields["mutationPerformed"] = None
+                fields["mutation_performed"] = None
             try:
                 replace_config(fd, filename, raw, meta, updated)
             except Refusal:
                 # A CAS refusal occurs before replacement. Vault custody may
                 # already have changed; don't report this as an untouched key.
-                fields["mutationPerformed"] = previous_mutation
+                fields["mutation_performed"] = previous_mutation
                 raise
             except (OSError, ValueError):
                 raise Refusal("config-unavailable") from None
-            fields.update(deleted=True, mutationPerformed=True)
+            fields.update(deleted=True, mutation_performed=True)
 
 
 def main(argv=None):
     started = time.monotonic()
-    fields = {"name": None, "deleted": False, "mutationPerformed": False}
+    fields = {"name": None, "deleted": False, "mutation_performed": False}
     signal = "none"
     try:
         name = _name(argv)

@@ -10,13 +10,14 @@ from agathodaimon.storage.nas import deed
 from agathodaimon.storage.nas.folders.index import _attached_info, _observe_layout, _raw_config
 from agathodaimon.storage.nas.runtime import MAX_INPUT, ROLE, Refusal, _role_info, guarded_drive
 from agathodaimon.storage.nas.setup._setup import _apply_permissions, _load_config, _seed_portal_layout
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 
 def _failure(signal: str, step: str, role: str | None = None) -> dict[str, Any]:
-    return {"ok": False, "firstMissingSignal": signal, "role": role,
+    return {"ok": False, "first_missing_signal": nullable_signal(signal), "role": role,
             "partition": None, "mapper": None, "mountpoint": None, "applications": 0,
-            "steps": [], "failedStep": step, "mutationPerformed": False,
+            "steps": [], "failedStep": step, "mutation_performed": False,
             "paths": [], "differences": [], "absent": [], "changedPaths": []}
 
 
@@ -35,7 +36,7 @@ def _seat(role: str, receipt: dict[str, Any]) -> None:
     receipt["_seatDetails"] = True
     _apply_permissions(receipt, info)
     _seed_portal_layout(receipt, info)
-    receipt.update(ok=True, firstMissingSignal="none", failedStep=None)
+    receipt.update(ok=True, first_missing_signal=None, failedStep=None)
 
 
 def dispatch(request: Any) -> dict[str, Any]:
@@ -49,15 +50,15 @@ def dispatch(request: Any) -> dict[str, Any]:
         _role_info(role)
         _seat(role, receipt)
     except Refusal as failure:
-        receipt.update(ok=False, firstMissingSignal=failure.signal_name, failedStep=failure.step)
+        receipt.update(ok=False, first_missing_signal=nullable_signal(failure.signal_name), failedStep=failure.step)
     except OSError as failure:
-        receipt.update(ok=False, firstMissingSignal="agathodaimon-nas-permission-change-failed",
+        receipt.update(ok=False, first_missing_signal="agathodaimon-nas-permission-change-failed",
                        failedStep="permissions-apply", failedPath=failure.filename, errno=failure.errno)
     except Exception:
-        receipt.update(ok=False, firstMissingSignal="agathodaimon-nas-seat-aborted", failedStep="seat")
+        receipt.update(ok=False, first_missing_signal="agathodaimon-nas-seat-aborted", failedStep="seat")
     receipt.pop("_seatDetails", None)
     attempted = receipt.pop("_mutationAttempted", False)
-    if receipt["mutationPerformed"] or attempted:
+    if receipt["mutation_performed"] or attempted:
         deed.finish("nas-seat", "nas-" + role, receipt, started, request=request.intent_id)
     return attach_envelope(receipt, request)
 

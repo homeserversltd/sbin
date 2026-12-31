@@ -10,7 +10,7 @@ from agathodaimon.storage.nas import labels, runtime
 
 
 def perform(key_role, partition):
-    receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete",
+    receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-not-complete",
                "key_role": key_role, "partition": partition, "steps": []}
     material = None
     guard = None
@@ -45,7 +45,7 @@ def perform(key_role, partition):
             receipt["state"] = "key-mismatched" if command.returncode == 2 else "key-unobserved"
             raise runtime.Refusal(signal, "key-probe", command.returncode)
         runtime._record(receipt, "key-probe", True, identity=identity, keyMatched=True, mapperCreated=False)
-        receipt.update(ok=True, firstMissingSignal="none", state="key-matched")
+        receipt.update(ok=True, first_missing_signal=None, state="key-matched")
     except runtime.Refusal as failure:
         runtime._attach_failure(receipt, failure)
     finally:
@@ -63,7 +63,7 @@ def main(argv=None):
         request = read(known_fields=("key_role", "partition"))
         receipt = perform(request.payload.get("key_role"), request.payload.get("partition"))
     except (EnvelopeError, ValueError, UnicodeError):
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
     if request is not None:
         receipt = attach(receipt, request)
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))

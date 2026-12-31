@@ -13,8 +13,8 @@ def main(argv=None):
     module, state = payload.get("id"), payload.get("state")
     if (not isinstance(module, str) or not isinstance(state, str) or module == "list"
             or module.startswith("-") or state not in ("on", "off")):
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-update-module-toggle-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-update-module-toggle-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
     value = toggle(module, state)
     print(json.dumps(value, sort_keys=True))

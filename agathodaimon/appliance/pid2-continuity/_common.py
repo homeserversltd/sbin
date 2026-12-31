@@ -10,6 +10,7 @@ from agathodaimon import _envelope
 from agathodaimon._caduceus_socket import request_local_caduceus
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.receipt import emit
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _NAMES = frozenset({"routine-nas", "routine-nas-backup", "routine-vault-portals",
                     "routine-calibre-upload", "routine-vpn"})
@@ -199,7 +200,7 @@ def _act(name, converge, answer):
     enabled = _post(_ENABLE, envelope, "pid2-enable-failed")
     if enabled.get("routine_id") != routine_id or type(enabled.get("changed")) is not bool:
         return "pid2-enable-failed"
-    answer.update(changed=enabled["changed"], mutationPerformed=enabled["changed"])
+    answer.update(changed=enabled["changed"], mutation_performed=enabled["changed"])
     # Enable returns the native status it already read. Never POST status here.
     readback = enabled.get("readback")
     if not isinstance(readback, dict):
@@ -212,7 +213,7 @@ def _act(name, converge, answer):
 
 def main_for(*, converge):
     request = None
-    answer = {"changed": False, "mutationPerformed": False, "observed": None,
+    answer = {"changed": False, "mutation_performed": False, "observed": None,
               "could_change_to": {"target": "enabled declared routine"}, "attempt": {"attempted": False}}
     try:
         request = _envelope.read_fields("routine_name", quiet_on_tty=True)
@@ -225,6 +226,6 @@ def main_for(*, converge):
     drifted = not converge and signal == "pid2-routine-drifted"
     ok = current or drifted
     outcome = "current" if current else "drifted" if drifted else "failed"
-    answer.update(ok=ok, outcome=outcome, firstMissingSignal=signal,
-                  final_receipt={"ok": ok, "firstMissingSignal": signal})
+    answer.update(ok=ok, outcome=outcome, first_missing_signal=nullable_signal(signal),
+                  final_receipt={"ok": ok, "first_missing_signal": nullable_signal(signal)})
     return emit(_envelope.attach(answer, request) if request is not None else answer)

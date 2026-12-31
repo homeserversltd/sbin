@@ -9,6 +9,7 @@ from typing import Any, Sequence
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 UNITS = (("smbd", "smbd.service"), ("nmbd", "nmbd.service"))
 LOAD_STATES = {"loaded", "masked", "merged", "stub"}
@@ -105,7 +106,7 @@ def _receipt(*, ok: bool, signal: str, readback: dict[str, Any] | None) -> dict[
     return {
         "ok": ok,
         "state": "status",
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
         "readback": readback,
     }
 

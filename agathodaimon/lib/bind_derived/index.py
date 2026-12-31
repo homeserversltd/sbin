@@ -21,6 +21,7 @@ import agathodaimon.lib.sacred_credential.index as sacred_credential
 _BOUND: sacred_credential.DerivedCaduceusSigner | None = None
 
 
+from agathodaimon._nidus.receipt_fields import nullable_signal
 def identity_hex(skeleton: bytes) -> str:
     """Lowercase SHA-256 identity of the raw skeleton bytes."""
     return hashlib.sha256(skeleton).hexdigest()
@@ -49,7 +50,7 @@ def _project(signer: sacred_credential.DerivedCaduceusSigner, *, operation: str)
         "publicKey": signer.public_key_hex,
         "epoch": signer.signer_epoch,
         "derivation": "sha256(identity_ascii + 0x00 + pin_utf8)",
-        "firstMissingSignal": "none",
+        "first_missing_signal": None,
     }
 
 
@@ -66,7 +67,7 @@ def bind_derived() -> dict[str, Any]:
             "ok": False,
             "operation": "bind",
             "posture": "UNBOUND",
-            "firstMissingSignal": _unbound_signal(exc),
+            "first_missing_signal": nullable_signal(_unbound_signal(exc)),
         }
     if _BOUND is not None:
         _BOUND.close()
@@ -87,7 +88,7 @@ def verify_derived(pin: str, expected_public_key: str | None = None) -> dict[str
             "operation": "verify",
             "posture": "UNBOUND",
             "verified": False,
-            "firstMissingSignal": "agathodaimon-derived-unbound",
+            "first_missing_signal": "agathodaimon-derived-unbound",
         }
     try:
         candidate = sacred_credential.verify_and_derive_caduceus(pin)
@@ -97,7 +98,7 @@ def verify_derived(pin: str, expected_public_key: str | None = None) -> dict[str
             "operation": "verify",
             "posture": "DERIVED_BOUND",
             "verified": False,
-            "firstMissingSignal": _unbound_signal(exc),
+            "first_missing_signal": nullable_signal(_unbound_signal(exc)),
         }
     try:
         verified = hmac.compare_digest(candidate.public_key_hex, expected)
@@ -106,7 +107,7 @@ def verify_derived(pin: str, expected_public_key: str | None = None) -> dict[str
             "operation": "verify",
             "posture": "DERIVED_BOUND",
             "verified": verified,
-            "firstMissingSignal": "none" if verified else "exousia-pin-wrong",
+            "first_missing_signal": None if verified else "exousia-pin-wrong",
         }
     finally:
         candidate.close()
@@ -119,7 +120,7 @@ def atomic_change_pin(old_pin: str, new_pin: str) -> dict[str, Any]:
             "ok": False,
             "operation": "atomic-change-pin",
             "posture": "DERIVED_BOUND" if _BOUND else "UNBOUND",
-            "firstMissingSignal": "exousia-pin-new-missing",
+            "first_missing_signal": "exousia-pin-new-missing",
         }
     try:
         sacred_credential.change_caduceus_pin(old_pin, new_pin)
@@ -129,7 +130,7 @@ def atomic_change_pin(old_pin: str, new_pin: str) -> dict[str, Any]:
             "operation": "atomic-change-pin",
             "posture": "DERIVED_BOUND" if _BOUND else "UNBOUND",
             "verified": False,
-            "firstMissingSignal": _unbound_signal(exc),
+            "first_missing_signal": nullable_signal(_unbound_signal(exc)),
         }
     rebound = bind_derived()
     if not rebound.get("ok"):
@@ -146,7 +147,7 @@ def reset_default_pin() -> dict[str, Any]:
             "ok": False,
             "operation": "reset-default-pin",
             "posture": "DERIVED_BOUND" if _BOUND else "UNBOUND",
-            "firstMissingSignal": _unbound_signal(exc),
+            "first_missing_signal": nullable_signal(_unbound_signal(exc)),
         }
     rebound = bind_derived()
     if not rebound.get("ok"):
@@ -186,8 +187,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if exc.code != 2:
                 raise
     else:
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-lib-bind-derived-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-lib-bind-derived-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
     if args.command == "bind":
         value = bind_derived()

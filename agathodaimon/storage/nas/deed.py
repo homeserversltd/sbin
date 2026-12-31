@@ -9,6 +9,7 @@ import time
 import uuid
 
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 
 def record(verb: str, target: str, receipt: dict, started: float, *, request=None, transferred_bytes=None, counts=None) -> None:
@@ -18,8 +19,10 @@ def record(verb: str, target: str, receipt: dict, started: float, *, request=Non
         raise ValueError("invalid NAS deed verb")
     if target not in {"nas-sync", "nas-partition", "nas-primary", "nas-backup", "nas-role"}:
         raise ValueError("invalid NAS deed target")
-    signal = receipt.get("firstMissingSignal")
-    if not isinstance(signal, str) or not re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", signal):
+    signal = receipt_signal(receipt)
+    if signal is None and receipt.get("ok") is True:
+        signal = "none"
+    elif not isinstance(signal, str) or not re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", signal):
         signal = "nas-operation-failed"
     step = receipt.get("failedStep")
     if not isinstance(step, str) or not re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", step):
@@ -53,6 +56,6 @@ def finish(verb: str, target: str, receipt: dict, started: float, *, request=Non
         if receipt.get("ok") is True:
             receipt["mutationOutcome"] = "completed-deed-unrecorded"
             receipt["ok"] = False
-            receipt["firstMissingSignal"] = receipt["deedLogSignal"]
+            receipt["first_missing_signal"] = nullable_signal(receipt["deedLogSignal"])
             receipt["failedStep"] = "deed-log"
             runtime._record(receipt, "deed-log", False, recorded=False)

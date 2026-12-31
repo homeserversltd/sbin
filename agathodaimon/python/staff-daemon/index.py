@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
             raise
         print(json.dumps({
             "ok": False,
-            "firstMissingSignal": "agathodaimon-staff-daemon-arguments-invalid",
+            "first_missing_signal": "agathodaimon-staff-daemon-arguments-invalid",
         }))
         return 2
     StaffSocketDaemon(production_staff(), args.socket).serve_forever()

@@ -13,6 +13,7 @@ from agathodaimon._nidus.json_splice import insert_member as _insert_member
 from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class ToggleError(ValueError):
@@ -96,7 +97,7 @@ def _receipt(module: str | None, state: str, disabled: list[str], *, ok: bool = 
         "state": state,
         "disabled_modules": disabled,
         "ok": ok,
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from agathodaimon.transmission import runtime as rt
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def dispatch(request: Any) -> dict[str, Any]:
@@ -25,18 +26,18 @@ def dispatch(request: Any) -> dict[str, Any]:
         result["nextStartConfigurationSource"] = rt.CONFIG_PATH
         result["unitOverridePropagated"] = False
         result["ok"] = True
-        result["firstMissingSignal"] = "none"
+        result["first_missing_signal"] = None
     except Exception as failure:
         if isinstance(failure, rt.TransmissionError):
-            result["firstMissingSignal"] = failure.signal_name
+            result["first_missing_signal"] = nullable_signal(failure.signal_name)
             result["failedRung"] = failure.step
             result["failedCommandError"] = {"signal": failure.signal_name, "step": failure.step}
             if failure.detail:
                 result.update(failure.detail)
         else:
-            result["firstMissingSignal"] = "transmission-namespace-setup-failed"
+            result["first_missing_signal"] = "transmission-namespace-setup-failed"
             result["failedRung"] = "namespace"
-            result["failedCommandError"] = {"signal": result["firstMissingSignal"], "step": "namespace"}
+            result["failedCommandError"] = {"signal": result["first_missing_signal"], "step": "namespace"}
         result["ok"] = False
         rt._stamp(result, "error", {"failedRung": result.get("failedRung")},
                   ["vpn namespace, veth, host rules, and namespace output chain"],

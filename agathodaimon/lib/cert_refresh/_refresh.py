@@ -17,6 +17,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.refusal import Refusal
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 MAX_CONFIG_BYTES = 8 * 1024 * 1024
 OPENSSL = "/usr/bin/openssl"
@@ -60,8 +61,8 @@ def _receipt(ok: bool, signal: str = "none", *, observed: Any = None,
     return {
         "ok": ok,
         "action": "refresh",
-        "firstMissingSignal": signal,
-        "mutationPerformed": mutation,
+        "first_missing_signal": nullable_signal(signal),
+        "mutation_performed": mutation,
         "observed": observed,
         "could-change": list(could_change),
         "attempt": attempt,

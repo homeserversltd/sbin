@@ -27,6 +27,7 @@ import urllib.request
 
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 GIB = 1024 ** 3
 LOCAL_AI_SCHEMA = "appliance.local_ai.v1"
@@ -913,8 +914,8 @@ def _save(local: dict, filename: str, *, slot: dict | None = None, projectors: l
             "architecture": facts["architecture"], "header_bytes": facts["header_bytes"], "sheet": facts["sheet"],
             **{key: facts[key] for key in ("sidecar", "sidecar_signal") if key in facts},
             "selectable": role not in mmproj_roles or mmproj is not None,
-            "firstMissingSignal": ("local-ai-" + signal_role + "-projector-ambiguous-or-missing"
-                                   if role in mmproj_roles and mmproj is None else "none")}
+            "first_missing_signal": (nullable_signal("local-ai-" + signal_role + "-projector-ambiguous-or-missing"
+                                   if role in mmproj_roles and mmproj is None else "none"))}
 
 
 def library(local: dict, known=None) -> dict:
@@ -968,7 +969,7 @@ def library(local: dict, known=None) -> dict:
                 size = None
             saves.append({"file": name, "role": item["role"] if item else None,
                           "bytes": size, "blocks": None, "selectable": False,
-                          "firstMissingSignal": str(error) if isinstance(error, LocalAIError) else "local-ai-save-unreadable"})
+                          "first_missing_signal": nullable_signal(str(error) if isinstance(error, LocalAIError) else "local-ai-save-unreadable")})
     try:
         card_info = card(local, get_facts=get_facts, probe_live=False)
     except (OSError, ValueError):
@@ -981,7 +982,7 @@ def library(local: dict, known=None) -> dict:
                          and entry["blocks"] <= card_info["free_blocks"] + card_info["slots"][slot_name]["blocks"])
     return {"ok": True, "shelf": local["shelf"], "saves": saves,
             "unavailable_saves": sum(not save["selectable"] for save in saves),
-            "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutationPerformed": False,
+            "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutation_performed": False,
             "facts": facts}
 
 
@@ -1704,7 +1705,7 @@ def card(local: dict, *, get_facts=None, probe_live: bool = True) -> dict:
     used = sum(slot["blocks"] for slot in slots.values())
     return {"ok": True, "gpu": gpu, "total_blocks": total, "slots": slots,
             "free_blocks": max(0, total - used), "overcommitted_blocks": max(0, used - total),
-            "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutationPerformed": False}
+            "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutation_performed": False}
 
 
 def _worker_drive_mounted() -> bool:
@@ -1766,8 +1767,8 @@ def apply(local: dict, name: str) -> dict:
     ok = changed.returncode == 0 and observed.returncode == 0 and state.get("ActiveState") == expected
     return {"ok": ok, "slot": name, "unit": unit, "operation": operation, "argv": changed.args,
             "state": state, "exit_code": changed.returncode, "state_exit_code": observed.returncode,
-            "firstMissingSignal": "none" if ok else "local-ai-slot-apply-state-refused",
-            "mutationPerformed": True}
+            "first_missing_signal": None if ok else "local-ai-slot-apply-state-refused",
+            "mutation_performed": True}
 
 
 def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str]:
@@ -1867,7 +1868,7 @@ def _engine_argv(local: dict, slot: dict, save: dict, selected: str) -> list[str
 def run(local: dict, name: str) -> dict:
     slot = _slot(local, name)
     if slot["model"] is None:
-        return {"ok": True, "slot": name, "state": "empty", "mutationPerformed": False}
+        return {"ok": True, "slot": name, "state": "empty", "mutation_performed": False}
     save = _save(local, slot["model"], slot=slot)
     if save["role"] != slot["role"]:
         raise LocalAIError("local-ai-slot-model-role-mismatch")
@@ -1982,7 +1983,7 @@ def main(verb: str, args=None) -> int:
             reply = card(local) if verb == "card" else memory(local) if verb == "memory" else library(local, request.payload.get("known") if request else None)
     except (LocalAIError, EnvelopeError, OSError, UnicodeError, ValueError, RecursionError, subprocess.TimeoutExpired) as error:
         signal = str(error) if isinstance(error, (LocalAIError, EnvelopeError)) else "local-ai-observation-failed:" + type(error).__name__
-        reply = {"ok": False, "firstMissingSignal": signal, "mutationPerformed": attempted}
+        reply = {"ok": False, "first_missing_signal": nullable_signal(signal), "mutation_performed": attempted}
     if action == "apply":
         # Send the deed only, never config, model bytes or a body.
         try:
@@ -1992,7 +1993,7 @@ def main(verb: str, args=None) -> int:
                 "sbin", "local-ai-slot-apply", reply["ok"],
                 target=f"model-slot-{name}" if name in _seat_spec()["roles"] else "model-slot",
                 duration_ms=int((time.monotonic() - started) * 1000),
-                signal=reply.get("firstMissingSignal", "none"),
+                signal=receipt_signal(reply, "first_missing_signal", "none"),
             )
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)

@@ -9,5 +9,5 @@ def main(arguments=None):
         _envelope.read(quiet_on_tty=True)
         state = _common.read_state(_common.root())
     except (OSError, ValueError, RecursionError):
-        return emit(dict(_common.empty_read_state(), ok=False, firstMissingSignal="hermes-matrix-read-failed"))
-    return emit(dict(state, ok=True, firstMissingSignal="none"))
+        return emit(dict(_common.empty_read_state(), ok=False, first_missing_signal="hermes-matrix-read-failed"))
+    return emit(dict(state, ok=True, first_missing_signal=None))

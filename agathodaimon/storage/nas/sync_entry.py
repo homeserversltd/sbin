@@ -13,7 +13,7 @@ def main_for(action):
         receipt = perform(action, request=request.intent_id, **request.payload)
     except (EnvelopeError, ValueError, UnicodeError):
         receipt = {"ok": False,
-                   "firstMissingSignal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
+                   "first_missing_signal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
     if request is not None:
         receipt = attach(receipt, request)
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))

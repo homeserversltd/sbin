@@ -10,6 +10,7 @@ from time import monotonic
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _INTERFACE = "lan0"
 _IP_TIMEOUT = 0.8
@@ -20,7 +21,7 @@ _MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 
 
 def _failure(signal):
-    return {"ok": False, "mutationPerformed": False, "firstMissingSignal": signal}
+    return {"ok": False, "mutation_performed": False, "first_missing_signal": nullable_signal(signal)}
 
 
 def read(timeout=_IP_TIMEOUT):
@@ -64,8 +65,8 @@ def read(timeout=_IP_TIMEOUT):
         "ok": True,
         "neighbors": [{"mac": mac, "ip": str(ip), "state": state}
                       for ip, mac, state in sorted(rows, key=lambda row: row[0])],
-        "mutationPerformed": False,
-        "firstMissingSignal": "none",
+        "mutation_performed": False,
+        "first_missing_signal": None,
     }
 
 

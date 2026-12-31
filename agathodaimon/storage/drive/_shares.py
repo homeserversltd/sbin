@@ -8,6 +8,7 @@ import sqlite3
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.storage.drive import _opened
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 FILE = "/etc/samba/drives.conf"
 SMB = "/etc/samba/smb.conf"
@@ -108,7 +109,7 @@ def _write_config(data, receipt, included):
     # Count the act even after compensation, but distinguish reloading the restored bytes.
     if any(row["step"] in {"reload", "restore"} or (row["step"] == "replace" and row["outcome"] == "ok")
            for row in steps):
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
     receipt["reloaded"] = cause is None and any(row["step"] == "reload" for row in steps)
     if isinstance(cause, runtime.Refusal):
         raise cause from None
@@ -117,7 +118,7 @@ def _write_config(data, receipt, included):
 
 
 def rebuild(exclude_mountpoints=(), *, force_reload=False):
-    receipt = {"ok": False, "firstMissingSignal": "agathodaimon-drive-shares-incomplete", "changed": False, "mutationPerformed": False, "reloaded": False, "file": FILE, "includedBySmbConf": False, "shares": [], "pruned": [], "steps": []}
+    receipt = {"ok": False, "first_missing_signal": "agathodaimon-drive-shares-incomplete", "changed": False, "mutation_performed": False, "reloaded": False, "file": FILE, "includedBySmbConf": False, "shares": [], "pruned": [], "steps": []}
     try:
         runtime._require_root({})
         receipt["steps"].append({"step": "root-preflight", "outcome": "ok"})
@@ -162,18 +163,18 @@ def rebuild(exclude_mountpoints=(), *, force_reload=False):
                 _write_config(rendered, receipt, included)
             elif included and force_reload:
                 # Removal still needs confirmation when its candidate was already seated.
-                receipt["mutationPerformed"] = True
+                receipt["mutation_performed"] = True
                 _reload_samba()
                 receipt["reloaded"] = True
                 receipt["steps"].append({"step": "reload", "outcome": "ok"})
             receipt["pruned"] = _opened._forget_many(dead)
             if receipt["pruned"]:
-                receipt["mutationPerformed"] = True
-            receipt.update(ok=True, firstMissingSignal="none")
+                receipt["mutation_performed"] = True
+            receipt.update(ok=True, first_missing_signal=None)
     except runtime.Refusal as failure:
-        receipt.update(firstMissingSignal=failure.signal_name, failedStep=failure.step)
+        receipt.update(first_missing_signal=nullable_signal(failure.signal_name), failedStep=failure.step)
     except (OSError, sqlite3.Error, ValueError, TypeError):
-        receipt.update(firstMissingSignal="agathodaimon-drive-shares-io-failed", failedStep="shares-io")
+        receipt.update(first_missing_signal="agathodaimon-drive-shares-io-failed", failedStep="shares-io")
     if not receipt["ok"] and not any(row["outcome"] == "failed" for row in receipt["steps"]):
         receipt["steps"].append({"step": receipt["failedStep"], "outcome": "failed"})
     return receipt

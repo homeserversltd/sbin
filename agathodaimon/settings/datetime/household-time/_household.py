@@ -243,7 +243,7 @@ def ensure_ntp() -> dict[str, Any]:
     return receipt(
         "ensure-ntp", ok=synchronized, changed=enable.returncode == 0,
         provider=provider, unit=unit, enable_exit=enable.returncode,
-        post_apply=readback, first_missing_signal="none" if synchronized else "agathodaimon-household-time-ntp-not-synchronized",
+        post_apply=readback, first_missing_signal=None if synchronized else "agathodaimon-household-time-ntp-not-synchronized",
     )
 
 

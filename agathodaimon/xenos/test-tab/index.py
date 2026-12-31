@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 from agathodaimon._envelope import EnvelopeError, attach, read_fields
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 PROOF = Path(__file__).resolve().is_relative_to(Path('/var/lib/work'))
 GITHUB_REPO = 'https://github.com/homeserversltd/xenia-hello-world-example'
@@ -125,7 +126,7 @@ def wait(url, signal, deadline):
 def message(raw):
     try:
         value = decode(raw)
-        text = value.get('message') or value.get('firstMissingSignal') or value.get('signal')
+        text = value.get('message') or receipt_signal(value) or value.get('signal')
         if isinstance(text, str):
             return re.sub(r'[^A-Za-z0-9._:-]', '-', text)[:160] or 'refused'
     except (ValueError, UnicodeError):
@@ -347,7 +348,7 @@ def main(argv=None):
     try:
         envelope = read_fields()
     except EnvelopeError:
-        print(json.dumps({'ok': False, 'changed': False, 'firstMissingSignal': 'request-invalid'}))
+        print(json.dumps({'ok': False, 'changed': False, 'first_missing_signal': 'request-invalid'}))
         return 1
     changed = False
     seed_changed = [False]
@@ -494,6 +495,6 @@ def main(argv=None):
             signals.setitimer(signals.ITIMER_REAL, 0)
             signals.signal(signals.SIGALRM, alarm_handler)
     changed = changed or seed_changed[0]
-    receipt = {'ok': signal == 'none', 'changed': changed, 'firstMissingSignal': signal}
+    receipt = {'ok': signal == 'none', 'changed': changed, 'first_missing_signal': nullable_signal(signal)}
     print(json.dumps(attach(receipt, envelope), separators=(',', ':'), sort_keys=True))
     return 0 if receipt['ok'] else 1

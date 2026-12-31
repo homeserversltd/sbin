@@ -7,6 +7,7 @@ from typing import Any
 
 from agathodaimon.transmission import runtime as rt
 from agathodaimon.transmission.keys._credentials import seed_daemon_credentials
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _SETPRIV = "/usr/bin/setpriv"
 
@@ -32,7 +33,7 @@ def _scratch_attempt(request: Any, provider: str, rpc_port: int,
         "nextStartConfigurationSource": rt.CONFIG_PATH,
         "execReplacementAttempted": True,
         "pid": os.getpid(),
-        "firstMissingSignal": "none",
+        "first_missing_signal": None,
         "steps": [{
             "step": "daemon-exec-attempt",
             "observed": {"portalPort": rpc_port, "namespacePresent": True,
@@ -60,7 +61,7 @@ def main(argv=None) -> int:
     provider: str | None = None
     seed_metadata: dict[str, Any] = {
         "attempted": False, "outcome": "not-attempted",
-        "published": False, "firstMissingSignal": "none",
+        "published": False, "first_missing_signal": None,
     }
     try:
         request = rt.read_request(known_fields=("provider",), declared_flags=("vpn",))
@@ -82,13 +83,13 @@ def main(argv=None) -> int:
             published = isinstance(failure.detail, dict) and failure.detail.get("published") is True
             seed_metadata = {
                 "attempted": True, "outcome": "unconfirmed" if published else "failed",
-                "published": published, "firstMissingSignal": failure.signal_name,
+                "published": published, "first_missing_signal": nullable_signal(failure.signal_name),
             }
             raise
         except Exception:
             seed_metadata = {
                 "attempted": True, "outcome": "failed", "published": False,
-                "firstMissingSignal": "transmission-daemon-credential-seed-failed",
+                "first_missing_signal": "transmission-daemon-credential-seed-failed",
             }
             raise rt.TransmissionError(
                 "transmission-daemon-credential-seed-failed", "daemon-credential-seed",

@@ -9,6 +9,7 @@ from typing import Any
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 TIMER_UNIT = "harmonia.timer"
 ENABLED_ZERO_STATES = frozenset(
@@ -40,7 +41,7 @@ def _receipt(
         "enabled": enabled,
         "active": active,
         "output": output,
-        "firstMissingSignal": first_missing_signal,
+        "first_missing_signal": nullable_signal(first_missing_signal),
     }
 
 
@@ -148,7 +149,7 @@ def run_status() -> int:
     ok = enabled_valid and active_valid
     return _emit(_receipt(timer=TIMER_UNIT, enabled=enabled, active=active, ok=ok,
                           output="\n".join(output),
-                          first_missing_signal="none" if ok else "update-service-systemctl-failed"))
+                          first_missing_signal=None if ok else "update-service-systemctl-failed"))
 
 
 def run_toggle(enable: bool) -> int:
@@ -165,7 +166,7 @@ def run_toggle(enable: bool) -> int:
     return _emit(_receipt(timer=TIMER_UNIT,
                           enabled=("enabled" if enable else "disabled") if ok else None,
                           active=enable if ok else False, ok=ok, output="\n".join(output),
-                          first_missing_signal="none" if ok else "update-service-systemctl-failed"))
+                          first_missing_signal=None if ok else "update-service-systemctl-failed"))
 
 
 def main_status(argv: list[str] | None = None) -> int:

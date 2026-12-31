@@ -7,6 +7,7 @@ from typing import Any
 
 from agathodaimon import _deed
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class Receipt:
@@ -71,5 +72,5 @@ class Receipt:
         if ok:
             result = {"ok": True, "changed": bool(changed), "receipt": metadata}
         else:
-            result = {"ok": False, "firstMissingSignal": error or "failure", "receipt": metadata}
+            result = {"ok": False, "first_missing_signal": nullable_signal(error or "failure"), "receipt": metadata}
         return result

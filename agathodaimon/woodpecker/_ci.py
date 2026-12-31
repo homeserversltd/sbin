@@ -15,6 +15,7 @@ from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.carapace import normalize_profile
 from agathodaimon.lib.keyman_custody import store_key
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY, export_credential
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 CI = "ci.home.arpa"
 FORGE = "git.home.arpa"
@@ -85,7 +86,7 @@ def _set_token(receipt):
         if runtime_root().as_posix() != "/" or not os.path.ismount("/vault"):
             raise Refusal("woodpecker-vault-locked")
         result = store_key(WOODPECKER_KEY, token, username="owner", replace=True)
-        receipt["mutationPerformed"] = result.mutation
+        receipt["mutation_performed"] = result.mutation
         if not result.ok:
             signal = ("woodpecker-vault-locked" if result.signal.endswith("root-required")
                       else "woodpecker-operation-failed")
@@ -202,18 +203,18 @@ def _ci_repo(data, target, remote_id=None):
 
 
 def _write_ci(token, method, path, receipt, **options):
-    before = receipt["mutationPerformed"]
-    receipt["mutationPerformed"] = True if before is True else None
+    before = receipt["mutation_performed"]
+    receipt["mutation_performed"] = True if before is True else None
     try:
         status, data = _call(CI, token, method, path, **options)
     except Refusal as error:
         # A 5xx or lost reply cannot prove that the upstream left no effect.
         if error.status is not None and 400 <= error.status < 500:
-            receipt["mutationPerformed"] = before
+            receipt["mutation_performed"] = before
         elif error.status is not None and 200 <= error.status < 300:
-            receipt["mutationPerformed"] = True
+            receipt["mutation_performed"] = True
         raise
-    receipt["mutationPerformed"] = before if status in options.get("accepted", ()) else True
+    receipt["mutation_performed"] = before if status in options.get("accepted", ()) else True
     return status, data
 
 
@@ -289,9 +290,9 @@ def ensure_cartridge_for_tab(tab, forge_remote_id, *, profile, expected_owner=No
         _ensure(tab, forge_remote_id, expected_owner, receipt, redeliver_push=redeliver_push is True)
         receipt["ok"] = True
     except Refusal as error:
-        receipt["firstMissingSignal"] = error.signal
+        receipt["first_missing_signal"] = nullable_signal(error.signal)
     except (OSError, ValueError, RecursionError):
-        receipt["firstMissingSignal"] = "woodpecker-operation-failed"
+        receipt["first_missing_signal"] = "woodpecker-operation-failed"
     return _final(receipt)
 
 
@@ -384,16 +385,16 @@ def _status(tab, profile, receipt):
 
 
 def _receipt():
-    return {"ok": False, "firstMissingSignal": "none", "mutationPerformed": False}
+    return {"ok": False, "first_missing_signal": None, "mutation_performed": False}
 
 
 def _final(receipt):
-    unconfirmed = receipt["mutationPerformed"] is None
+    unconfirmed = receipt["mutation_performed"] is None
     if unconfirmed:
         # The declared field is boolean; a timeout does not confirm a write.
-        receipt["mutationPerformed"] = False
-    receipt["final"] = {"ok": receipt["ok"], "signal": receipt["firstMissingSignal"],
-                        "mutationPerformed": receipt["mutationPerformed"]}
+        receipt["mutation_performed"] = False
+    receipt["final"] = {"ok": receipt["ok"], "signal": receipt["first_missing_signal"] or "none",
+                        "mutation_performed": receipt["mutation_performed"]}
     if unconfirmed:
         receipt["final"]["mutationUnconfirmed"] = True
     return receipt
@@ -427,16 +428,16 @@ def run(verb, arguments=None):
                                                    redeliver_push=payload.get("redeliver_push"))
             else:
                 _status(tab, profile, receipt)
-        if receipt["firstMissingSignal"] == "none":
+        if receipt["first_missing_signal"] is None:
             receipt["ok"] = True
     except Refusal as error:
-        receipt["firstMissingSignal"] = error.signal
+        receipt["first_missing_signal"] = nullable_signal(error.signal)
     except (OSError, ValueError, RecursionError):
-        receipt["firstMissingSignal"] = "woodpecker-operation-failed"
+        receipt["first_missing_signal"] = "woodpecker-operation-failed"
     if verb != "status":
         if not send("sbin", "woodpecker-" + verb, receipt["ok"], target="woodpecker",
-                    signal=receipt["firstMissingSignal"], duration_ms=int((time.monotonic() - started) * 1000)):
+                    signal=receipt["first_missing_signal"], duration_ms=int((time.monotonic() - started) * 1000)):
             # Keep the primary refusal if there was one.
             if receipt["ok"]:
-                receipt.update(ok=False, firstMissingSignal="woodpecker-ledger-unavailable")
+                receipt.update(ok=False, first_missing_signal="woodpecker-ledger-unavailable")
     return _final(receipt)

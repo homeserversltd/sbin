@@ -12,6 +12,7 @@ from agathodaimon import _envelope
 from agathodaimon.lib.keyman_custody import store_key
 from agathodaimon.lib.keyman_export.index import MISSING_KEY, KeymanExportError, export_credential
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 verify = import_module("agathodaimon.storage.backup.drive.verify-legitimacy.index")
 ROLE = "homeserver-backup-nas"
@@ -131,13 +132,13 @@ def _finish(result, part):
     if not observed.get("legit") or observed.get("partition") != part["path"]:
         _fail("backup-drive-not-mounted-rw")
     result.update(ok=True, legit=True, keyStored=Path("/vault/.keys/nas_backup.key").is_file(),
-                  firstMissingSignal="none")
+                  first_missing_signal=None)
 
 
 def main(argv=None):
     del argv
     result = {"ok": False, "legit": False, "keyStored": False, "device": None, "partition": None,
-              "mapper": None, "mountpoint": MOUNT, "firstMissingSignal": "backup-drive-unlock-unavailable"}
+              "mapper": None, "mountpoint": MOUNT, "first_missing_signal": "backup-drive-unlock-unavailable"}
     password = username = None
     supplied = False
     try:
@@ -220,9 +221,9 @@ def main(argv=None):
                     _fail("backup-drive-mount-failed")
                 _finish(result, part)
     except Refusal as error:
-        result["firstMissingSignal"] = str(error)
+        result["first_missing_signal"] = nullable_signal(str(error))
     except _envelope.EnvelopeError:
-        result["firstMissingSignal"] = "backup-drive-request-invalid"
+        result["first_missing_signal"] = "backup-drive-request-invalid"
     except Exception:
         pass
     finally:

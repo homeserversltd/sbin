@@ -12,6 +12,7 @@ import time
 from _envelope import EnvelopeError, attach, read, wipe_bytes
 from agathodaimon.lib.keyman_export.index import KeymanExportError
 from agathodaimon.storage.nas import deed, labels, runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 # Helper refusals are translated once, at the boundary. Prefix entries cover
 # all members of the partition/device/label helper families.
@@ -44,7 +45,7 @@ def _translate(name, writing):
 def _receipt(role=None, partition=None):
     return {"ok": False, "key_role": role, "partition": partition, "steps": [],
             "failedStep": None, "returnCode": None, "keptSlot": None,
-            "ownSlots": [], "changed": False, "firstMissingSignal": "none"}
+            "ownSlots": [], "changed": False, "first_missing_signal": None}
 
 
 def _refuse(signal, step, code=None):
@@ -197,7 +198,7 @@ def perform(role, partition, old, keep):
         if not old_open and (not own or keep):
             _refuse("nas-rekey-old-password-mismatched", "old-census")
         if own == {0, 1} and not old_only and (not keep or same):
-            receipt.update(ok=True, firstMissingSignal="none")
+            receipt.update(ok=True, first_missing_signal=None)
             return receipt
         preserve = keep and not same
         kept = min((s for s in old_only if s >= 2), default=None) if preserve else None
@@ -286,10 +287,10 @@ def perform(role, partition, old, keep):
         if final_own != {0, 1} or (preserve and kept not in final_old) or (not preserve and not same and final_old):
             _refuse("nas-rekey-readback-failed", "final-readback")
         runtime._record(receipt, "final-readback", True, ownSlots=sorted(final_own), keptSlot=kept)
-        receipt.update(ok=True, firstMissingSignal="none")
+        receipt.update(ok=True, first_missing_signal=None)
     except runtime.Refusal as failure:
         signal = _translate(failure.signal_name, writing)
-        receipt.update(ok=False, firstMissingSignal=signal, failedStep=failure.step,
+        receipt.update(ok=False, first_missing_signal=nullable_signal(signal), failedStep=failure.step,
                        returnCode=failure.return_code)
         runtime._record(receipt, failure.step, False, signal=signal)
     finally:
@@ -316,7 +317,7 @@ def main(argv=None):
         receipt = perform(request.payload.get("key_role"), request.payload.get("partition"),
                           secret, request.payload.get("keepOld", False))
     except (EnvelopeError, ValueError, UnicodeError, OSError):
-        receipt.update(ok=False, firstMissingSignal="nas-rekey-request-invalid", failedStep="request")
+        receipt.update(ok=False, first_missing_signal="nas-rekey-request-invalid", failedStep="request")
     finally:
         if secret is not None:
             wipe_bytes(secret)

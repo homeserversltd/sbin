@@ -171,7 +171,7 @@ def seed_daemon_credentials() -> dict[str, Any]:
             "attempted": True,
             "outcome": "seeded",
             "published": True,
-            "firstMissingSignal": "none",
+            "first_missing_signal": None,
         }
     finally:
         if parent_fd is not None:

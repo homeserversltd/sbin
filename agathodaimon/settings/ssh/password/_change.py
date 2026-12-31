@@ -6,6 +6,7 @@ from agathodaimon._nidus.refusal import named_signal
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import WriteError
 from agathodaimon.settings.ssh import _acts as ssh, _stops as stops
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 DIRECTIVE = 'PasswordAuthentication'
@@ -76,33 +77,33 @@ def _change(desired, receipt):
                                       after=effective_readback if active else None)
         except WriteError as failure:
             parts = failure.parts
-            receipt['firstMissingSignal'] = named_signal(failure.cause, SIGNAL)
+            receipt['first_missing_signal'] = nullable_signal(named_signal(failure.cause, SIGNAL))
             if failure.restore_errors:
                 receipt['rollbackSignal'] = named_signal(failure.restore_errors[0], f'{SIGNAL}-rollback')
         else:
-            receipt.update(ok=True, firstMissingSignal='none')
+            receipt.update(ok=True, first_missing_signal=None)
         steps = [step for step in parts['attempt']['steps']
                  if step['step'] != 'reload-again' or reloading]
         receipt['restored'] = any(step['step'] == 'restore' and step['outcome'] == 'ok' for step in steps)
         receipt['changed'] = any(row['before'] != row['after'] for row in parts['observed'])
-        receipt['mutationPerformed'] = reloading or receipt['restored'] or receipt['changed']
-        receipt['attempt'] = {'attempted': receipt['mutationPerformed'], 'steps': steps}
+        receipt['mutation_performed'] = reloading or receipt['restored'] or receipt['changed']
+        receipt['attempt'] = {'attempted': receipt['mutation_performed'], 'steps': steps}
 
 
 def main(desired):
     receipt = {'ok': False, 'directive': DIRECTIVE, 'from': None, 'to': desired,
                'reloaded': False, 'rollbackReloaded': False, 'restored': False,
-               'changed': False, 'mutationPerformed': False, 'commands': [],
+               'changed': False, 'mutation_performed': False, 'commands': [],
                'could_change_to': {'value': desired}}
     try:
         request = read()
     except EnvelopeError as error:
-        receipt['firstMissingSignal'] = named_signal(error, f'{SIGNAL}-request')
+        receipt['first_missing_signal'] = nullable_signal(named_signal(error, f'{SIGNAL}-request'))
     else:
         try:
             _change(desired, receipt)
         except (ssh.Refusal, OSError) as error:
-            receipt['firstMissingSignal'] = named_signal(error, SIGNAL)
+            receipt['first_missing_signal'] = nullable_signal(named_signal(error, SIGNAL))
         receipt = attach(receipt, request)
     print(json.dumps(receipt, sort_keys=True))
     return 0 if receipt['ok'] else 1

@@ -18,6 +18,7 @@ from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.lib.keyman_export.index import (
     KEYMAN, MISSING_KEY, KeymanExportError, export_credential,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,53}_pin_inlet\Z")
 MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}\Z")
@@ -71,7 +72,7 @@ def deed(verb, ok, name):
 def main(verb):
     password = username_bytes = exported = None
     name = None
-    result = {"ok": False, "firstMissingSignal": "pin-inlet-" + ({"put": "store", "delete": "delete", "export": "export"}[verb]) + "-failed"}
+    result = {"ok": False, "first_missing_signal": nullable_signal("pin-inlet-" + ({"put": "store", "delete": "delete", "export": "export"}[verb]) + "-failed")}
     if verb == "put":
         result.update(name=None, replaced=False)
     elif verb == "delete":
@@ -153,10 +154,10 @@ def main(verb):
                     raise RuntimeError("invalid stored credential")
                 result["username"] = username
                 result["password"] = exported.decode("utf-8")
-        result.update(ok=True, firstMissingSignal="none")
+        result.update(ok=True, first_missing_signal=None)
     except ValueError as error:
         if str(error) in {"pin-inlet-name-invalid", "pin-inlet-username-invalid", "pin-inlet-value-invalid", "pin-inlet-missing", "pin-inlet-name-taken"}:
-            result["firstMissingSignal"] = str(error)
+            result["first_missing_signal"] = nullable_signal(str(error))
     except Exception:
         pass
     finally:

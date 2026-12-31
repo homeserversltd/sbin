@@ -20,6 +20,7 @@ from agathodaimon.lib.vault_policy import (
     read_policy as _read_policy,
     read_regular_at as _read_file,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _MAPPER = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
@@ -41,7 +42,7 @@ def _receipt(
         "op": op,
         "mountpoint": mountpoint,
         "unlock": unlock,
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }
     if op == "write":
         receipt["crypttab"] = {"changed": crypttab_changed}

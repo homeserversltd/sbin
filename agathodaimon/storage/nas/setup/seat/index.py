@@ -5,6 +5,7 @@ import time
 from agathodaimon import _envelope
 from agathodaimon.storage.nas import deed
 from agathodaimon.storage.nas.setup import _setup
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 
@@ -21,14 +22,14 @@ def main(argv=None):
         request["createdPartitionIdentity"] = identity
     except (_envelope.EnvelopeError, _setup.Refusal) as error:
         failure = _setup._envelope_refusal(error) if isinstance(error, _envelope.EnvelopeError) else error
-        receipt = {"ok": False, "firstMissingSignal": failure.signal_name,
+        receipt = {"ok": False, "first_missing_signal": nullable_signal(failure.signal_name),
                    "role": None, "device": None, "partition": None, "partlabel": None,
                    "mapper": None, "mountpoint": None, "createdPartitionIdentity": None,
                    "steps": [{"step": failure.step, "ok": False, "readback": {"rc": failure.return_code}}],
                    "servicesStarted": [], "servicesNotRunning": [], "rolledBack": False, "rollbackSteps": [],
                    "mutationAttempted": False}
         if missing_identity:
-            receipt["firstMissingField"] = "createdPartitionIdentity"
+            receipt["first_missing_field"] = "createdPartitionIdentity"
         if 'envelope' in locals():
             receipt = _envelope.attach(receipt, envelope)
     else:

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+from agathodaimon._nidus.receipt_fields import nullable_signal
 class WriteError(RuntimeError):
     def __init__(self, cause: Exception, parts: dict[str, Any], restore_errors: list[Exception]):
         self.cause = cause
@@ -150,7 +151,7 @@ def write(edits, *, check=None, verify=None, reload=None, readback=None):
     steps = []
     parts = {"observed": [], "could_change_to": [],
              "attempt": {"attempted": False, "steps": steps},
-             "final_receipt": {"ok": False, "firstMissingSignal": "none"},
+             "final_receipt": {"ok": False, "first_missing_signal": None},
              "changed": False}
     phase = "observe"
     touched = False
@@ -217,7 +218,7 @@ def write(edits, *, check=None, verify=None, reload=None, readback=None):
             run("verify", verify)
             run("reload", reload)
         run("readback", readback)
-        parts["final_receipt"] = {"ok": True, "firstMissingSignal": "none"}
+        parts["final_receipt"] = {"ok": True, "first_missing_signal": None}
         return parts
     except Exception as exc:
         errors = []
@@ -243,5 +244,5 @@ def write(edits, *, check=None, verify=None, reload=None, readback=None):
                     row["outcome"] = "ok"
                 except Exception as reload_error:
                     errors.append(reload_error)
-        parts["final_receipt"] = {"ok": False, "firstMissingSignal": phase + "-failed"}
+        parts["final_receipt"] = {"ok": False, "first_missing_signal": nullable_signal(phase + "-failed")}
         raise WriteError(exc, parts, errors) from exc

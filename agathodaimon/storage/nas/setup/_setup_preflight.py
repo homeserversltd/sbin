@@ -22,6 +22,7 @@ from agathodaimon.storage.nas.runtime import (
 )
 
 from ._setup_support import _decode_output, _load_config, _record, _run, _safe_step
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 SYS_DEV_BLOCK = Path("/sys/dev/block")
 SGDISK = "/usr/sbin/sgdisk"
@@ -408,7 +409,7 @@ def _seat_info(receipt: dict[str, Any], device: str, role: str) -> dict[str, Any
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
     receipt: dict[str, Any] = {"ok": False,
-                               "firstMissingSignal": "agathodaimon-nas-not-complete",
+                               "first_missing_signal": "agathodaimon-nas-not-complete",
                                "role": request.get("role"), "device": request.get("device"),
                                "partition": None, "partlabel": None, "mapper": None, "mountpoint": None,
                                "steps": [], "servicesStarted": [], "servicesNotRunning": [],
@@ -419,16 +420,16 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
         info = _preflight(receipt, request["device"], request["role"], request.get("flash", False))
         receipt.update(partition=info["partition"], partlabel=info["partlabel"],
                        mapper=info["mapper"], mountpoint=info["mountpoint"],
-                       ok=True, firstMissingSignal="none")
+                       ok=True, first_missing_signal=None)
     except Refusal as failure:
         if not receipt["steps"] or receipt["steps"][-1]["step"] != failure.step:
             _record(receipt, failure.step, False, rc=failure.return_code)
-        receipt["firstMissingSignal"] = failure.signal_name
+        receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
         receipt["failedStep"] = _safe_step(failure.step)
         if failure.return_code is not None:
             receipt["returnCode"] = failure.return_code
     except Exception:
-        receipt["firstMissingSignal"] = "agathodaimon-nas-plan-aborted"
+        receipt["first_missing_signal"] = "agathodaimon-nas-plan-aborted"
         receipt["failedStep"] = "preflight"
         _record(receipt, "preflight", False, observed="unexpected-error")
     return receipt

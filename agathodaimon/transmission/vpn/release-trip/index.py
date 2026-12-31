@@ -4,6 +4,7 @@ import stat
 from pathlib import Path
 
 from agathodaimon.transmission import runtime as rt
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _entry_mode(name, parent_fd):
@@ -50,16 +51,16 @@ def main(argv=None):
         request = rt.read_request(known_fields=(), declared_flags=())
         _release_marker(result)
     except rt.EnvelopeError:
-        result["firstMissingSignal"] = "transmission-request-invalid"
+        result["first_missing_signal"] = "transmission-request-invalid"
     except rt.TransmissionError as failure:
-        result["firstMissingSignal"] = failure.signal_name
+        result["first_missing_signal"] = nullable_signal(failure.signal_name)
     except OSError:
-        result["firstMissingSignal"] = "transmission-trip-marker-io-failed"
+        result["first_missing_signal"] = "transmission-trip-marker-io-failed"
     else:
-        result.update(ok=True, firstMissingSignal="none")
+        result.update(ok=True, first_missing_signal=None)
     if "markerPresent" in result:
         result["observed"]["markerPresent"] = result["markerPresent"]
     removed = result["markerRemoved"]
-    result.update(changed=removed, mutationPerformed=removed)
+    result.update(changed=removed, mutation_performed=removed)
     result["attempt"]["outcome"] = "refused" if not result["ok"] else "removed" if removed else "kept"
     return rt.print_receipt(rt.finish(result, request), "transmission/vpn/release-trip")

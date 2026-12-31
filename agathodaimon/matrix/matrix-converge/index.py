@@ -14,6 +14,7 @@ from typing import Sequence
 from agathodaimon.lib.reload import FingerprintGate, reload_services
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 FLOOR = ("matrix-synapse-py3", "nginx", "postgresql-client", "logrotate", "openssl", "unbound", "ca-certificates", "curl", "tar", "python3")
 
@@ -49,7 +50,7 @@ def reload_if_material_changed(service: str, paths: Sequence[Path], state_root: 
     )
     step = receipt["services"][0]
     if not receipt["ok"]:
-        raise RuntimeError(receipt["firstMissingSignal"])
+        raise RuntimeError(receipt_signal(receipt) or "matrix-service-reload-failed")
     return {**step, "reloaded": step["reload_outcome"] == "reloaded"}
 
 
@@ -88,7 +89,7 @@ def update_portals(config_url: str) -> dict:
 def converge(plan: bool, config_url: str, state_root: Path, check: bool = False) -> dict:
     paths = {"secret": Path("/etc/matrix-synapse/conf.d/90-birth-secrets.yaml"), "nginx": (Path("/etc/nginx/sites-available/matrix.home.arpa"), Path("/etc/nginx/sites-enabled/matrix.home.arpa"), Path("/etc/nginx/sites-available/agora.home.arpa"), Path("/etc/nginx/sites-enabled/agora.home.arpa"), Path("/etc/nginx/conf.d/agathodaimon-matrix-home-arpa.conf"), Path("/etc/nginx/conf.d/agathodaimon-agora-home-arpa.conf"), Path("/etc/nginx/conf.d/agora-chat-redirect.conf")), "unbound": (Path("/etc/unbound/unbound.conf"), Path("/etc/unbound/unbound.conf.d/matrix.conf"))}
     planned = {"floor": list(FLOOR), "secret": str(paths["secret"]), "validate": [["nginx", "-t"], ["unbound-checkconf"]], "config": config_url, "fingerprintState": str(state_root)}
-    if plan: return {"ok": True, "planned": True, "changed": None, "plan": planned, "firstMissingSignal": "none"}
+    if plan: return {"ok": True, "planned": True, "changed": None, "plan": planned, "first_missing_signal": None}
     if check:
         try:
             require_floor()
@@ -98,10 +99,10 @@ def converge(plan: bool, config_url: str, state_root: Path, check: bool = False)
             drifted = secret_missing or bool(nginx["changed"]) or bool(unbound["changed"])
             return {"ok": True, "checked": True, "planned": False, "changed": False,
                     "outcome": "stale" if drifted else "current", "secretMissing": secret_missing,
-                    "fingerprints": [nginx, unbound], "firstMissingSignal": "none"}
+                    "fingerprints": [nginx, unbound], "first_missing_signal": None}
         except RuntimeError as error:
             return {"ok": False, "checked": True, "planned": False, "changed": False,
-                    "firstMissingSignal": str(error)}
+                    "first_missing_signal": nullable_signal(str(error))}
     try:
         require_floor()
         secret_created = ensure_secret(paths["secret"])
@@ -110,9 +111,9 @@ def converge(plan: bool, config_url: str, state_root: Path, check: bool = False)
         portals = update_portals(config_url)
         nginx = reload_if_material_changed("nginx", paths["nginx"], state_root, False)
         unbound = reload_if_material_changed("unbound", paths["unbound"], state_root, False)
-        return {"ok": True, "planned": False, "changed": secret_created or nginx["changed"] or unbound["changed"], "secretCreated": secret_created, "validations": validations, **portals, "fingerprints": [nginx, unbound], "firstMissingSignal": "none"}
+        return {"ok": True, "planned": False, "changed": secret_created or nginx["changed"] or unbound["changed"], "secretCreated": secret_created, "validations": validations, **portals, "fingerprints": [nginx, unbound], "first_missing_signal": None}
     except RuntimeError as error:
-        return {"ok": False, "planned": False, "changed": False, "firstMissingSignal": str(error)}
+        return {"ok": False, "planned": False, "changed": False, "first_missing_signal": nullable_signal(str(error))}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -128,8 +129,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if exc.code != 2:
             raise
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-matrix-matrix-converge-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-matrix-matrix-converge-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
     value = converge(args.plan, args.config_url.rstrip("/"), args.state_root, args.check)
     print(json.dumps(value, sort_keys=True)); return 0 if value["ok"] else 1

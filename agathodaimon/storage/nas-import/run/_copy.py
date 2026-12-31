@@ -7,6 +7,7 @@ import stat
 from typing import NoReturn
 
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 _BLOCK = "/usr/sbin/blockdev"
@@ -158,12 +159,12 @@ def _act(plan: dict, receipt: dict) -> dict:
     nas = str(runtime.runtime_path(plan["nasMountpoint"]))
     imports = str(runtime.runtime_path(plan["destinationDir"]))
     dest = str(runtime.runtime_path(plan["destination"]))
-    receipt.update(ok=False, firstMissingSignal=_PREFIX + "not-complete",
+    receipt.update(ok=False, first_missing_signal=nullable_signal(_PREFIX + "not-complete"),
                    device=plan["device"], partition=device, label=plan["label"],
                    destination=plan["destination"], mountpoint=plan["nasMountpoint"],
                    sourceFilesystem=plan["fstype"], sourceBytesUsed=None,
                    nasBytesFree=None, transferredBytes=None, changed=False,
-                   mutationPerformed=False, sourceStillMounted=False)
+                   mutation_performed=False, sourceStillMounted=False)
     original_ro = None
     protection_attempted = False
     mounted = False
@@ -233,17 +234,17 @@ def _act(plan: dict, receipt: dict) -> dict:
         try:
             metadata = os.lstat(imports)
         except FileNotFoundError:
-            receipt.update(changed=True, mutationPerformed=True)
+            receipt.update(changed=True, mutation_performed=True)
             os.mkdir(imports, 0o755)
             imports_made = True
         else:
             if not stat.S_ISDIR(metadata.st_mode):
                 _fail(receipt, "destination-not-directory", "import-destination")
         try:
-            receipt.update(changed=True, mutationPerformed=True)
+            receipt.update(changed=True, mutation_performed=True)
             os.mkdir(dest, 0o755)
         except FileExistsError:
-            receipt.update(changed=imports_made, mutationPerformed=imports_made)
+            receipt.update(changed=imports_made, mutation_performed=imports_made)
             _fail(receipt, "destination-exists", "import-destination")
         runtime._record(receipt, "import-destination", True, importsMade=imports_made)
         base = [_RSYNC, "-rlpt", "--no-owner", "--no-group", "--chmod=u+rwX"]
@@ -329,7 +330,7 @@ def _act(plan: dict, receipt: dict) -> dict:
         raise runtime._attach_failure(receipt, failure) from None
     finally:
         os.close(nas_fd)
-    receipt.update(ok=True, firstMissingSignal="none")
+    receipt.update(ok=True, first_missing_signal=None)
     return receipt
 
 
@@ -343,6 +344,6 @@ def act(plan: dict, receipt: dict) -> dict:
         raise runtime._attach_failure(receipt, failure) from None
     except (KeyError, TypeError, ValueError, OSError):
         receipt.setdefault("changed", False)
-        receipt.setdefault("mutationPerformed", False)
+        receipt.setdefault("mutation_performed", False)
         failure = runtime.Refusal(_PREFIX + "plan-invalid", "import-plan", receipt=receipt)
         raise runtime._attach_failure(receipt, failure) from None

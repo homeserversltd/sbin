@@ -10,14 +10,15 @@ from typing import Any, NoReturn, Sequence
 from _envelope import attach as attach_envelope, read as read_envelope
 from agathodaimon.storage.drive import deed
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 
 def _receipt(device):
-    return {"ok": False, "firstMissingSignal": "none", "device": device,
+    return {"ok": False, "first_missing_signal": None, "device": device,
             "partition": None, "disk": None, "fstype": None, "label": None,
             "mount": None, "share": None, "uri": None, "unc": None,
             "ownerWritable": False, "alreadyMounted": False,
-            "mutationPerformed": False, "shareServed": False,
+            "mutation_performed": False, "shareServed": False,
             "rolledBack": False, "directMountStarted": False,
             "createdMountpoint": False, "failedStep": None, "mountLeftStanding": False,
             "rollbackSignal": None, "mutationUnknown": False, "steps": []}
@@ -125,7 +126,7 @@ def _rollback(receipt, ledger, rebuild_shares, expected_identity, *, unreaped=Fa
 
     entries = observe()
     if entries:
-        receipt.update(mutationPerformed=True, mountLeftStanding=True)
+        receipt.update(mutation_performed=True, mountLeftStanding=True)
     if unreaped:
         receipt["mutationUnknown"] = True
         return
@@ -146,8 +147,8 @@ def _rollback(receipt, ledger, rebuild_shares, expected_identity, *, unreaped=Fa
                 receipt["mutationUnknown"] = True
             entries = observe()
             if entries:
-                receipt.update(firstMissingSignal="agathodaimon-drive-busy", failedStep="drive-rollback-umount",
-                               unmounted=path, mutationPerformed=True, mountLeftStanding=True)
+                receipt.update(first_missing_signal="agathodaimon-drive-busy", failedStep="drive-rollback-umount",
+                               unmounted=path, mutation_performed=True, mountLeftStanding=True)
                 return
             if entries is None or unreaped_umount:
                 return
@@ -156,10 +157,10 @@ def _rollback(receipt, ledger, rebuild_shares, expected_identity, *, unreaped=Fa
         if entries is None:
             return
         if entries:
-            receipt.update(firstMissingSignal="agathodaimon-drive-busy", failedStep="drive-rollback-umount",
-                           unmounted=path, mutationPerformed=True, mountLeftStanding=True)
+            receipt.update(first_missing_signal="agathodaimon-drive-busy", failedStep="drive-rollback-umount",
+                           unmounted=path, mutation_performed=True, mountLeftStanding=True)
             return
-    receipt.update(mutationPerformed=False, mountLeftStanding=False)
+    receipt.update(mutation_performed=False, mountLeftStanding=False)
     clean = _forget_unmounted(receipt, ledger)
     try:
         reply = rebuild_shares(exclude_mountpoints=(path,))
@@ -255,7 +256,7 @@ def _act_body(device, dry_run, rebuild_shares, ledger, receipt, context):
         _step(receipt, "drive-mount", result.returncode == 0, {"returnCode": result.returncode})
         if result.returncode != 0:
             _refuse("agathodaimon-drive-mount-failed", "drive-mount", result.returncode)
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
     try:
         receipt["ownerWritable"] = _mount_readback(_drive.mountinfo_entries(), path, data, fstype, uid)
         _step(receipt, "drive-mount-readback", True, {"ownerWritable": receipt["ownerWritable"]})
@@ -274,7 +275,7 @@ def _act_body(device, dry_run, rebuild_shares, ledger, receipt, context):
         except Exception:
             _refuse("agathodaimon-drive-shares-refused", "drive-shares")
         if not isinstance(reply, dict) or reply.get("ok") is not True:
-            receipt["shareFailure"] = reply.get("firstMissingSignal") if isinstance(reply, dict) else None
+            receipt["shareFailure"] = receipt_signal(reply) if isinstance(reply, dict) else None
             if isinstance(reply, dict) and isinstance(receipt["shareFailure"], str) and receipt["shareFailure"].endswith("command-group-unreaped"):
                 raise runtime.Refusal(receipt["shareFailure"], reply.get("failedStep") or "drive-shares")
             _refuse("agathodaimon-drive-shares-refused", "drive-shares")
@@ -299,7 +300,7 @@ def _act(device, dry_run, rebuild_shares, ledger, receipt, context):
             unreaped = failure.signal_name.endswith("command-group-unreaped")
         else:
             signal, step, code, unreaped = "agathodaimon-drive-operation-unavailable", "drive-operation", None, False
-        receipt.update(firstMissingSignal=signal, failedStep=step)
+        receipt.update(first_missing_signal=nullable_signal(signal), failedStep=step)
         if code is not None:
             receipt["returnCode"] = code
         _step(receipt, step, False, {})
@@ -316,22 +317,22 @@ def add_drive(device, *, dry_run=False, rebuild_shares=None, ledger=None) -> dic
             _refuse("agathodaimon-drive-root-required", "drive-root")
         _act(device, dry_run, rebuild_shares, ledger, receipt, context)
     except runtime.Refusal as failure:
-        receipt.update(firstMissingSignal=_drive_signal(failure.signal_name), failedStep=failure.step)
+        receipt.update(first_missing_signal=nullable_signal(_drive_signal(failure.signal_name)), failedStep=failure.step)
         if failure.return_code is not None:
             receipt["returnCode"] = failure.return_code
         _step(receipt, failure.step, False, {})
     except Exception:
-        receipt.update(firstMissingSignal="agathodaimon-drive-operation-unavailable", failedStep="drive-operation")
+        receipt.update(first_missing_signal="agathodaimon-drive-operation-unavailable", failedStep="drive-operation")
         if receipt["directMountStarted"] and context:
             try:
                 with runtime.drive_guard():
                     _rollback(receipt, context["ledger"], context["rebuild_shares"], context["identity"])
             except Exception:
                 receipt["mutationUnknown"] = True
-    if receipt["directMountStarted"] and receipt["mutationPerformed"]:
+    if receipt["directMountStarted"] and receipt["mutation_performed"]:
         try:
             logged = deed.record("drive-add", receipt["ok"], int((time.monotonic() - started) * 1000),
-                                 signal=None if receipt["ok"] else receipt["firstMissingSignal"])
+                                 signal=None if receipt["ok"] else receipt["first_missing_signal"])
         except Exception:
             logged = False
         if not logged:
@@ -345,7 +346,7 @@ def dispatch(request: Any) -> dict[str, Any]:
     dry_run = payload.get("dry-run", False)
     if type(dry_run) is not bool:
         receipt = _receipt(payload.get("device"))
-        receipt.update(firstMissingSignal="agathodaimon-drive-dry-run-invalid", failedStep="request")
+        receipt.update(first_missing_signal="agathodaimon-drive-dry-run-invalid", failedStep="request")
     else:
         receipt = add_drive(payload.get("device"), dry_run=dry_run)
     return attach_envelope(receipt, request)
@@ -358,7 +359,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         receipt = dispatch(request)
     except ValueError:
         receipt = _receipt(None)
-        receipt.update(firstMissingSignal="agathodaimon-drive-request-invalid", failedStep="request")
+        receipt.update(first_missing_signal="agathodaimon-drive-request-invalid", failedStep="request")
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))
     return 0 if receipt.get("ok") is True else 1
 

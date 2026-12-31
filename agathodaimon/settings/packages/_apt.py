@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ._spine import evaluate_plan, validate_package
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 _ACTIONS = frozenset({"install", "remove", "purge", "autoremove", "repair"})
 _SUMMARY = re.compile(
@@ -45,7 +46,7 @@ try:
     import apt
     import apt_pkg
 except Exception:
-    emit({"ok": False, "firstMissingSignal": "apt-not-available"})
+    emit({"ok": False, "first_missing_signal": "apt-not-available"})
 
 try:
     request = json.load(sys.stdin)
@@ -53,7 +54,7 @@ try:
     names = request["packages"]
     install_recommends = request["install_recommends"]
     if not isinstance(names, list) or type(install_recommends) is not bool:
-        emit({"ok": False, "firstMissingSignal": "package-request-invalid"})
+        emit({"ok": False, "first_missing_signal": "package-request-invalid"})
     apt_pkg.config.set("APT::Install-Recommends", "true" if install_recommends else "false")
     cache = apt.Cache()
     requested_purge = set(names) if action == "purge" else set()
@@ -63,7 +64,7 @@ try:
             try:
                 package = cache[name]
             except KeyError:
-                emit({"ok": False, "firstMissingSignal": "package-not-found"})
+                emit({"ok": False, "first_missing_signal": "package-not-found"})
             if action == "install":
                 package.mark_install(auto_fix=True, auto_inst=True, from_user=True)
             else:
@@ -72,14 +73,14 @@ try:
                     and package._pkg.current_state == apt_pkg.CURSTATE_CONFIG_FILES
                 )
                 if not package.is_installed and not (action == "purge" and config_files_only):
-                    emit({"ok": False, "firstMissingSignal": "apt-package-not-installed"})
+                    emit({"ok": False, "first_missing_signal": "apt-package-not-installed"})
                 package.mark_delete(auto_fix=True, purge=(action == "purge"))
     elif action == "autoremove":
         for package in cache:
             if package.is_installed and package.is_auto_removable:
                 package.mark_delete(auto_fix=True)
     else:
-        emit({"ok": False, "firstMissingSignal": "invalid-action"})
+        emit({"ok": False, "first_missing_signal": "invalid-action"})
 
     planned = {"install": [], "upgrade": [], "downgrade": [], "remove": [], "purge": []}
     selected_versions = {}
@@ -93,7 +94,7 @@ try:
             installed = package.installed
             candidate = package.candidate
             if candidate is None:
-                emit({"ok": False, "firstMissingSignal": "apt-candidate-unavailable"})
+                emit({"ok": False, "first_missing_signal": "apt-candidate-unavailable"})
             comparison = apt_pkg.version_compare(candidate.version, installed.version)
             if comparison > 0:
                 planned["upgrade"].append(name)
@@ -102,18 +103,18 @@ try:
                 planned["downgrade"].append(name)
                 selected_versions[name] = candidate
             else:
-                emit({"ok": False, "firstMissingSignal": "apt-plan-unclassifiable"})
+                emit({"ok": False, "first_missing_signal": "apt-plan-unclassifiable"})
         else:
             candidate = package.candidate
             if candidate is None:
-                emit({"ok": False, "firstMissingSignal": "apt-candidate-unavailable"})
+                emit({"ok": False, "first_missing_signal": "apt-candidate-unavailable"})
             planned["install"].append(name)
             selected_versions[name] = candidate
 
     for lane in planned:
         planned[lane] = sorted(set(planned[lane]))
     if action == "purge" and not requested_purge.issubset(set(planned["purge"])):
-        emit({"ok": False, "firstMissingSignal": "apt-plan-unclassifiable"})
+        emit({"ok": False, "first_missing_signal": "apt-plan-unclassifiable"})
 
     download_bytes = 0
     disk_delta_bytes = 0
@@ -123,13 +124,13 @@ try:
             download_bytes += int(candidate.size)
             disk_delta_bytes += int(candidate.installed_size)
         except (AttributeError, TypeError, ValueError):
-            emit({"ok": False, "firstMissingSignal": "apt-size-metadata-unavailable"})
+            emit({"ok": False, "first_missing_signal": "apt-size-metadata-unavailable"})
         try:
             old = cache[name].installed
             if old is not None:
                 disk_delta_bytes -= int(old.installed_size)
         except (AttributeError, TypeError, ValueError):
-            emit({"ok": False, "firstMissingSignal": "apt-size-metadata-unavailable"})
+            emit({"ok": False, "first_missing_signal": "apt-size-metadata-unavailable"})
     for name in planned["remove"] + planned["purge"]:
         installed = cache[name].installed
         if installed is not None:
@@ -138,12 +139,12 @@ try:
                 if installed_size < 0:
                     raise ValueError
             except (AttributeError, TypeError, ValueError):
-                emit({"ok": False, "firstMissingSignal": "apt-size-metadata-unavailable"})
+                emit({"ok": False, "first_missing_signal": "apt-size-metadata-unavailable"})
             disk_delta_bytes -= installed_size
             continue
         if (name not in requested_purge
                 or cache[name]._pkg.current_state != apt_pkg.CURSTATE_CONFIG_FILES):
-            emit({"ok": False, "firstMissingSignal": "apt-size-metadata-unavailable"})
+            emit({"ok": False, "first_missing_signal": "apt-size-metadata-unavailable"})
         try:
             size_result = subprocess.run(
                 ["dpkg-query", "-W", "-f=${Installed-Size}\\t${Status}\\n", name],
@@ -151,17 +152,17 @@ try:
                 timeout=10, check=False,
             )
         except (OSError, subprocess.SubprocessError, UnicodeError):
-            emit({"ok": False, "firstMissingSignal": "apt-size-metadata-unavailable"})
+            emit({"ok": False, "first_missing_signal": "apt-size-metadata-unavailable"})
         fields = size_result.stdout.rstrip("\n").split("\t")
         if (size_result.returncode != 0 or len(fields) != 2
                 or not fields[1].endswith(" config-files")):
-            emit({"ok": False, "firstMissingSignal": "apt-size-metadata-unavailable"})
+            emit({"ok": False, "first_missing_signal": "apt-size-metadata-unavailable"})
         try:
             installed_size = int(fields[0])
             if installed_size < 0:
                 raise ValueError
         except ValueError:
-            emit({"ok": False, "firstMissingSignal": "apt-size-metadata-unavailable"})
+            emit({"ok": False, "first_missing_signal": "apt-size-metadata-unavailable"})
         disk_delta_bytes -= installed_size * 1024
 
     environment = os.environ.copy()
@@ -192,7 +193,7 @@ try:
             continue
         name = package.name
         if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]{1,127}", name):
-            emit({"ok": False, "firstMissingSignal": "apt-package-metadata-unclassifiable"})
+            emit({"ok": False, "first_missing_signal": "apt-package-metadata-unclassifiable"})
         installed = package.installed
         record = installed.record
         try:
@@ -200,7 +201,7 @@ try:
             pre_depends = dependency_names(record.get("Pre-Depends", ""))
             provided = dependency_names(record.get("Provides", ""))
         except Exception:
-            emit({"ok": False, "firstMissingSignal": "apt-dependency-metadata-unavailable"})
+            emit({"ok": False, "first_missing_signal": "apt-dependency-metadata-unavailable"})
         current = {
             "essential": bool(package.essential) or str(record.get("Essential", "")).lower() == "yes",
             "protected": str(record.get("Protected", "")).lower() == "yes",
@@ -225,7 +226,7 @@ try:
 except SystemExit:
     raise
 except Exception:
-    emit({"ok": False, "firstMissingSignal": "apt-simulation-failed"})
+    emit({"ok": False, "first_missing_signal": "apt-simulation-failed"})
 '''
 
 
@@ -240,7 +241,7 @@ def _result(action: str | None, *, ok: bool, plan: Mapping[str, Any] | None = No
         "blocked_reason": reason,
         "protected_hits": list(hits or []),
         "plan": dict(plan or _EMPTY_PLAN),
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }
 
 
@@ -299,17 +300,17 @@ def _call_python_apt(action: str, packages: list[str],
             timeout=120, check=False, env=environment,
         )
     except FileNotFoundError:
-        return {"ok": False, "firstMissingSignal": "apt-not-available"}
+        return {"ok": False, "first_missing_signal": "apt-not-available"}
     except (OSError, subprocess.SubprocessError, UnicodeError):
-        return {"ok": False, "firstMissingSignal": "apt-helper-failed"}
+        return {"ok": False, "first_missing_signal": "apt-helper-failed"}
     try:
         value = json.loads(result.stdout)
     except (ValueError, TypeError):
-        return {"ok": False, "firstMissingSignal": "apt-helper-output-unclassifiable"}
+        return {"ok": False, "first_missing_signal": "apt-helper-output-unclassifiable"}
     if not isinstance(value, dict):
-        return {"ok": False, "firstMissingSignal": "apt-helper-output-unclassifiable"}
-    if result.returncode != 0 and value.get("firstMissingSignal") != "apt-not-available":
-        return {"ok": False, "firstMissingSignal": "apt-helper-failed"}
+        return {"ok": False, "first_missing_signal": "apt-helper-output-unclassifiable"}
+    if result.returncode != 0 and receipt_signal(value) != "apt-not-available":
+        return {"ok": False, "first_missing_signal": "apt-helper-failed"}
     return value
 
 
@@ -675,7 +676,7 @@ def simulate(action: Any, packages: Any, install_recommends: Any = True) -> dict
     if shutil.which("apt-get") is None:
         return _result(action, ok=False, signal="apt-not-available", reason="APT is unavailable.")
     helper = None if action == "repair" else _call_python_apt(action, names, install_recommends)
-    if helper is None or helper.get("firstMissingSignal") == "apt-not-available":
+    if helper is None or receipt_signal(helper) == "apt-not-available":
         fallback = _fallback_plan(action, names, install_recommends)
         if fallback is None:
             signal = "apt-not-available" if shutil.which("apt-get") is None else "apt-fallback-unavailable-or-unclassifiable"
@@ -683,7 +684,7 @@ def simulate(action: Any, packages: Any, install_recommends: Any = True) -> dict
         plan, dpkg_meta = fallback
     else:
         if helper.get("ok") is not True:
-            signal = helper.get("firstMissingSignal")
+            signal = receipt_signal(helper)
             if not isinstance(signal, str) or not signal:
                 signal = "apt-helper-failed"
             return _result(action, ok=False, blocked=True, reason=signal, signal=signal)
@@ -714,5 +715,5 @@ def simulate(action: Any, packages: Any, install_recommends: Any = True) -> dict
         "blocked_reason": reason,
         "protected_hits": hits,
         "plan": dict(plan),
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }

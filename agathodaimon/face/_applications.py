@@ -128,7 +128,7 @@ def bar(payload: dict[str, Any]) -> Mapping[str, Any]:
             )
         _write_lock_state(fd, not prior)
     return {
-        "ok": True, "firstMissingSignal": "none", "changed": True,
+        "ok": True, "first_missing_signal": None, "changed": True,
         "lock_path": str(lock_path), "hidden": not prior,
         "socket_source": socket_source,
     }
@@ -458,7 +458,7 @@ def _toggle_component_chooser() -> Mapping[str, Any]:
                     _component_chooser_stop(environment, pending_launch=None if scope_seen else process)
                 raise
         return {
-            "ok": True, "firstMissingSignal": "none", "changed": True,
+            "ok": True, "first_missing_signal": None, "changed": True,
             "program": _COMPONENT_CHOOSER, "running": pid is not None, "lock_path": str(lock_path),
             "socket_source": socket_source,
             **({"pid": pid} if pid is not None else {}),
@@ -503,7 +503,7 @@ def app(payload: dict[str, Any]) -> Mapping[str, Any]:
                 )
             _write_lock_state(fd, False)
             return {
-                "ok": True, "firstMissingSignal": "none", "changed": True,
+                "ok": True, "first_missing_signal": None, "changed": True,
                 "program": program, "running": False, "lock_path": str(lock_path),
                 "socket_source": socket_source,
             }
@@ -526,7 +526,7 @@ def app(payload: dict[str, Any]) -> Mapping[str, Any]:
             )
         _write_lock_state(fd, True)
         return {
-            "ok": True, "firstMissingSignal": "none", "changed": True,
+            "ok": True, "first_missing_signal": None, "changed": True,
             "program": program, "running": True, "pid": process.pid,
             "lock_path": str(lock_path), "socket_source": socket_source,
         }

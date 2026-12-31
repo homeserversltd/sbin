@@ -5,6 +5,7 @@ import subprocess
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 DELAY_SECONDS = 2
@@ -22,17 +23,17 @@ def _schedule(action: str) -> dict:
             ]),
         )
     except (OSError, subprocess.SubprocessError, UnicodeError):
-        return {"ok": False, "firstMissingSignal": SCHEDULE_FAILED}
+        return {"ok": False, "first_missing_signal": nullable_signal(SCHEDULE_FAILED)}
     if scheduled.returncode != 0:
-        return {"ok": False, "firstMissingSignal": SCHEDULE_FAILED}
-    return {"ok": True, "firstMissingSignal": "none", "action": action, "delayedSeconds": DELAY_SECONDS}
+        return {"ok": False, "first_missing_signal": nullable_signal(SCHEDULE_FAILED)}
+    return {"ok": True, "first_missing_signal": None, "action": action, "delayedSeconds": DELAY_SECONDS}
 
 
 def main(action: str) -> int:
     try:
         request = _envelope.read_fields()
     except _envelope.EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "appliance-power-request-invalid"}
+        receipt = {"ok": False, "first_missing_signal": "appliance-power-request-invalid"}
     else:
         receipt = _envelope.attach(_schedule(action), request)
     print(json.dumps(receipt, separators=(",", ":")))

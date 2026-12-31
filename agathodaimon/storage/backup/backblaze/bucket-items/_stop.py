@@ -3,6 +3,7 @@ import json
 
 from agathodaimon import _envelope
 from agathodaimon.storage.backup.backblaze import shared
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def run(act, request):
@@ -11,7 +12,7 @@ def run(act, request):
     metadata["op"] = act
     result = shared.main_for("bucket-items", {"actuator": "backblaze-bucket-items", "metadata": metadata}, True, deed_verb=prefix)
     if result.get("ok"):
-        result["firstMissingSignal"] = "none"
+        result["first_missing_signal"] = None
     else:
         signals = {
             "bucket-invalid": "bucket-invalid",
@@ -21,7 +22,7 @@ def run(act, request):
             "bucket-run-active": "bucket-run-active",
             "bucket changed; refresh before saving": "expected-mismatch",
         }
-        result["firstMissingSignal"] = prefix + "-" + signals.get(result.get("reason"), "unavailable")
+        result["first_missing_signal"] = nullable_signal(prefix + "-" + signals.get(result.get("reason"), "unavailable"))
     return _envelope.attach(result, request)
 
 

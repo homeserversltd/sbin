@@ -8,6 +8,7 @@ import stat
 
 from agathodaimon._envelope import attach, read
 from agathodaimon._nidus.path import runtime_root
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 HOME = "/home/owner"
 HOUSE_FOLDERS = ("Documents", "Pictures", "Music", "Videos", "Desktop")
@@ -161,7 +162,7 @@ def _result(signal, *, path=None, folders=None, truncated=False):
     return {"ok": signal == "none", "root": HOME, "path": path,
             "fullPath": None if path is None else full_path(path),
             "folders": [] if folders is None else folders, "truncated": truncated,
-            "firstMissingSignal": signal if signal == "none" else _SIGNAL + signal}
+            "first_missing_signal": nullable_signal(signal if signal == "none" else _SIGNAL + signal)}
 
 
 def _list(path, *, house):

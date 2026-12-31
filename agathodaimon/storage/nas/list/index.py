@@ -15,7 +15,7 @@ def main(argv=None):
         result = listing(request.payload.get("path", ""))
     except (EnvelopeError, ValueError, UnicodeError):
         result = {"ok": False, "path": None, "folders": [], "truncated": False,
-                  "firstMissingSignal": "agathodaimon-nas-request-invalid"}
+                  "first_missing_signal": "agathodaimon-nas-request-invalid"}
     if request is not None:
         result = attach(result, request)
     print(json.dumps(result, separators=(",", ":")))

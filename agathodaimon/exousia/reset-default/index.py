@@ -6,12 +6,13 @@ import sys
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon.exousia._common import invoke_library
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 _SIGNAL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 
 
 def _refuse(signal):
-    print(json.dumps({"ok": False, "firstMissingSignal": signal}, separators=(",", ":")))
+    print(json.dumps({"ok": False, "first_missing_signal": nullable_signal(signal)}, separators=(",", ":")))
 
 
 def _valid_hex(value):
@@ -51,10 +52,10 @@ def _main(argv=None):
         return 1
 
     if value.get("ok") is False:
-        signal = value.get("firstMissingSignal")
+        signal = receipt_signal(value)
         if not isinstance(signal, str) or _SIGNAL.fullmatch(signal) is None:
             signal = "exousia-reset-refused"
-        result = {"ok": False, "firstMissingSignal": signal}
+        result = {"ok": False, "first_missing_signal": nullable_signal(signal)}
     elif value.get("ok") is True:
         public_key, epoch = value.get("publicKey"), value.get("epoch")
         if not _valid_hex(public_key) or not _valid_hex(epoch):

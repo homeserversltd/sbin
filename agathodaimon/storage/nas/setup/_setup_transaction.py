@@ -26,6 +26,7 @@ from ._setup_preflight import _partition_path, _preflight, _preflight_reobserve,
 from ._setup_provision import _cleanup_key, _create_key, _export_named_key, _format_span, _zero
 from ._setup_rollback import _rollback, _rollback_receipt
 from ._setup_support import _record, _safe_step
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 LOCK_PATH = "/run/lock/agathodaimon-nas-setup.lock"
 
@@ -224,7 +225,7 @@ def _execute(receipt: dict[str, Any], request: dict[str, Any], info: dict[str, A
 
 
 def _perform(request: dict[str, Any]) -> dict[str, Any]:
-    receipt: dict[str, Any] = {"ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete",
+    receipt: dict[str, Any] = {"ok": False, "first_missing_signal": "agathodaimon-nas-not-complete",
                                "role": request.get("role"), "device": request.get("device"), "partition": None,
                                "partlabel": None, "mapper": None, "mountpoint": None, "steps": [],
                                "servicesStarted": [], "servicesNotRunning": [],
@@ -255,13 +256,13 @@ def _perform(request: dict[str, Any]) -> dict[str, Any]:
         receipt.update(partition=info["partition"], partlabel=info["partlabel"], mapper=info["mapper"], mountpoint=info["mountpoint"])
         key_identity, material = _execute(receipt, request, info)
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
         receipt["servicesStarted"] = list(info["servicesStarted"])
         return receipt
     except Refusal as failure:
         if not receipt["steps"] or receipt["steps"][-1]["step"] != failure.step:
             _record(receipt, failure.step, False, rc=failure.return_code)
-        receipt["firstMissingSignal"] = failure.signal_name
+        receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
         receipt["failedStep"] = _safe_step(failure.step)
         if failure.return_code is not None:
             receipt["returnCode"] = failure.return_code
@@ -271,19 +272,19 @@ def _perform(request: dict[str, Any]) -> dict[str, Any]:
             key_identity = key_identity or info.get("createdKeyIdentity")
             if info.get("mutations", {}).get("diskMutationAttempted") or key_identity is not None:
                 steps = _rollback_receipt(receipt, info, key_identity, info.get("mutations", {}),
-                                          receipt["firstMissingSignal"], failure.return_code)
+                                          receipt["first_missing_signal"], failure.return_code)
                 receipt["rollbackSteps"] = steps
                 receipt["rolledBack"] = bool(steps) and all(step.get("ok") is True for step in steps)
         return receipt
     except Exception:
-        receipt["firstMissingSignal"] = "agathodaimon-nas-transaction-aborted"
+        receipt["first_missing_signal"] = "agathodaimon-nas-transaction-aborted"
         receipt["failedStep"] = "transaction"
         if info is not None:
             receipt["servicesStarted"] = list(info.get("servicesStarted", []))
         if info is not None:
             key_identity = key_identity or info.get("createdKeyIdentity")
             if info.get("mutations", {}).get("diskMutationAttempted") or key_identity is not None:
-                steps = _rollback_receipt(receipt, info, key_identity, info.get("mutations", {}), receipt["firstMissingSignal"])
+                steps = _rollback_receipt(receipt, info, key_identity, info.get("mutations", {}), receipt["first_missing_signal"])
                 receipt["rollbackSteps"] = steps
                 receipt["rolledBack"] = bool(steps) and all(step.get("ok") is True for step in steps)
         return receipt
@@ -302,7 +303,7 @@ def _perform(request: dict[str, Any]) -> dict[str, Any]:
 
 def key_create(request: dict[str, Any]) -> dict[str, Any]:
     receipt: dict[str, Any] = {"ok": False,
-                               "firstMissingSignal": "agathodaimon-nas-not-complete",
+                               "first_missing_signal": "agathodaimon-nas-not-complete",
                                "role": request.get("role"), "device": request.get("device"),
                                "partition": None, "partlabel": None, "mapper": None, "mountpoint": None,
                                "steps": [], "servicesStarted": [], "servicesNotRunning": [],
@@ -338,16 +339,16 @@ def key_create(request: dict[str, Any]) -> dict[str, Any]:
         finally:
             _zero(material)
         receipt.update(keyCreated=identity is not None, createdKeyIdentity=identity,
-                       ok=True, firstMissingSignal="none")
+                       ok=True, first_missing_signal=None)
     except Refusal as failure:
         if not receipt["steps"] or receipt["steps"][-1]["step"] != failure.step:
             _record(receipt, failure.step, False, rc=failure.return_code)
-        receipt["firstMissingSignal"] = failure.signal_name
+        receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
         receipt["failedStep"] = _safe_step(failure.step)
         if failure.return_code is not None:
             receipt["returnCode"] = failure.return_code
     except Exception:
-        receipt["firstMissingSignal"] = "agathodaimon-nas-key-create-aborted"
+        receipt["first_missing_signal"] = "agathodaimon-nas-key-create-aborted"
         receipt["failedStep"] = "key-create"
         _record(receipt, "key-create", False, observed="unexpected-error")
     finally:
@@ -365,7 +366,7 @@ def key_create(request: dict[str, Any]) -> dict[str, Any]:
 
 def format(request: dict[str, Any]) -> dict[str, Any]:
     receipt: dict[str, Any] = {"ok": False,
-                               "firstMissingSignal": "agathodaimon-nas-not-complete",
+                               "first_missing_signal": "agathodaimon-nas-not-complete",
                                "role": request.get("role"), "device": request.get("device"),
                                "partition": None, "partlabel": None, "mapper": None, "mountpoint": None,
                                "createdPartitionIdentity": None, "steps": [], "servicesStarted": [],
@@ -400,11 +401,11 @@ def format(request: dict[str, Any]) -> dict[str, Any]:
         info["mutations"] = mutations
         material = _export_named_key(receipt, info["serviceRole"], "key-export")
         _format_span(receipt, info, material, mutations, info["partition"], info["device"], info["mapper"])
-        receipt.update(ok=True, firstMissingSignal="none")
+        receipt.update(ok=True, first_missing_signal=None)
     except Refusal as failure:
         if not receipt["steps"] or receipt["steps"][-1]["step"] != failure.step:
             _record(receipt, failure.step, False, rc=failure.return_code)
-        receipt["firstMissingSignal"] = failure.signal_name
+        receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
         receipt["failedStep"] = _safe_step(failure.step)
         if failure.return_code is not None:
             receipt["returnCode"] = failure.return_code
@@ -413,10 +414,10 @@ def format(request: dict[str, Any]) -> dict[str, Any]:
             receipt["rollbackSteps"] = steps
             receipt["rolledBack"] = bool(steps) and all(step.get("ok") is True for step in steps)
     except Exception:
-        receipt["firstMissingSignal"] = "agathodaimon-nas-format-aborted"
+        receipt["first_missing_signal"] = "agathodaimon-nas-format-aborted"
         receipt["failedStep"] = "format"
         if info is not None and mutations.get("diskMutationAttempted"):
-            steps = _rollback_receipt(receipt, info, None, mutations, receipt["firstMissingSignal"])
+            steps = _rollback_receipt(receipt, info, None, mutations, receipt["first_missing_signal"])
             receipt["rollbackSteps"] = steps
             receipt["rolledBack"] = bool(steps) and all(step.get("ok") is True for step in steps)
     finally:
@@ -439,7 +440,7 @@ def format(request: dict[str, Any]) -> dict[str, Any]:
 
 def seat(request: dict[str, Any]) -> dict[str, Any]:
     receipt: dict[str, Any] = {"ok": False,
-                               "firstMissingSignal": "agathodaimon-nas-not-complete",
+                               "first_missing_signal": "agathodaimon-nas-not-complete",
                                "role": request.get("role"), "device": request.get("device"),
                                "partition": None, "partlabel": None, "mapper": None, "mountpoint": None,
                                "createdPartitionIdentity": request.get("createdPartitionIdentity"),
@@ -472,11 +473,11 @@ def seat(request: dict[str, Any]) -> dict[str, Any]:
         receipt.update(partition=info["partition"], partlabel=info["partlabel"],
                        mapper=info["mapper"], mountpoint=info["mountpoint"])
         _seat_span(receipt, request, info, mutations, info["mapper"])
-        receipt.update(ok=True, firstMissingSignal="none")
+        receipt.update(ok=True, first_missing_signal=None)
     except Refusal as failure:
         if not receipt["steps"] or receipt["steps"][-1]["step"] != failure.step:
             _record(receipt, failure.step, False, rc=failure.return_code)
-        receipt["firstMissingSignal"] = failure.signal_name
+        receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
         receipt["failedStep"] = _safe_step(failure.step)
         if failure.return_code is not None:
             receipt["returnCode"] = failure.return_code
@@ -485,10 +486,10 @@ def seat(request: dict[str, Any]) -> dict[str, Any]:
             receipt["rollbackSteps"] = steps
             receipt["rolledBack"] = bool(steps) and all(step.get("ok") is True for step in steps)
     except Exception:
-        receipt["firstMissingSignal"] = "agathodaimon-nas-setup-seat-aborted"
+        receipt["first_missing_signal"] = "agathodaimon-nas-setup-seat-aborted"
         receipt["failedStep"] = "seat"
         if info is not None and (mutations.get("mountAttempted") or mutations.get("mapperOpenAttempted")):
-            steps = _rollback_receipt(receipt, info, None, mutations, receipt["firstMissingSignal"])
+            steps = _rollback_receipt(receipt, info, None, mutations, receipt["first_missing_signal"])
             receipt["rollbackSteps"] = steps
             receipt["rolledBack"] = bool(steps) and all(step.get("ok") is True for step in steps)
     finally:
@@ -516,7 +517,7 @@ def rollback(request: dict[str, Any]) -> dict[str, Any]:
         "services": [], "unitsStarted": [], "servicesStarted": [], "directMountStarted": False,
     }
     receipt: dict[str, Any] = {"ok": False,
-        "firstMissingSignal": "agathodaimon-nas-not-complete", "role": role, "device": device,
+        "first_missing_signal": "agathodaimon-nas-not-complete", "role": role, "device": device,
         "steps": [], "rollbackSteps": [], "servicesStarted": [], "servicesNotRunning": [],
         "diskRetained": None, "keyRetained": None}
     lock_fd = None
@@ -560,7 +561,7 @@ def rollback(request: dict[str, Any]) -> dict[str, Any]:
         for field in ("formatOk", "diskMutationAttempted", "diskCleanVerified", "seatMutationAttempted", "seatRolledBack"):
             value = request.get(field)
             if value is not None and type(value) is not bool:
-                receipt["firstMissingField"] = field
+                receipt["first_missing_field"] = field
                 raise Refusal("agathodaimon-nas-request-invalid", "rescue-witness")
         seat_mutation, seat_rollback = request.get("seatMutationAttempted"), request.get("seatRolledBack")
         seat_ran = seat_mutation is not None or seat_rollback is not None
@@ -583,7 +584,7 @@ def rollback(request: dict[str, Any]) -> dict[str, Any]:
             receipt["rollbackSteps"] = records
             if not records or not all(step.get("ok") is True for step in records):
                 raise Refusal("agathodaimon-nas-setup-rescue-incomplete", "rollback")
-            receipt.update(ok=True, firstMissingSignal="none")
+            receipt.update(ok=True, first_missing_signal=None)
         else:
             if format_ok is True:
                 receipt["diskRetained"] = "format-identity-missing-or-invalid"
@@ -600,18 +601,18 @@ def rollback(request: dict[str, Any]) -> dict[str, Any]:
                 receipt["rollbackSteps"] = records
                 if not records or not all(step.get("ok") is True for step in records):
                     raise Refusal("agathodaimon-nas-setup-rescue-key-cleanup-incomplete", "key-cleanup")
-                receipt.update(ok=True, firstMissingSignal="none")
+                receipt.update(ok=True, first_missing_signal=None)
             else:
                 if identity is not None:
                     receipt["keyRetained"] = "disk-clean-unverified"
                 raise Refusal("agathodaimon-nas-setup-rescue-witness-missing", "rescue-witness")
     except Refusal as failure:
-        receipt["firstMissingSignal"] = failure.signal_name
+        receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
         receipt["failedStep"] = _safe_step(failure.step)
         if not receipt["steps"] or receipt["steps"][-1]["step"] != failure.step:
             _record(receipt, failure.step, False, rc=failure.return_code)
     except Exception:
-        receipt["firstMissingSignal"] = "agathodaimon-nas-setup-rescue-aborted"
+        receipt["first_missing_signal"] = "agathodaimon-nas-setup-rescue-aborted"
         receipt["failedStep"] = "rollback"
     finally:
         if lock_fd is not None:

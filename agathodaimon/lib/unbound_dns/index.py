@@ -20,6 +20,7 @@ from agathodaimon._nidus.refusal import Refusal
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.lib.reload.index import reload_services
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 # Managed drop-in lineage carried from sbin 0851389; direct-file lineage remains above.
 class DnsError(Refusal):
@@ -77,7 +78,7 @@ class DnsManager:
         receipt = reload_services([self.SERVICE], command_runner=self._command_runner)
         step = receipt["services"][0]
         if not receipt["ok"]:
-            raise DnsError(receipt["firstMissingSignal"])
+            raise DnsError(receipt_signal(receipt) or "unbound-reload-failed")
         return step
 
     @staticmethod
@@ -242,7 +243,7 @@ class DnsManager:
             "target": str(self.target),
             "rootConfig": str(self.root_config),
             "targetExists": self.target.is_file() and not self.target.is_symlink(),
-            "firstMissingSignal": "none",
+            "first_missing_signal": None,
             "ok": True,
         }
 
@@ -251,7 +252,7 @@ class DnsManager:
         result = self.status()
         result["actuator"] = "network.dns.status"
         result["read"] = self.read()
-        result["mutationPerformed"] = False
+        result["mutation_performed"] = False
         return result
 
     def _owned_lines(self) -> list[str]:
@@ -450,7 +451,7 @@ class DnsManager:
             device["ptr_records"].sort(key=lambda item: (item["name"], item["provenance"]))
             records_with_provenance = device["a_records"] + device["ptr_records"]
             device["provenance"] = sorted({item["provenance"] for item in records_with_provenance})
-        return {"include": str(self.read_include), "exists": self.read_include.is_file(), "devices": [devices[key] for key in sorted(devices)], "aliases": sorted(aliases, key=lambda item: (item["name"], item["target"], item["provenance"])), "shipped_profile": profile, "mutationPerformed": False, "firstMissingSignal": "none"}
+        return {"include": str(self.read_include), "exists": self.read_include.is_file(), "devices": [devices[key] for key in sorted(devices)], "aliases": sorted(aliases, key=lambda item: (item["name"], item["target"], item["provenance"])), "shipped_profile": profile, "mutation_performed": False, "first_missing_signal": None}
 
     @staticmethod
     def canonical_name(hostname: str) -> str:
@@ -791,7 +792,7 @@ class DnsManager:
         mode = self.read_include.stat().st_mode & 0o777 if self.read_include.exists() else 0o644
         gateway_mode = gateway_path.stat().st_mode & 0o777 if gateway_previous is not None else 0o644
         changed = candidate != previous or gateway_candidate != gateway_previous or bool(sources)
-        receipt: dict[str, Any] = {"config_valid": False, "reload_outcome": "not-run", "live_query_readback": [], "mutationPerformed": False}
+        receipt: dict[str, Any] = {"config_valid": False, "reload_outcome": "not-run", "live_query_readback": [], "mutation_performed": False}
         def check() -> None:
             if sources is None:
                 self._validate_owned_staged(candidate, gateway_candidate)
@@ -841,7 +842,7 @@ class DnsManager:
             edits.insert(0, {"path": gateway_path, "candidate": gateway_candidate, "mode": gateway_mode})
         try:
             result = write(edits, check=check, reload=reload, readback=readback)
-            receipt["mutationPerformed"] = result["changed"]
+            receipt["mutation_performed"] = result["changed"]
             return receipt
         except WriteError as exc:
             if not exc.restore_errors and str(exc.cause) == "dns-adopt-source-moved":
@@ -903,7 +904,7 @@ class DnsManager:
         verification = self._candidate_apply(owned, [("A", canonical), ("PTR", reverse)], sources=sources, lifted=lifted)
         files = [str(self.read_include)] + [str(path) for path in sorted(sources) if path != self.read_include]
         return {"action": "device-name-adopt", "state": "adopted", "canonical_name": canonical,
-                "files": files, "mutationPerformed": verification["mutationPerformed"], "verification": verification}
+                "files": files, "mutation_performed": verification["mutation_performed"], "verification": verification}
 
     @identity_locked
     def create_device_name(self, hostname: str, address: str | None = None, *, move: bool = False, adopt: bool = False) -> dict[str, Any]:
@@ -920,10 +921,10 @@ class DnsManager:
         prepared = self.prepare_name_candidate(lines, lines, records, canonical=canonical, address=address, move=move)
         if not prepared["apply"]:
             return {"action": "device-name-create", "state": "noop", "canonical_name": canonical,
-                    "mutationPerformed": False, "verification": {"config_valid": None,
-                    "reload_outcome": "not-needed-idempotent", "live_query_readback": [], "mutationPerformed": False}}
+                    "mutation_performed": False, "verification": {"config_valid": None,
+                    "reload_outcome": "not-needed-idempotent", "live_query_readback": [], "mutation_performed": False}}
         verification = self._candidate_apply(prepared["lines"], [("A", canonical), ("PTR", prepared["reverse"])] + [("PTR", old) for old in prepared["reverses"]])
-        return {"action": "device-name-create", "state": "applied" if verification["mutationPerformed"] else "noop", "canonical_name": canonical, "mutationPerformed": verification["mutationPerformed"], "verification": verification}
+        return {"action": "device-name-create", "state": "applied" if verification["mutation_performed"] else "noop", "canonical_name": canonical, "mutation_performed": verification["mutation_performed"], "verification": verification}
 
     @identity_locked
     def remove_device_name(self, hostname: str, address: str) -> dict[str, Any]:
@@ -932,14 +933,14 @@ class DnsManager:
             lines = self._owned_records()
             retained = [line for line in lines if self._record_parts(line) != (reverse, "PTR", canonical, None)]
             verification = self._candidate_apply(retained, [("PTR", reverse)])
-            return {"action": "device-name-remove", "state": "applied" if verification["mutationPerformed"] else "noop", "canonical_name": canonical, "mutationPerformed": verification["mutationPerformed"], "verification": verification}
+            return {"action": "device-name-remove", "state": "applied" if verification["mutation_performed"] else "noop", "canonical_name": canonical, "mutation_performed": verification["mutation_performed"], "verification": verification}
         removals = {(canonical, "A", address, None), (reverse, "PTR", canonical, None)}
         lines = self._owned_records()
         present = removals & set(map(self._record_parts, lines))
         if present and present != removals:
             raise DnsError("dns-device-projection-incomplete")
         verification = self._candidate_apply([line for line in lines if self._record_parts(line) not in removals], [("A", canonical), ("PTR", reverse)] if present else [])
-        return {"action": "device-name-remove", "state": "applied" if verification["mutationPerformed"] else "noop", "canonical_name": canonical, "mutationPerformed": verification["mutationPerformed"], "verification": verification}
+        return {"action": "device-name-remove", "state": "applied" if verification["mutation_performed"] else "noop", "canonical_name": canonical, "mutation_performed": verification["mutation_performed"], "verification": verification}
 
     @identity_locked
     def create_alias(self, alias_label: str, hostname: str) -> dict[str, Any]:
@@ -950,7 +951,7 @@ class DnsManager:
             raise DnsError("dns-alias-owner-conflict")
         retained = [line for line in lines if self._record_parts(line)[0] != alias]
         verification = self._candidate_apply(retained + [f"{alias} IN CNAME {canonical}"], [("A", alias)])
-        return {"action": "alias-create", "state": "applied" if verification["mutationPerformed"] else "noop", "alias": alias, "mutationPerformed": verification["mutationPerformed"], "verification": verification}
+        return {"action": "alias-create", "state": "applied" if verification["mutation_performed"] else "noop", "alias": alias, "mutation_performed": verification["mutation_performed"], "verification": verification}
 
     @identity_locked
     def remove_alias(self, alias_label: str, hostname: str) -> dict[str, Any]:
@@ -959,7 +960,7 @@ class DnsManager:
         matches = self._alias_bindings(lines).get(alias) == canonical
         retained = [line for line in lines if not (matches and self._record_parts(line)[0] == alias)]
         verification = self._candidate_apply(retained, [("A", alias)] if matches else [])
-        return {"action": "alias-remove", "state": "applied" if verification["mutationPerformed"] else "noop", "alias": alias, "mutationPerformed": verification["mutationPerformed"], "verification": verification}
+        return {"action": "alias-remove", "state": "applied" if verification["mutation_performed"] else "noop", "alias": alias, "mutation_performed": verification["mutation_performed"], "verification": verification}
 
     @identity_locked
     def apply(self, metadata: dict[str, Any]) -> dict[str, Any]:
@@ -981,9 +982,9 @@ class DnsManager:
             "liveValidation": False,
             "reload": "not-run",
             "rollback": "not-needed",
-            "mutationPerformed": False,
+            "mutation_performed": False,
             "ok": True,
-            "firstMissingSignal": "none",
+            "first_missing_signal": None,
         }
         if dry_run:
             self._validate_staged(candidate)
@@ -1019,7 +1020,7 @@ class DnsManager:
         try:
             result = write([{"path": target, "candidate": candidate, "mode": mode}],
                            check=check, verify=verify, reload=reload, readback=readback)
-            receipt["mutationPerformed"] = result["changed"]
+            receipt["mutation_performed"] = result["changed"]
             return receipt
         except WriteError as exc:
             restored = any(row["step"] == "restore" for row in exc.parts["attempt"]["steps"])
@@ -1028,10 +1029,10 @@ class DnsManager:
             receipt["ok"] = False
             if exc.restore_errors:
                 receipt["rollback"] = "failed"
-                receipt["firstMissingSignal"] = f"{exc.cause}; dns-rollback-failed: {exc.restore_errors[0]}"
+                receipt["first_missing_signal"] = f"{exc.cause}; dns-rollback-failed: {exc.restore_errors[0]}"
             else:
                 receipt["rollback"] = "restored-and-revalidated"
-                receipt["firstMissingSignal"] = str(exc.cause)
+                receipt["first_missing_signal"] = nullable_signal(str(exc.cause))
             return receipt
 
 
@@ -1060,7 +1061,7 @@ def create_alias(alias_label: str, hostname: str, *, manager: DnsManager | None 
     ):
         verification = manager._candidate_apply(manager._owned_records(), [("A", alias)])
         return {
-            "action": "alias-create", "state": "applied" if verification["mutationPerformed"] else "noop", "alias": alias,
-            "mutationPerformed": verification["mutationPerformed"], "verification": verification,
+            "action": "alias-create", "state": "applied" if verification["mutation_performed"] else "noop", "alias": alias,
+            "mutation_performed": verification["mutation_performed"], "verification": verification,
         }
     return manager.create_alias(alias_label, hostname)

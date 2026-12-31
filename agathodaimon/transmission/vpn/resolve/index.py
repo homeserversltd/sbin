@@ -13,7 +13,7 @@ def main(argv=None):
         result.update({key: options[key] for key in ("provider", "protocol", "region", "dip", "dns", "rescan")})
         result.update(holdUnit=rt.HOLD_UNIT.format(options["provider"]), nativeUnit=rt.NATIVE_UNIT,
                       rpcPort=rt.portal_port(), namespacePresent=rt.VPN_NAMESPACE in rt.namespace_names(),
-                      ok=True, firstMissingSignal="none", mutationPerformed=False)
+                      ok=True, first_missing_signal=None, mutation_performed=False)
     except Exception as failure:
         result = rt.failure_receipt(failure)
     result = rt.finish(result, request)

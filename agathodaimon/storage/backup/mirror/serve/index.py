@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class Refusal(Exception):
@@ -42,7 +43,7 @@ def _paths():
 
 def _refuse(signal):
     # This is a read-only sender; a refused read leaves no deed.
-    print(json.dumps({"ok": False, "firstMissingSignal": signal},
+    print(json.dumps({"ok": False, "first_missing_signal": nullable_signal(signal)},
                      separators=(",", ":")), file=sys.stderr, flush=True)
     return 1
 

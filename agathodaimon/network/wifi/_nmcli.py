@@ -7,6 +7,7 @@ import subprocess
 from typing import Any, Sequence
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def redacted_request(request):
@@ -34,7 +35,7 @@ def _receipt(action: str, ok: bool, signal: str = "none") -> dict[str, Any]:
         "ok": ok,
         "action": action,
         "completed": ok,
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }
 
 

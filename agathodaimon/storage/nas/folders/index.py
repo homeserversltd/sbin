@@ -17,13 +17,14 @@ from agathodaimon.storage.nas.runtime import (
 from agathodaimon.storage.nas.setup._setup import (
     PORTAL_FOLDER_LAYOUT, _config_source, _open_directory_nofollow, _read_regular_nofollow,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 
 def _failure(signal: str, step: str, role: str | None = None) -> dict[str, Any]:
-    return {"ok": False, "firstMissingSignal": signal, "role": role,
+    return {"ok": False, "first_missing_signal": nullable_signal(signal), "role": role,
             "partition": None, "mapper": None, "mountpoint": None, "applications": 0,
-            "steps": [], "failedStep": step, "mutationPerformed": False,
+            "steps": [], "failedStep": step, "mutation_performed": False,
             "paths": [], "differences": [], "absent": []}
 
 
@@ -170,7 +171,7 @@ def _observe(role: str, receipt: dict[str, Any]) -> None:
     info = _attached_info(role, receipt)
     entries, included = _raw_config(receipt, info["mountpoint"])
     _observe_layout(receipt, role, info["mountpoint"], entries, included)
-    receipt.update(ok=True, firstMissingSignal="none", failedStep=None)
+    receipt.update(ok=True, first_missing_signal=None, failedStep=None)
 
 
 def dispatch(request: Any) -> dict[str, Any]:
@@ -182,9 +183,9 @@ def dispatch(request: Any) -> dict[str, Any]:
         _role_info(role)
         _observe(role, receipt)
     except Refusal as failure:
-        receipt.update(ok=False, firstMissingSignal=failure.signal_name, failedStep=failure.step)
+        receipt.update(ok=False, first_missing_signal=nullable_signal(failure.signal_name), failedStep=failure.step)
     except Exception:
-        receipt.update(ok=False, firstMissingSignal="agathodaimon-nas-folders-aborted", failedStep="folders")
+        receipt.update(ok=False, first_missing_signal="agathodaimon-nas-folders-aborted", failedStep="folders")
     return attach_envelope(receipt, request)
 
 

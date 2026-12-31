@@ -11,6 +11,7 @@ from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _PREFIX = "agathodaimon-update-schedule-"
 _KEYWORDS = {"hourly", "daily", "weekly", "monthly", "quarterly", "yearly", "annually"}
@@ -124,13 +125,13 @@ def _set(path, calendar, result):
             metadata = path.stat()
             owner = (metadata.st_uid, metadata.st_gid) if os.geteuid() == 0 else None
             atomic_replace(path, candidate, mode=stat.S_IMODE(metadata.st_mode), owner=owner, prefix=".config.")
-            result.update(changed=True, mutationPerformed=True)
+            result.update(changed=True, mutation_performed=True)
         result.update(calendar=calendar, source="declared")
         if previous_timer == timer:
             return
 
         atomic_replace(timer_path, timer, mode=0o644)
-        result.update(timer_updated=True, changed=True, mutationPerformed=True)
+        result.update(timer_updated=True, changed=True, mutation_performed=True)
         if fixture is None:
             try:
                 reload = systemctl("daemon-reload")
@@ -143,7 +144,7 @@ def _set(path, calendar, result):
 def main(argv=None):
     del argv
     result = dict(calendar=None, source=None, timer_updated=False, changed=False,
-                  mutationPerformed=False, exceptionType="")
+                  mutation_performed=False, exceptionType="")
     try:
         calendar = _requested_calendar()
         path = appliance_runtime_path("config")
@@ -162,10 +163,10 @@ def main(argv=None):
         signal = "none"
 
     ok = signal == "none"
-    if result["mutationPerformed"]:
+    if result["mutation_performed"]:
         _deed.send("sbin", "update-schedule", ok, target="harmonia.timer",
                    outcome="changed" if ok else None, signal=signal)
-    result.update(ok=ok, firstMissingSignal=signal)
+    result.update(ok=ok, first_missing_signal=nullable_signal(signal))
     print(json.dumps(result, sort_keys=True))
     return 0 if ok else 1
 

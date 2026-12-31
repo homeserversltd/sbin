@@ -8,6 +8,7 @@ import time
 
 from _envelope import EnvelopeError, attach, read
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 LSBLK = "/usr/bin/lsblk"
 SMARTCTL = "/usr/sbin/smartctl"
@@ -57,7 +58,7 @@ def _errors(disk):
 
 def observe():
     deadline = time.monotonic() + 16
-    receipt = {"ok": False, "drives": [], "firstMissingSignal": "agathodaimon-nas-not-complete"}
+    receipt = {"ok": False, "drives": [], "first_missing_signal": "agathodaimon-nas-not-complete"}
     try:
         runtime._require_root({})
         result = runtime._run([LSBLK, "--json", "--tree", "--bytes", "--paths", "--output", "PATH,TYPE,PARTLABEL,MAJ:MIN,MODEL,SIZE,TRAN"], timeout=min(4, max(0, deadline - time.monotonic())), step="drive-census")
@@ -118,11 +119,11 @@ def observe():
                     except OSError:
                         raise runtime.Refusal("agathodaimon-nas-space-unavailable", "mount-space") from None
             receipt["drives"].append(row)
-        receipt.update(ok=True, firstMissingSignal="none")
+        receipt.update(ok=True, first_missing_signal=None)
     except runtime.Refusal as failure:
-        receipt["firstMissingSignal"] = failure.signal_name
+        receipt["first_missing_signal"] = nullable_signal(failure.signal_name)
     except (ValueError, KeyError, TypeError, UnicodeError):
-        receipt["firstMissingSignal"] = "agathodaimon-nas-drive-census-invalid"
+        receipt["first_missing_signal"] = "agathodaimon-nas-drive-census-invalid"
     return receipt
 
 
@@ -133,7 +134,7 @@ def main(argv=None):
         request = read(known_fields=())
         receipt = observe()
     except (EnvelopeError, ValueError, UnicodeError):
-        receipt = {"ok": False, "drives": [], "firstMissingSignal": "agathodaimon-nas-request-invalid"}
+        receipt = {"ok": False, "drives": [], "first_missing_signal": "agathodaimon-nas-request-invalid"}
     if request is not None:
         receipt = attach(receipt, request)
     print(json.dumps(receipt, separators=(",", ":")))

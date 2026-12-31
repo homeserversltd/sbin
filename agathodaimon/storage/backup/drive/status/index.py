@@ -7,6 +7,7 @@ import subprocess
 
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY, export_credential
 from agathodaimon.storage.backup.drive.ask.index import MAC, homeserver, post, proof, wipe
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def status():
@@ -28,9 +29,9 @@ def status():
         code, state = post(host, port, "/api/v1/storage/backup/pair/status", body)
         return {"ok": True, "state": "unknown" if code == 401 else state}
     except KeymanExportError as error:
-        return {"ok": False, "firstMissingSignal": "backup-drive-not-asked" if error.signal == MISSING_KEY else "backup-drive-status-failed"}
+        return {"ok": False, "first_missing_signal": nullable_signal("backup-drive-not-asked" if error.signal == MISSING_KEY else "backup-drive-status-failed")}
     except (OSError, ValueError, TypeError, AttributeError, RuntimeError, http.client.HTTPException, subprocess.SubprocessError):
-        return {"ok": False, "firstMissingSignal": "backup-drive-status-failed"}
+        return {"ok": False, "first_missing_signal": "backup-drive-status-failed"}
     finally:
         wipe(username)
         wipe(password)

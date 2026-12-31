@@ -1,5 +1,6 @@
 """Bluetooth radio posture and direct sysfs switching."""
 from agathodaimon._nidus.path import runtime_root
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class RadioError(ValueError):
@@ -32,10 +33,10 @@ def posture(items):
 def read():
     try:
         return {"ok": True, "action": "bluetooth-radio-get", "completed": True,
-                "firstMissingSignal": "none", **posture(radios())}
+                "first_missing_signal": None, **posture(radios())}
     except (OSError, UnicodeError, ValueError):
         return {"ok": False, "action": "bluetooth-radio-get", "completed": False,
-                "firstMissingSignal": "bluetooth-radio-read-failed"}
+                "first_missing_signal": "bluetooth-radio-read-failed"}
 
 
 def set_radio(payload, enabled):
@@ -56,10 +57,10 @@ def set_radio(payload, enabled):
             if soft.read_text(encoding="ascii").strip() != desired:
                 raise RadioError("bluetooth-radio-did-not-converge")
         return {"ok": True, "action": "bluetooth-radio", "completed": True,
-                "firstMissingSignal": "none", **posture(radios())}
+                "first_missing_signal": None, **posture(radios())}
     except RadioError as error:
         signal = str(error)
     except (OSError, UnicodeError, ValueError):
         signal = "bluetooth-radio-did-not-converge"
     return {"ok": False, "action": "bluetooth-radio", "completed": False,
-            "firstMissingSignal": signal}
+            "first_missing_signal": nullable_signal(signal)}

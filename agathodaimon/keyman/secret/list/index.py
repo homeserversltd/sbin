@@ -8,6 +8,7 @@ from agathodaimon._envelope import EnvelopeError, read
 from agathodaimon._nidus.json_splice import load
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.lib.keyman_custody.secrets import Refusal, SECRET_NAME, config_snapshot
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 @contextmanager
@@ -85,7 +86,7 @@ def answer(verb, signal, **fields):
     from agathodaimon._nidus.receipt import stamp_receipt
 
     ok = signal == "none"
-    print(json.dumps(stamp_receipt({"ok": ok, **fields, "firstMissingSignal": signal},
+    print(json.dumps(stamp_receipt({"ok": ok, **fields, "first_missing_signal": nullable_signal(signal)},
                                     "keyman/secret/" + verb), separators=(",", ":")))
     return 0 if ok else 1
 

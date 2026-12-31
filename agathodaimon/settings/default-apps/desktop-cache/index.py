@@ -19,6 +19,7 @@ if __name__ == "__main__" and not __package__:
                              "agathodaimon.settings.default-apps.desktop-cache.index", *sys.argv[1:]])
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _cache = import_module("agathodaimon.settings.default-apps._cache")
 DOMAINS = _cache.DOMAINS
@@ -37,7 +38,7 @@ def _emit(call) -> int:
             "invalid",
             ok=False,
             changed=False,
-            first_missing_signal=str(error),
+            first_missing_signal=nullable_signal(str(error)),
             state_schema=SCHEMA,
         )
     print(json.dumps(value, sort_keys=True))
@@ -45,8 +46,8 @@ def _emit(call) -> int:
 
 
 def _arguments_invalid() -> int:
-    print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-settings-default-apps-desktop-cache-arguments-invalid",
-                      "mutationPerformed": False}))
+    print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-settings-default-apps-desktop-cache-arguments-invalid",
+                      "mutation_performed": False}))
     return 2
 
 

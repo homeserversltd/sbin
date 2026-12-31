@@ -6,13 +6,14 @@ import os
 import stat
 
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def listing(path, *, blacklisted=None, first_only=False):
     result = {"ok": False, "path": path if isinstance(path, str) else None,
-              "folders": [], "truncated": False, "firstMissingSignal": "agathodaimon-nas-list-not-complete"}
+              "folders": [], "truncated": False, "first_missing_signal": "agathodaimon-nas-list-not-complete"}
     fd = None
     try:
         if (not isinstance(path, str) or path.startswith("/") or "\x00" in path
@@ -77,11 +78,11 @@ def listing(path, *, blacklisted=None, first_only=False):
             values = [] if first is None else [first]
         else:
             values = heapq.nsmallest(501, names())
-        result.update(ok=True, folders=values[:500], truncated=len(values) > 500, firstMissingSignal="none")
+        result.update(ok=True, folders=values[:500], truncated=len(values) > 500, first_missing_signal=None)
     except runtime.Refusal as failure:
-        result["firstMissingSignal"] = failure.signal_name
+        result["first_missing_signal"] = nullable_signal(failure.signal_name)
     except OSError:
-        result["firstMissingSignal"] = "agathodaimon-nas-list-unavailable"
+        result["first_missing_signal"] = "agathodaimon-nas-list-unavailable"
     finally:
         if fd is not None:
             os.close(fd)

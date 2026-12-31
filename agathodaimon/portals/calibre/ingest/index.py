@@ -15,6 +15,7 @@ import time
 from agathodaimon import _deed, _envelope
 from agathodaimon._nidus.refusal import Refusal
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 DEFAULT_LIBRARY = "/mnt/nas/books"
@@ -204,21 +205,21 @@ def _ingest(upload, library, extensions, result):
 def main(argv=None):
     del argv
     started = time.monotonic()
-    result = {"ok": True, **dict.fromkeys(COUNTS, 0), "quarantined": [], "firstMissingSignal": "none"}
+    result = {"ok": True, **dict.fromkeys(COUNTS, 0), "quarantined": [], "first_missing_signal": None}
     try:
         upload, library, extensions = _request()
     except (ValueError, RecursionError):
-        result.update(ok=False, firstMissingSignal="calibre-ingest-request-invalid")
+        result.update(ok=False, first_missing_signal="calibre-ingest-request-invalid")
     else:
         try:
             _ingest(upload, library, extensions, result)
         except Refusal as exc:
-            result.update(ok=False, firstMissingSignal=exc.signal)
+            result.update(ok=False, first_missing_signal=nullable_signal(exc.signal))
         except OSError:
-            result.update(ok=False, firstMissingSignal=FAILED)
+            result.update(ok=False, first_missing_signal=nullable_signal(FAILED))
 
     if any(result[key] for key in ("added", "duplicates", "failed")):
-        _deed.send("sbin", "calibre-ingest", result["ok"], signal=result["firstMissingSignal"],
+        _deed.send("sbin", "calibre-ingest", result["ok"], signal=result["first_missing_signal"],
                    duration_ms=int((time.monotonic() - started) * 1000),
                    counts={key: result[key] for key in COUNTS})
     print(json.dumps(result, separators=(",", ":")))

@@ -9,6 +9,7 @@ from agathodaimon._nidus.path import runtime_root
 from agathodaimon._nidus.receipt import emit
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import atomic_replace_at
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _NAME = "resolv.conf"
 _CANONICAL = b"search home.arpa\nnameserver 127.0.0.1\n"
@@ -103,7 +104,7 @@ def _act(converge, answer):
     steps = answer["attempt"]["steps"]
 
     def note_mutation():
-        answer["mutationPerformed"] = True
+        answer["mutation_performed"] = True
 
     with held_dir("homeserver-resolv-conf", path=path.parent, shared=not converge) as dir_fd:
         before, info = _read(dir_fd)
@@ -150,7 +151,7 @@ def _act(converge, answer):
 
 def main_for(*, converge):
     request = None
-    answer = {"changed": False, "mutationPerformed": False, "observed": None,
+    answer = {"changed": False, "mutation_performed": False, "observed": None,
               "could_change_to": {"target": "sealed HomeServer loopback resolver"},
               "attempt": {"attempted": False, "steps": []}}
     try:
@@ -166,6 +167,6 @@ def main_for(*, converge):
     drifted = not converge and signal == "resolv-conf-drifted"
     ok = current or drifted
     outcome = "current" if current else "drifted" if drifted else "failed"
-    answer.update(ok=ok, outcome=outcome, firstMissingSignal=signal,
-                  final_receipt={"ok": ok, "firstMissingSignal": signal})
+    answer.update(ok=ok, outcome=outcome, first_missing_signal=nullable_signal(signal),
+                  final_receipt={"ok": ok, "first_missing_signal": nullable_signal(signal)})
     return emit(_envelope.attach(answer, request) if request is not None else answer)

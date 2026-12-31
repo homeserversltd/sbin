@@ -107,12 +107,12 @@ def main(argv=None):
     try:
         request = _envelope.read_fields()
     except _envelope.EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "shell-login-request-invalid"}
+        receipt = {"ok": False, "first_missing_signal": "shell-login-request-invalid"}
     else:
         profile = _profile()
         banner, session = _PLANS[profile]
         observed = {"profile": profile, "vault": _vault(), "banner": banner, "session": session}
         receipt = _envelope.attach({"ok": True, **observed, "observed": observed,
-                                    "firstMissingSignal": None}, request)
+                                    "first_missing_signal": None}, request)
     print(json.dumps(receipt, ensure_ascii=False, separators=(",", ":")))
     return 0 if receipt["ok"] else 1

@@ -4,6 +4,7 @@ from agathodaimon import _envelope
 from agathodaimon.lib.kea_dhcp.index import DhcpError
 from agathodaimon.lib.unbound_dns.index import DnsError
 from agathodaimon.network.identity._plan import plan_identity
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def main(argv=None):
@@ -14,9 +15,9 @@ def main(argv=None):
         signal = result['plan']['signal']
         if signal is None and request.payload['settle'] and not result['diff']['empty']:
             signal = 'identity-did-not-take'
-        receipt = {'ok': signal is None, 'actuator': 'network.identity.device_plan', 'action': 'device_plan', 'result': result, 'mutationPerformed': False, 'firstMissingSignal': signal or 'none'}
+        receipt = {'ok': signal is None, 'actuator': 'network.identity.device_plan', 'action': 'device_plan', 'result': result, 'mutation_performed': False, 'first_missing_signal': nullable_signal(signal or 'none')}
     except (DhcpError, DnsError, _envelope.EnvelopeError, OSError, ValueError) as exc:
-        receipt = {'ok': False, 'mutationPerformed': False, 'firstMissingSignal': str(exc)}
+        receipt = {'ok': False, 'mutation_performed': False, 'first_missing_signal': nullable_signal(str(exc))}
     if request is not None:
         receipt = _envelope.attach(receipt, request)
     print(json.dumps(receipt, separators=(',', ':')))

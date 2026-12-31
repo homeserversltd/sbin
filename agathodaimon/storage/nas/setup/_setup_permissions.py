@@ -141,7 +141,7 @@ def _seat_change(receipt: dict[str, Any], fd: int, mountpoint: str, fallback: st
             receipt.update(failedPath=path, errno=failure.errno)
         raise
     receipt["_mutationAttempted"] = True
-    receipt["mutationPerformed"] = True
+    receipt["mutation_performed"] = True
     if path not in receipt["changedPaths"]:
         receipt["changedPaths"].append(path)
 
@@ -178,7 +178,7 @@ def _open_or_create_child(parent_fd: int, component: str, root_dev: int, root_fd
     try:
         _seat_change(receipt, parent_fd, mountpoint, mountpoint,
                      lambda: os.mkdir(component, 0o755, dir_fd=parent_fd), component)
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
     except FileExistsError:
         pass
     except OSError:
@@ -281,13 +281,13 @@ def _apply_permissions(receipt: dict[str, Any], info: dict[str, Any]) -> None:
                         expected_permissions.append((uid, gid, mode))
                         if (st.st_uid, st.st_gid) != (uid, gid):
                             if not receipt.get("_seatDetails"):
-                                receipt["mutationPerformed"] = True
+                                receipt["mutation_performed"] = True
                             _seat_change(receipt, fd, mountpoint, path,
                                          lambda: os.fchown(fd, uid, gid))
                         _permission_mount_guard(root_fd, mountpoint, expected_mapper, root_identity)
                         if stat.S_IMODE(os.fstat(fd).st_mode) != mode:
                             if not receipt.get("_seatDetails"):
-                                receipt["mutationPerformed"] = True
+                                receipt["mutation_performed"] = True
                             _seat_change(receipt, fd, mountpoint, path, lambda: os.fchmod(fd, mode))
                     observed_entries = [os.fstat(fd) for fd in targets]
                     current = os.fstat(current_fd)

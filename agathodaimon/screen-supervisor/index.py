@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def main(argv=None):
@@ -19,13 +20,13 @@ def main(argv=None):
         if isinstance(cause, json.JSONDecodeError) and not cause.doc.strip():
             request = None
         else:
-            print(json.dumps({"ok": False, "firstMissingSignal": str(error)}))
+            print(json.dumps({"ok": False, "first_missing_signal": nullable_signal(str(error))}))
             return 1
     payload = request.payload if request is not None else {}
     # This stop only runs the supervisor. Accept the old spelling without
     # using either the action field or the transition to select an act.
     if argv or payload.get("args", []) != [] or payload.get("action", "run") != "run":
-        receipt = {"ok": False, "firstMissingSignal": "screen-supervisor-action-invalid"}
+        receipt = {"ok": False, "first_missing_signal": "screen-supervisor-action-invalid"}
         print(json.dumps(_envelope.attach(receipt, request) if request else receipt))
         return 1
     path = str(Path(__file__).with_name("sway-seat-screen-supervisor"))
@@ -39,14 +40,14 @@ def main(argv=None):
         with contextlib.redirect_stdout(sys.stderr):
             module.main()
     except (OSError, RuntimeError) as error:
-        receipt = {"ok": False, "firstMissingSignal": str(error)}
+        receipt = {"ok": False, "first_missing_signal": nullable_signal(str(error))}
         print(json.dumps(_envelope.attach(receipt, request) if request else receipt))
         return 1
     except SystemExit as error:
         if error.code not in (None, 0):
-            receipt = {"ok": False, "firstMissingSignal": str(error.code)}
+            receipt = {"ok": False, "first_missing_signal": nullable_signal(str(error.code))}
             print(json.dumps(_envelope.attach(receipt, request) if request else receipt))
             return 1
-    receipt = {"ok": True, "firstMissingSignal": "none"}
+    receipt = {"ok": True, "first_missing_signal": None}
     print(json.dumps(_envelope.attach(receipt, request) if request else receipt))
     return 0

@@ -13,6 +13,7 @@ from agathodaimon import _envelope
 from agathodaimon._nidus.refusal import Refusal
 
 from ._module_toggle import list_disabled, toggle
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _MAX_INPUT_BYTES = 64 * 1024
 _HARMONIA = "/usr/local/bin/harmonia"
@@ -24,7 +25,7 @@ _PROFILE_INDEX = re.compile(r"^/etc/harmonia/profiles/[a-z0-9-]+/index\.json$")
 
 
 def _refuse(signal: str) -> int:
-    print(json.dumps({"ok": False, "firstMissingSignal": signal}, separators=(",", ":")))
+    print(json.dumps({"ok": False, "first_missing_signal": nullable_signal(signal)}, separators=(",", ":")))
     return 1
 
 

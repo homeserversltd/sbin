@@ -15,6 +15,7 @@ from pathlib import Path
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.settings import _programs, _shared
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 
 DOMAINS = (("desktop-entry-database", False), ("kde-kservice", True), ("wofi-drun", True))
@@ -24,7 +25,7 @@ def _refresh():
     cache = import_module("agathodaimon.settings.default-apps._cache")
     answer = cache.refresh(_shared.OWNER_USER, DOMAINS, home=_shared.home())
     if not answer.get("ok"):
-        raise ValueError(answer.get("firstMissingSignal") or "desktop-cache-failed")
+        raise ValueError(receipt_signal(answer) or "desktop-cache-failed")
 
 
 def _launcher_path(directory, slug, name, command):
@@ -135,20 +136,20 @@ def main(argv=None):
     try:
         request = read(known_fields=("row", "name", "command", "terminal"), secret=("name", "command"))
         if not request.payload:
-            result = {"ok": False, "firstMissingSignal": "no-fields-supplied", "mutationPerformed": False}
+            result = {"ok": False, "first_missing_signal": "no-fields-supplied", "mutation_performed": False}
         else:
             receipt = _shared.Receipt("default-apps", ["add"])
             try:
                 program_id, name, placed = _add(request.payload, receipt)
                 changed = placed or receipt.changed
                 result = receipt.finish(True, changed)
-                result.update(program={"value": program_id, "label": name, "icon": None}, mutationPerformed=changed)
+                result.update(program={"value": program_id, "label": name, "icon": None}, mutation_performed=changed)
             except Exception as error:
                 signal = str(error) if isinstance(error, ValueError) else "launcher-failed"
                 result = receipt.finish(False, False, signal)
-                result["mutationPerformed"] = False
+                result["mutation_performed"] = False
         result = attach(result, request)
     except (EnvelopeError, ValueError) as error:
-        result = {"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}
+        result = {"ok": False, "first_missing_signal": nullable_signal(str(error)), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1

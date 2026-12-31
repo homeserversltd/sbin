@@ -12,6 +12,7 @@ from agathodaimon._nidus import unit
 from agathodaimon.lib.identity_lock import identity_locked
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.lib.unbound_dns.index import CommandRunner, DnsError, DnsManager
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 class ResolverControl:
     """Bounded owner for the resolver-control portion of Unbound configuration."""
@@ -117,7 +118,7 @@ class ResolverControl:
             active = unit.systemctl("is-active", "--quiet", "unbound", runner=self.runner).returncode == 0
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise DnsError("resolver-service-status-unavailable") from exc
-        return {"ok": True, "action": "status", "adblockEnabled": matches[0].group("comment") is None, "upstreams": addresses, "dnsOverTls": dot, **blocklist, "unboundActive": active, "mutationPerformed": False, "firstMissingSignal": "none"}
+        return {"ok": True, "action": "status", "adblockEnabled": matches[0].group("comment") is None, "upstreams": addresses, "dnsOverTls": dot, **blocklist, "unboundActive": active, "mutation_performed": False, "first_missing_signal": None}
 
     @identity_locked
     def adblock(self, enabled: Any) -> dict[str, Any]:
@@ -131,7 +132,7 @@ class ResolverControl:
         line = f'{match.group("indent")}{"" if enabled else "# "}include: "/etc/unbound/blocklist.conf"{match.group("tail")}'
         after = before[:match.start()] + line + before[match.end():]
         self._install(before, after)
-        return {"ok": True, "action": "adblock", "enabled": enabled, "mutationPerformed": before != after, "reload": "reloaded", "firstMissingSignal": "none"}
+        return {"ok": True, "action": "adblock", "enabled": enabled, "mutation_performed": before != after, "reload": "reloaded", "first_missing_signal": None}
 
     def update_blocklist(self) -> dict[str, Any]:
         from ._blocklist import execute
@@ -173,7 +174,7 @@ class ResolverControl:
         lines.extend(f'    forward-addr: {address}{suffix}' for address in canonical)
         after = before[:start] + "\n".join(lines) + "\n" + before[end:]
         self._install(before, after)
-        return {"ok": True, "action": "upstream", "upstreams": canonical, "dnsOverTls": dot, "mutationPerformed": before != after, "reload": "reloaded", "firstMissingSignal": "none"}
+        return {"ok": True, "action": "upstream", "upstreams": canonical, "dnsOverTls": dot, "mutation_performed": before != after, "reload": "reloaded", "first_missing_signal": None}
 
 
 def resolver_control(action: str, metadata: Any = None) -> dict[str, Any]:
@@ -189,4 +190,4 @@ def resolver_control(action: str, metadata: Any = None) -> dict[str, Any]:
             return resolver.upstream(metadata)
         raise DnsError("resolver-action-invalid")
     except DnsError as exc:
-        return {"ok": False, "action": action, "mutationPerformed": False, "firstMissingSignal": str(exc)}
+        return {"ok": False, "action": action, "mutation_performed": False, "first_missing_signal": nullable_signal(str(exc))}

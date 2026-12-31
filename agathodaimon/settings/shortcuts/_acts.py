@@ -233,7 +233,7 @@ def set_shortcut(source, target):
         remaining += '\n'
     payload = (remaining + ''.join(ordered)).encode()
     if (path.exists() and path.read_bytes() == payload) or (not path.exists() and not payload):
-        result = {'ok': True, 'changed': False, 'mutationPerformed': False}
+        result = {'ok': True, 'changed': False, 'mutation_performed': False}
         return result
     if not backends.select_backend() and os.environ.get('CADUCEUS_SETTINGS_DRY_RUN') != '1':
         raise ValueError('sway-session-unavailable')
@@ -250,7 +250,7 @@ def set_shortcut(source, target):
             attempted = True
             _parity._sway_reload(receipt)
         result = receipt.finish(True, receipt.changed)
-        result['mutationPerformed'] = receipt.changed
+        result['mutation_performed'] = receipt.changed
         return result
     except Exception as error:
         mutated = receipt.changed

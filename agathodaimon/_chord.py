@@ -16,6 +16,7 @@ from agathodaimon._envelope import (
     _pin_bearing_exousia, _redact_declared, contains_secret, invalid_intent_field, secret_names,
 )
 from agathodaimon._seat import InvalidIntentSeat, dump_intent_projection
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_member, receipt_signal
 
 
 @dataclass(frozen=True)
@@ -178,7 +179,7 @@ def _resolve_arguments(value, request, completed, request_secrets, stage_secrets
 
 
 def _stage_changed(receipt):
-    values = [receipt.get(key) for key in ("changed", "mutationPerformed", "mutation_performed")]
+    values = (receipt.get("changed"), receipt_member(receipt, "mutation_performed"))
     booleans = [value for value in values if isinstance(value, bool)]
     return any(booleans) if booleans else None
 
@@ -251,14 +252,15 @@ def _walk_chord_inner(
     could_change_to = None
 
     def chord_receipt(ok, signal, failed, *, executed=False):
+        signal = nullable_signal(signal)
         return {"schema": "caduceus.chord.receipt.v1", "ok": ok, "routine_id": routine_id,
-                "stages": rows, "failedStage": failed, "firstMissingSignal": signal,
+                "stages": rows, "failed_stage": failed, "first_missing_signal": signal,
                 "observed": {"routine_id": routine_id, "stageCount": len(rows)} if executed else None,
                 "could_change_to": could_change_to,
                 "attempt": {"attempted": bool(rows),
                             "stages": [{"stage_id": row["stage_id"], "outcome": row["outcome"]}
                                        for row in rows]},
-                "final_receipt": {"ok": ok, "firstMissingSignal": signal, "failedStage": failed}}
+                "final_receipt": {"ok": ok, "first_missing_signal": signal, "failed_stage": failed}}
 
     def preflight_refusal(reason, *, log_deed=True, **extra):
         if log_deed and not dry_run:
@@ -296,7 +298,7 @@ def _walk_chord_inner(
 
     if failure := invalid_intent_field(envelope, seat):
         reason, _, key = failure
-        return preflight_refusal(reason, log_deed=False, firstMissingField=key)
+        return preflight_refusal(reason, log_deed=False, first_missing_field=key)
     if isinstance(payload, dict) and "dry-run" in payload:
         ring_stages = ([{"stage_id": "observe", "snake": ring["observe"]}] if ring is not None else [])
         for stage in ring_stages + serve + rescue + final:
@@ -308,7 +310,7 @@ def _walk_chord_inner(
             seat = runtime.intent_seat(target.parent) if target is not None else None
             reason = ("agathodaimon-dry-run-undeclared" if runtime.boolean_word(seat, "dry-run") is True
                       else "chord-dry-run-undeclared-stage")
-            return preflight_refusal(reason, log_deed=False, firstMissingField=stage["stage_id"])
+            return preflight_refusal(reason, log_deed=False, first_missing_field=stage["stage_id"])
     blocked = False
     settled_by = None
     last_executed = None
@@ -320,7 +322,7 @@ def _walk_chord_inner(
         interrupted[0] = False
         previous_row, previous_phase = last_executed
         previous_row["outcome"] = "stage-refused"
-        previous_row["firstMissingSignal"] = "chord-interrupted"
+        previous_row["first_missing_signal"] = "chord-interrupted"
         if settled_by == previous_row["stage_id"]:
             settled_by = None
         if failed is None:
@@ -347,7 +349,7 @@ def _walk_chord_inner(
             ))
             dependency_blocked = any(
                 completed.get(dep, {}).get("outcome") != "stage-completed"
-                and not (phase == "finally" and completed.get(dep, {}).get("firstMissingSignal") == "chord-interrupted")
+                and not (phase == "finally" and receipt_signal(completed.get(dep, {})) == "chord-interrupted")
                 for dep in stage.get("depends_on", [])
             )
             if (phase == "serve" and blocked) or rescue_untriggered or dependency_blocked:
@@ -415,7 +417,7 @@ def _walk_chord_inner(
                     change_known = change_known and stage_changed is not None
                     changed = changed or stage_changed is True
                 if refusal is None and (code != 0 or receipt.get("ok") is False):
-                    refusal = receipt.get("firstMissingSignal") or "chord-stage-refused"
+                    refusal = receipt_signal(receipt) or "chord-stage-refused"
                 if phase == "observe" and refusal is None:
                     result = receipt.get("result")
                     diff = result.get("diff") if isinstance(result, dict) else None
@@ -433,7 +435,7 @@ def _walk_chord_inner(
                 interrupted[0] = False
                 if phase not in ("rescue", "finally") or refusal is not None:
                     refusal = "chord-interrupted"
-                    row["firstMissingSignal"] = refusal
+                    row["first_missing_signal"] = nullable_signal(refusal)
                     if phase == "observe" and settled_by == sid:
                         settled_by = None
             row["outcome"] = "stage-refused" if refusal else "stage-completed"
@@ -456,7 +458,7 @@ def _walk_chord_inner(
         word = _stage_word(row)
         if word == "changed" or (word == "refused" and not dry_run):
             _stage_deed(routine_id, row, word,
-                        row.get("firstMissingSignal") or refusal, duration_ms)
+                        receipt_signal(row) or refusal, duration_ms)
     serve_offset = 1 if ring is not None else 0
     final_offset = serve_offset + len(serve) + len(rescue)
     serve_ok = all(not stage.get("required", True) or row["outcome"] == "stage-completed"

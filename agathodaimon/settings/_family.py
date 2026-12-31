@@ -12,7 +12,7 @@ def set_family(kind: str, changes: dict[str, Any]) -> dict[str, Any]:
     if kind in _PARITY_FAMILIES:
         return _parity._set(kind, changes)
     if not changes:
-        return {"ok": False, "firstMissingSignal": "no-fields-supplied", "mutationPerformed": False}
+        return {"ok": False, "first_missing_signal": "no-fields-supplied", "mutation_performed": False}
     receipt = _shared.Receipt(kind, list(changes))
     try:
         for field, value in changes.items():

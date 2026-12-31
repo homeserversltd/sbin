@@ -360,7 +360,7 @@ def _store_token(token: bytearray, receipt: dict) -> bool:
             existing_key(_SERVICE, owner=True)
             # Keep the original for the dotenv write; custody consumes its copy.
             outcome = store_key(_SERVICE, bytearray(token), username="secret", replace=True)
-            receipt["mutationPerformed"] |= outcome.mutation is True
+            receipt["mutation_performed"] |= outcome.mutation is True
             if not outcome.ok:
                 return False
             receipt["token_stored_in_vault"] = True
@@ -415,7 +415,7 @@ def _replace_env(target_root: Path, home: int, values: dict, receipt: dict) -> N
         if (info is None or out != raw or stat.S_IMODE(info.st_mode) != mode
                 or (owner is not None and owner != (info.st_uid, info.st_gid))):
             atomic_replace_at(home, _ENV, updated, mode, owner, prefix=".env.")
-            receipt["mutationPerformed"] = True
+            receipt["mutation_performed"] = True
             os.fsync(home)
         receipt.update((key, facts[key]) for key in ("homeserver", "user_id", "allowed_users", "allow_all_users"))
     finally:
@@ -495,7 +495,7 @@ def connect_state(target_root: Path, payload: dict, access_token: bytearray | No
                 if _runtime_run(target_root, "-m", "pip", "install", "--no-input", "mautrix",
                                 timeout=180, install=True).returncode != 0:
                     return "hermes-matrix-runtime-install-failed"
-                receipt["mutationPerformed"] = True
+                receipt["mutation_performed"] = True
                 installed = _mautrix_installed(target_root)
                 if not installed:
                     return "hermes-matrix-runtime-install-failed"
@@ -512,7 +512,7 @@ def connect_state(target_root: Path, payload: dict, access_token: bytearray | No
             if restart and live:
                 stage = "gateway-restart-failed"
                 _restart_gateway()
-                receipt.update(gateway_restarted=True, mutationPerformed=True)
+                receipt.update(gateway_restarted=True, mutation_performed=True)
         return "none"
     except (*_EXEC_ERRORS, HTTPException, RecursionError):
         return "hermes-matrix-" + stage

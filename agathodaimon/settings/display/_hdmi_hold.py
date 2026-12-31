@@ -7,6 +7,7 @@ from pathlib import Path
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 NAME = re.compile(r"HDMI-[A-Za-z0-9]+-[0-9]+")
 REFERENCE = re.compile(r"drm\.edid_firmware=(HDMI-[A-Za-z0-9]+-[0-9]+):edid/([A-Za-z0-9_-]+\.bin)")
@@ -78,7 +79,7 @@ def render(connector, edid):
 def execute(verb, payload):
     state = read_state()
     if verb == 'read':
-        return {'ok': True, 'observed': state, 'mutationPerformed': False}
+        return {'ok': True, 'observed': state, 'mutation_performed': False}
     dry = payload.get('dry-run', False)
     if not isinstance(dry, bool):
         raise ValueError('hdmi-hold-invalid-dry-run')
@@ -133,7 +134,7 @@ def execute(verb, payload):
     commands = [{'argv': argv, 'deadline_seconds': timeout} for argv, timeout in COMMANDS]
     result = {'ok': True, 'observed': state, 'could_change_to': {'files': plan, 'commands': commands},
               'attempt': {'attempted': False, 'steps': []}, 'final_receipt': {'ok': True},
-              'changed': False, 'mutationPerformed': False, 'effective': 'next-boot'}
+              'changed': False, 'mutation_performed': False, 'effective': 'next-boot'}
     if dry or not edits:
         return result
     if os.environ.get('AGATHODAIMON_SCRATCH_ROOT'):
@@ -151,9 +152,9 @@ def execute(verb, payload):
     except WriteError as exc:
         result.update(exc.parts)
         result['ok'] = False
-        result['firstMissingSignal'] = exc.parts['final_receipt']['firstMissingSignal']
+        result['first_missing_signal'] = nullable_signal(exc.parts['final_receipt']['first_missing_signal'])
         result['restore_failed'] = bool(exc.restore_errors)
         return result
     result.update(parts)
-    result['mutationPerformed'] = parts['changed']
+    result['mutation_performed'] = parts['changed']
     return result

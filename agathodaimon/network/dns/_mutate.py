@@ -6,13 +6,13 @@ from agathodaimon.lib.unbound_dns.index import DnsError
 
 def device_name(manager, action, hostname, ip):
     receipt = manager.create_device_name(hostname, ip) if action == "create" else manager.remove_device_name(hostname, ip)
-    receipt |= {"actuator": f"network.dns.device_name.{action}", "ok": True, "firstMissingSignal": "none"}
+    receipt |= {"actuator": f"network.dns.device_name.{action}", "ok": True, "first_missing_signal": None}
     return receipt
 
 
 def alias(manager, action, label, hostname):
     receipt = manager.create_alias(label, hostname) if action == "create" else manager.remove_alias(label, hostname)
-    receipt |= {"actuator": f"network.dns.alias.{action}", "ok": True, "firstMissingSignal": "none"}
+    receipt |= {"actuator": f"network.dns.alias.{action}", "ok": True, "first_missing_signal": None}
     return receipt
 
 
@@ -38,4 +38,4 @@ def stop_apply(manager, target, drop_in, dry_run):
             "target": str(path), "beforeHash": manager._digest(previous),
             "afterHash": manager._digest(candidate), "stagedValidation": False,
             "liveValidation": False, "reload": "not-run", "rollback": "not-needed",
-            "mutationPerformed": False, "ok": True, "firstMissingSignal": "none"}
+            "mutation_performed": False, "ok": True, "first_missing_signal": None}

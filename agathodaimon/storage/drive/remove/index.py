@@ -10,12 +10,13 @@ from typing import Any, NoReturn, Sequence
 from _envelope import attach as attach_envelope, read as read_envelope
 from agathodaimon.storage.drive import _drive, _opened, _resolve, _shares, deed
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_member, receipt_signal
 
 
 def _receipt(device):
-    return {"ok": False, "firstMissingSignal": "none", "device": device,
+    return {"ok": False, "first_missing_signal": None, "device": device,
             "partition": None, "mount": None, "share": None, "changed": False,
-            "mutationPerformed": False, "unmounted": False, "alreadyRemoved": False,
+            "mutation_performed": False, "unmounted": False, "alreadyRemoved": False,
             "pruned": [], "failedStep": None, "mountLeftStanding": False,
             "rollbackSignal": None, "mutationUnknown": False, "steps": []}
 
@@ -46,7 +47,7 @@ def _observe(receipt, node, target):
 def _merge_share(receipt, reply):
     if isinstance(reply, dict):
         receipt["changed"] = receipt["changed"] or reply.get("changed") is True
-        receipt["mutationPerformed"] = receipt["mutationPerformed"] or reply.get("mutationPerformed") is True
+        receipt["mutation_performed"] = receipt["mutation_performed"] or receipt_member(reply, "mutation_performed") is True
         receipt["pruned"] = reply.get("pruned", [])
 
 
@@ -64,7 +65,7 @@ def _restore(receipt, target):
         receipt["sharesRestored"] = confirmed
         receipt["shareRestoreIncluded"] = included
         if not confirmed:
-            signal = reply.get("firstMissingSignal") if isinstance(reply, dict) else None
+            signal = receipt_signal(reply) if isinstance(reply, dict) else None
             receipt["rollbackSignal"] = signal if signal and signal != "none" else "agathodaimon-drive-share-restore-unconfirmed"
     except Exception:
         receipt["sharesRestored"] = False
@@ -181,7 +182,7 @@ def _act_body(device, dry_run, receipt, context):
     reply = _shares.rebuild(exclude_mountpoints=(target,), force_reload=True) if mount is not None else _shares.rebuild(exclude_mountpoints=())
     _merge_share(receipt, reply)
     if not isinstance(reply, dict) or reply.get("ok") is not True:
-        signal = reply.get("firstMissingSignal") if isinstance(reply, dict) else None
+        signal = receipt_signal(reply) if isinstance(reply, dict) else None
         receipt["sharesSignal"] = signal
         if isinstance(signal, str) and signal.endswith("command-group-unreaped"):
             receipt["mutationUnknown"] = True
@@ -231,7 +232,7 @@ def _act_body(device, dry_run, receipt, context):
         if nested:
             receipt["nestedMounts"] = nested
         _refuse("agathodaimon-drive-busy" if outcome != 0 else "agathodaimon-drive-mount-readback-mismatch", "drive-mount-readback")
-    receipt.update(unmounted=True, changed=True, mutationPerformed=True)
+    receipt.update(unmounted=True, changed=True, mutation_performed=True)
     _step(receipt, "drive-mount-readback", True, {})
     try:
         _opened.forget(label)
@@ -258,7 +259,7 @@ def _act(device, dry_run, receipt, context):
                 receipt["mutationUnknown"] = True
         else:
             signal, step, code = "agathodaimon-drive-operation-unavailable", "drive-operation", None
-        receipt.update(firstMissingSignal=signal, failedStep=step)
+        receipt.update(first_missing_signal=nullable_signal(signal), failedStep=step)
         if code is not None:
             receipt["returnCode"] = code
         _step(receipt, step, False, {})
@@ -267,7 +268,7 @@ def _act(device, dry_run, receipt, context):
             if matching is None or matching or nested:
                 _restore(receipt, context["target"])
             elif context.get("unmount_started"):
-                receipt.update(unmounted=True, changed=True, mutationPerformed=True)
+                receipt.update(unmounted=True, changed=True, mutation_performed=True)
             else:
                 receipt["mutationUnknown"] = True
 
@@ -285,16 +286,16 @@ def remove_drive(device, *, dry_run=False):
         signal = failure.signal_name
         if signal == "sync-hold-refused-running":
             signal = "agathodaimon-drive-sync-running"
-        receipt.update(firstMissingSignal=signal, failedStep=failure.step)
+        receipt.update(first_missing_signal=nullable_signal(signal), failedStep=failure.step)
         _step(receipt, failure.step, False, {})
         _observe(receipt, context.get("node"), context.get("target"))
     except Exception:
-        receipt.update(firstMissingSignal="agathodaimon-drive-operation-unavailable", failedStep="drive-operation")
+        receipt.update(first_missing_signal="agathodaimon-drive-operation-unavailable", failedStep="drive-operation")
         _observe(receipt, context.get("node"), context.get("target"))
-    if receipt["ok"] is not True or receipt["unmounted"] or receipt["mutationPerformed"]:
+    if receipt["ok"] is not True or receipt["unmounted"] or receipt["mutation_performed"]:
         try:
             logged = deed.record("drive-remove", receipt["ok"], int((time.monotonic() - started) * 1000),
-                                 signal=None if receipt["ok"] else receipt["firstMissingSignal"])
+                                 signal=None if receipt["ok"] else receipt["first_missing_signal"])
         except Exception:
             logged = False
         if not logged:
@@ -308,7 +309,7 @@ def dispatch(request: Any) -> dict[str, Any]:
     dry_run = payload.get("dry-run", False)
     if type(dry_run) is not bool:
         receipt = _receipt(payload.get("device"))
-        receipt.update(firstMissingSignal="agathodaimon-drive-dry-run-invalid", failedStep="request")
+        receipt.update(first_missing_signal="agathodaimon-drive-dry-run-invalid", failedStep="request")
     else:
         receipt = remove_drive(payload.get("device"), dry_run=dry_run)
     return attach_envelope(receipt, request)
@@ -321,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         receipt = dispatch(request)
     except ValueError:
         receipt = _receipt(None)
-        receipt.update(firstMissingSignal="agathodaimon-drive-request-invalid", failedStep="request")
+        receipt.update(first_missing_signal="agathodaimon-drive-request-invalid", failedStep="request")
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))
     return 0 if receipt.get("ok") is True else 1
 

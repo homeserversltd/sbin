@@ -22,6 +22,7 @@ from agathodaimon.lib.house_ca._core import (
     SCHEMA, _generation, _headless_profile, _profile, _receipt, _root, _run, _validated_state,
     cert_dir, state_commit, state_path,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _expected_root_fingerprint() -> str:
@@ -247,7 +248,7 @@ def _trust_file_bytes(path: Path) -> bytes | None:
 def _trust_refusal(signal: str, *, changed: bool = False, **fields: Any) -> dict[str, Any]:
     return _receipt(
         "trust_install", changed=changed, ok=False,
-        firstMissingSignal=signal, proof="trust-install-refusal", **fields,
+        first_missing_signal=nullable_signal(signal), proof="trust-install-refusal", **fields,
     )
 
 

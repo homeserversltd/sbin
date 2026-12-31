@@ -18,6 +18,7 @@ from agathodaimon.storage.backup.mirror.pull import index as pull
 from agathodaimon.storage.nas import deed, runtime
 from agathodaimon.storage.nas.setup import _setup
 from agathodaimon.storage.nas.setup.prefire import index as prefire
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 REQUEST_ROUTE = "/api/v1/storage/backup-box-pairing/add-a-pending-member-for-a-lan-box-that-requests-pairing"
 STATUS_ROUTE = "/api/v1/storage/backup-box-pairing/status-one-pair-member-named-by-mac-and-credential-in-the-payload"
@@ -26,9 +27,9 @@ DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]{1,128}\Z")
 
 
 def refusal(signal, stage=None):
-    result = {"ok": False, "firstMissingSignal": signal, "flashed": False}
+    result = {"ok": False, "first_missing_signal": nullable_signal(signal), "flashed": False}
     if stage is not None:
-        result["failedStage"] = stage
+        result["failed_stage"] = stage
     return result
 
 
@@ -310,7 +311,7 @@ def stamp(device, flash, intent_id, observed, identity):
                 started = time.monotonic()
                 rescued = _setup.rollback(rescue)
                 deed.finish("nas-setup", "nas-backup", rescued, started, request=intent_id)
-            return refusal(result.get("firstMissingSignal"), name)
+            return refusal(receipt_signal(result), name)
     return None
 
 
@@ -375,13 +376,13 @@ def admit(envelope):
                 attach = runtime.attach_role("backup", start_services=False)
             except runtime.Refusal as failure:
                 attach = failure.receipt or {
-                    "ok": False, "firstMissingSignal": failure.signal_name, "failedStep": failure.step,
+                    "ok": False, "first_missing_signal": nullable_signal(failure.signal_name), "failedStep": failure.step,
                 }
             if (attach.get("ok") is not True or attach.get("alreadyMounted") is not True
                     or (attach.get("shareStep") or {}).get("written") is True):
                 deed.finish("nas-attach", "nas-backup", attach, started, request=envelope.intent_id)
             if attach.get("ok") is not True:
-                result = refusal(attach.get("firstMissingSignal") or "nas-attach-failed", "attach")
+                result = refusal(receipt_signal(attach) or "nas-attach-failed", "attach")
         result["flashed"] = flashed
         return result
     except DriveChoiceRequired as error:
@@ -416,7 +417,7 @@ def main(argv=None):
             send("sbin", "backup-pair-admit", result["ok"], target="backup_pair",
                  duration_ms=int((time.monotonic() - started) * 1000), counts={},
                  outcome="ok" if result["ok"] else "failed",
-                 signal="none" if result["ok"] else result["firstMissingSignal"])
+                 signal="none" if result["ok"] else result["first_missing_signal"])
     except Exception:
         pass
     print(json.dumps(result, separators=(",", ":")))

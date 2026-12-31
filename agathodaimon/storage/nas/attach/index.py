@@ -8,12 +8,13 @@ from typing import Any, Sequence
 from _envelope import EnvelopeError, attach as attach_envelope, read as read_envelope
 from agathodaimon.storage.nas import deed
 from agathodaimon.storage.nas.runtime import MAX_INPUT, Refusal, attach_role
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 
 def _failure(signal_name: str, step: str, role: str | None = None) -> dict[str, Any]:
     return {
-        "ok": False, "firstMissingSignal": signal_name,
+        "ok": False, "first_missing_signal": nullable_signal(signal_name),
         "role": role, "partlabel": None, "partition": None, "mapper": None,
         "mountpoint": None, "alreadyMounted": False, "steps": [],
         "unitsStarted": [], "unitStatesBefore": {}, "services": [],

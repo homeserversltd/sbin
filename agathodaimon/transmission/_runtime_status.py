@@ -43,6 +43,7 @@ from ._runtime_daemon import (
     unit_active,
     unit_state,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 _MAX_RECEIPT_STEPS = 32
 _CALL_STARTED = time.monotonic()
@@ -74,7 +75,7 @@ def _stamp(receipt: dict[str, Any], step: str, observed: Any, could_change: Any,
 def receipt(provider: str | None = None) -> dict[str, Any]:
     return {
         "ok": False,
-        "firstMissingSignal": "transmission-not-complete",
+        "first_missing_signal": "transmission-not-complete",
         "provider": provider,
         "steps": [],
     }
@@ -86,12 +87,12 @@ def finish(receipt_value: dict[str, Any], request: Any | None = None,
         return receipt_value
     if successful_read and receipt_value.get("ok") is True:
         attach_value = dict(receipt_value)
-        attach_value["firstMissingSignal"] = "none"
+        attach_value["first_missing_signal"] = None
         result = attach_envelope(attach_value, request)
         if isinstance(result, dict):
             result.update(receipt_value)
-            if "firstMissingSignal" not in receipt_value:
-                result.pop("firstMissingSignal", None)
+            if "first_missing_signal" not in receipt_value:
+                result.pop("first_missing_signal", None)
         return result
     return attach_envelope(receipt_value, request)
 
@@ -138,7 +139,7 @@ def print_receipt(value: dict[str, Any], band: str, *, stamp_band: bool = False)
             if token is not None:
                 line[key] = token
         step = _log_token(value.get("failedRung") or value.get("failedStep") or latest.get("step"))
-        signal_name = _log_token(value.get("firstMissingSignal"))
+        signal_name = _log_token(receipt_signal(value))
         if step:
             line["step"] = step
         if signal_name and signal_name != "none":
@@ -305,7 +306,7 @@ def status_read(provider: str, provider_names: list[str],
         "peerPort": None,
         "rpcPort": None,
         "freshUntil": None,
-        "firstMissingSignal": "none",
+        "first_missing_signal": None,
         "steps": [],
     }
     try:
@@ -384,14 +385,14 @@ def status_read(provider: str, provider_names: list[str],
         conditions = result["conditions"]
         result["on"] = all(conditions.values())
         result["ok"] = True
-        result["firstMissingSignal"] = next(
+        result["first_missing_signal"] = nullable_signal(next(
             (name for name in ("namespace", "tunnel", "forward", "daemon", "peerPort")
              if conditions[name] is not True),
             "none",
-        )
+        ))
     except TransmissionError as failure:
         result["ok"] = False
-        result["firstMissingSignal"] = failure.signal_name
+        result["first_missing_signal"] = nullable_signal(failure.signal_name)
         result["failedStep"] = failure.step
         if failure.detail:
             result.update(failure.detail)
@@ -403,13 +404,13 @@ def status_read(provider: str, provider_names: list[str],
 def failure_receipt(failure: Exception, provider: str | None = None) -> dict[str, Any]:
     value = receipt(provider)
     if isinstance(failure, TransmissionError):
-        value["firstMissingSignal"] = failure.signal_name
+        value["first_missing_signal"] = nullable_signal(failure.signal_name)
         value["failedRung"] = "request"
         value["failedCommandError"] = {"signal": failure.signal_name, "step": failure.step}
         if failure.detail:
             value.update(failure.detail)
     else:
-        value["firstMissingSignal"] = "transmission-request-invalid"
+        value["first_missing_signal"] = "transmission-request-invalid"
         value["failedRung"] = "request"
         value["failedCommandError"] = {"signal": "transmission-request-invalid", "step": "request"}
     value["ok"] = False

@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from agathodaimon import _envelope
 from agathodaimon.linker import core, link_index
 from agathodaimon.linker.logger_utils import MUTATIONS, quiet_mutations, record_deed
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 BACKEND = "linker-staff-core"
 MAX_INPUT = 1024 * 1024
@@ -142,8 +143,8 @@ def _receipt(operation: str, ok: bool, signal: str, *, changed: bool | None = Fa
              final: Any = None, could_change: list[str] | None = None) -> dict[str, Any]:
     return {
         "ok": ok,
-        "firstMissingSignal": signal,
-        "mutationPerformed": changed,
+        "first_missing_signal": nullable_signal(signal),
+        "mutation_performed": changed,
         "backend": BACKEND,
         "operation": operation,
         "planned": False,
@@ -677,8 +678,8 @@ def main_for(verb: str, argv: list[str] | None = None) -> int:
         receipt = _failure(verb, "linker-staff-operation-failed")
     if verb in MUTATIONS:
         try:
-            record_deed(verb, receipt["ok"], receipt["firstMissingSignal"], started)
+            record_deed(verb, receipt["ok"], receipt["first_missing_signal"], started)
         except (OSError, ValueError):
             if receipt["ok"]:
-                receipt.update(ok=False, firstMissingSignal="linker-ledger-write-failed")
+                receipt.update(ok=False, first_missing_signal="linker-ledger-write-failed")
     return _emit(receipt, request, secrets)

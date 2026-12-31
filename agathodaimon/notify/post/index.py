@@ -7,6 +7,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from agathodaimon import _envelope
 from agathodaimon._load_trace import _caduceus_base_url
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 
@@ -20,7 +21,7 @@ def _emit(value, band):
 
 
 def _failure(signal, band):
-    return _emit({"ok": False, "firstMissingSignal": signal}, band)
+    return _emit({"ok": False, "first_missing_signal": nullable_signal(signal)}, band)
 
 
 class _NoRedirect(HTTPRedirectHandler):

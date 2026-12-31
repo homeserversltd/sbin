@@ -60,7 +60,7 @@ def status() -> dict[str, Any]:
         "configured": {key: bool(values.get(key)) for key in SUPPORTED_KEYS},
         "configured_names": [key for key in SUPPORTED_KEYS if values.get(key)],
         "mode": (oct(stat.S_IMODE(target.stat().st_mode)) if target.exists() else None),
-        "mutationPerformed": False,
+        "mutation_performed": False,
     }
 
 
@@ -111,7 +111,7 @@ def save(values: Mapping[str, Any]) -> dict[str, Any]:
         "preserved_existing": True,
         "configured_names": [key for key in SUPPORTED_KEYS if merged.get(key)],
         "mode": "0600",
-        "mutationPerformed": True,
+        "mutation_performed": True,
     }
 
 
@@ -214,7 +214,7 @@ def requires_exousia(envelope: dict | None, remainder: list[str]) -> bool:
 
 
 def _arguments_invalid() -> int:
-    print(json.dumps({"ok": False, "firstMissingSignal": "provider-keys-arguments-invalid"}))
+    print(json.dumps({"ok": False, "first_missing_signal": "provider-keys-arguments-invalid"}))
     return 2
 
 
@@ -237,12 +237,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({
             "ok": False,
             "error": str(exc),
-            "firstMissingSignal": "agathodaimon-provider-keys-payload-required",
-            "mutationPerformed": False,
+            "first_missing_signal": "agathodaimon-provider-keys-payload-required",
+            "mutation_performed": False,
         }, sort_keys=True))
         return 2
     except (OSError, TypeError, ValueError) as exc:
-        print(json.dumps({"ok": False, "error": str(exc), "mutationPerformed": False}, sort_keys=True))
+        print(json.dumps({"ok": False, "error": str(exc), "mutation_performed": False}, sort_keys=True))
         return 1
     print(json.dumps(result, sort_keys=True))
     return 0
@@ -276,7 +276,7 @@ def status_main(argv: Sequence[str] | None = None) -> int:
             raise ValueError("provider status accepts no payload fields")
         result = status()
     except (OSError, TypeError, ValueError) as exc:
-        result = {"ok": False, "error": str(exc), "mutationPerformed": False}
+        result = {"ok": False, "error": str(exc), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1
 
@@ -289,6 +289,6 @@ def set_main(argv: Sequence[str] | None = None) -> int:
         request = _envelope.read(known_fields=("keys",), secret=SUPPORTED_KEYS)
         result = save(_child_values(request))
     except (OSError, TypeError, ValueError) as exc:
-        result = {"ok": False, "error": str(exc), "mutationPerformed": False}
+        result = {"ok": False, "error": str(exc), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1

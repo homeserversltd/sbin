@@ -16,6 +16,7 @@ from agathodaimon._deed import send
 from agathodaimon._envelope import attach, read_fields, wipe_bytes
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _folders = import_module("agathodaimon.storage.backup.box-sync.folders.index")
 _tunnel = import_module("agathodaimon.storage.backup.box-sync.tunnel")
@@ -34,7 +35,7 @@ class _PeerUnknown(Exception):
 def _result(outcome, signal="none", *, folders=(), count=None, size=None):
     return {"ok": outcome in {"ok", "skipped", "planned"}, "outcome": outcome,
             "foldersSynced": list(folders), "fileCount": count, "totalBytes": size,
-            "firstMissingSignal": signal}
+            "first_missing_signal": nullable_signal(signal)}
 
 
 def _read_object(path):
@@ -218,11 +219,11 @@ def _run(dry_run):
     if not dry_run:
         offered = send("box-sync", "push", result["ok"], target="nas",
                        duration_ms=int((time.monotonic() - started) * 1000),
-                       outcome=result["outcome"], signal=result["firstMissingSignal"],
+                       outcome=result["outcome"], signal=result["first_missing_signal"],
                        counts={"file_count": result["fileCount"], "total_bytes": result["totalBytes"]})
         if not offered and result["ok"]:
             # Don't describe the completed transfer as rolled back.
-            result.update(ok=False, outcome="failed", firstMissingSignal=_UNAVAILABLE,
+            result.update(ok=False, outcome="failed", first_missing_signal=nullable_signal(_UNAVAILABLE),
                           error="hyalos-deed-unavailable")
     return result
 

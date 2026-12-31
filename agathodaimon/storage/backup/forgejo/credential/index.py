@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Sequence
 
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 DEFAULT_TOKEN_FILE = "/home/owner/.ssh/forgejo-token"
 VAULT_TOKEN_FILE = Path("/vault/.keys/forgejo_token.key")
@@ -74,7 +75,7 @@ def get() -> int:
 
 
 def _refuse(signal: str) -> int:
-    print(json.dumps({"ok": False, "firstMissingSignal": signal}))
+    print(json.dumps({"ok": False, "first_missing_signal": nullable_signal(signal)}))
     return 1
 
 

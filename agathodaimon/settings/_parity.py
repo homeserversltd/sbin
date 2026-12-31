@@ -24,6 +24,7 @@ from agathodaimon.settings import _options, _shared, _sway_overrides
 from agathodaimon.settings.display import backends
 from agathodaimon.settings.energy import _hardware, screen_idle
 from agathodaimon.settings._sway import _sway_reload
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _command(argv: list[str], receipt: _shared.Receipt | None = None) -> tuple[bool, str]:
@@ -723,7 +724,7 @@ def _write_energy(changes: dict[str, Any]) -> dict[str, Any]:
             raise _shared.ReceiptFailure(str(error), failed["receipt"]) from error
         raise
     if receipt is None:
-        return {"ok": True, "changed": False, "mutationPerformed": False, "dryRun": True, "commands": preview,
+        return {"ok": True, "changed": False, "mutation_performed": False, "dryRun": True, "commands": preview,
                 "receipt": {"kind": "energy", "fields": list(changes), "ok": True,
                             "changed": False, "backups": [], "commands": preview}}
 
@@ -805,9 +806,9 @@ def _write_energy(changes: dict[str, Any]) -> dict[str, Any]:
         if failures:
             signal = ":".join(["rollback-failed", *failures, signal])
         if parts:
-            parts["final_receipt"] = {"ok": False, "firstMissingSignal": signal}
+            parts["final_receipt"] = {"ok": False, "first_missing_signal": nullable_signal(signal)}
         failure = receipt.finish(False, error=signal)
-        return {**parts, **failure, "changed": False, "mutationPerformed": bool(failures)}
+        return {**parts, **failure, "changed": False, "mutation_performed": bool(failures)}
 
 
 def _set(kind: str, changes: dict[str, Any]) -> dict[str, Any]:

@@ -6,6 +6,7 @@ import subprocess
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.receipt import emit
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _common = import_module("agathodaimon.hermes.git-identity._common")
 
@@ -25,5 +26,5 @@ def main(arguments=None):
         "email": hermes["email"] or owner["email"],
         "hermes": hermes,
         "owner": owner,
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     })

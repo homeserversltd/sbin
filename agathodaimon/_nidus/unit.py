@@ -7,6 +7,7 @@ import subprocess
 from typing import Callable, Literal, Sequence, overload
 
 from agathodaimon._nidus.run import run
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -94,46 +95,46 @@ def control(action, unit, scope, deadline_seconds=30, *, planned=False, allowed_
                "command": None, "returncode": None,
                "observed": {name: None for name in PROPERTIES.values()},
                "readback": {name: None for name in PROPERTIES.values()},
-               "mutation_performed": False, "firstMissingSignal": None}
+               "mutation_performed": False, "first_missing_signal": None}
     if isinstance(deadline_seconds, bool) or not isinstance(deadline_seconds, (int, float)) or not 1 <= deadline_seconds <= 600:
-        receipt["firstMissingSignal"] = "invalid-deadline"
+        receipt["first_missing_signal"] = "invalid-deadline"
         return receipt
     if not isinstance(action, str) or action not in ACTIONS:
-        receipt["firstMissingSignal"] = "invalid-action"
+        receipt["first_missing_signal"] = "invalid-action"
         return receipt
     if not isinstance(unit, str) or len(unit) > 255 or not UNIT.fullmatch(unit):
-        receipt["firstMissingSignal"] = "invalid-unit"
+        receipt["first_missing_signal"] = "invalid-unit"
         return receipt
     if scope not in allowed_scopes:
-        receipt["firstMissingSignal"] = "invalid-scope"
+        receipt["first_missing_signal"] = "invalid-scope"
         return receipt
     if scope_guard is not None:
         signal = scope_guard(action, unit, scope)
         if signal is not None:
-            receipt["firstMissingSignal"] = signal
+            receipt["first_missing_signal"] = nullable_signal(signal)
             return receipt
     prefix = ["--user", "-M", f"{scope}@.host"] if scope != "system" else []
     command = ["systemctl", *prefix, action, unit]
     if action == "restart" and planned:
-        receipt.update(ok=True, command=command, firstMissingSignal="none")
+        receipt.update(ok=True, command=command, first_missing_signal=None)
         return receipt
     code, initial = _show(prefix, unit)
     receipt["observed"] = dict(initial)
     receipt["readback"] = initial
     if initial["load_state"] == "not-found":
-        receipt["firstMissingSignal"] = "unit-not-found"
+        receipt["first_missing_signal"] = "unit-not-found"
         return receipt
     if code != 0 or initial["load_state"] is None:
-        receipt["firstMissingSignal"] = "unit-load-state-read-failed"
+        receipt["first_missing_signal"] = "unit-load-state-read-failed"
         return receipt
     if initial["load_state"] != "loaded":
-        receipt["firstMissingSignal"] = "unit-not-loaded"
+        receipt["first_missing_signal"] = "unit-not-loaded"
         return receipt
     if action in ("start", "stop") and initial["active_state"] is None:
-        receipt["firstMissingSignal"] = "unit-active-state-read-failed"
+        receipt["first_missing_signal"] = "unit-active-state-read-failed"
         return receipt
     if action in ("enable", "disable") and initial["unit_file_state"] is None:
-        receipt["firstMissingSignal"] = "unit-file-state-read-failed"
+        receipt["first_missing_signal"] = "unit-file-state-read-failed"
         return receipt
     command_code = 0
     if action != "status":
@@ -152,12 +153,12 @@ def control(action, unit, scope, deadline_seconds=30, *, planned=False, allowed_
     if action == "status":
         receipt["returncode"] = read_code
     if command_code != 0:
-        receipt["firstMissingSignal"] = "unit-command-failed"
+        receipt["first_missing_signal"] = "unit-command-failed"
     elif read_code != 0 or any(value is None for value in readback.values()):
-        receipt["firstMissingSignal"] = "unit-readback-failed"
+        receipt["first_missing_signal"] = "unit-readback-failed"
     elif readback["load_state"] != "loaded":
-        receipt["firstMissingSignal"] = "unit-readback-not-loaded"
+        receipt["first_missing_signal"] = "unit-readback-not-loaded"
     else:
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
     return receipt

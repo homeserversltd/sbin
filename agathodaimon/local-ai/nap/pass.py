@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 def normalize_filter(spec):
     if spec is None:
@@ -451,14 +452,14 @@ def main():
         if sys.argv[4] == "dry":
             result["gists"] = gists
         if not ok:
-            result["firstMissingSignal"] = "decisions-incomplete"
+            result["first_missing_signal"] = "decisions-incomplete"
         print(json.dumps(result, separators=(",", ":")))
         return 0 if ok else 1
     except Exception as error:
         signal = str(error) if isinstance(error, ValueError) and str(error) in {
             "arguments-invalid", "configuration-invalid", "configuration-unsupported", "owner-write-refused", "collection-absent", "user-scope-unavailable", "model-not-local", "store-not-local", "history-unavailable", "history-schema-unsupported", "native-config-unavailable", "pass-already-running", "model-response-invalid", "decisions-invalid", "gist-response-invalid", "gist-source-invalid"
         } else "nap-pass-failed"
-        result = {"ok": False, "firstMissingSignal": signal, "errorType": type(error).__name__, "marks": marks, **counts}
+        result = {"ok": False, "first_missing_signal": nullable_signal(signal), "errorType": type(error).__name__, "marks": marks, **counts}
         if len(sys.argv) in (6, 7) and sys.argv[4] == "dry":
             result["gists"] = gists
         print(json.dumps(result, separators=(",", ":")))

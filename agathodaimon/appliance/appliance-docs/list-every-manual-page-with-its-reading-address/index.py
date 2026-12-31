@@ -7,6 +7,7 @@ import re
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.carapace import normalize_profile
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]+\Z")
@@ -33,7 +34,7 @@ def _keys(directory, prefix=""):
 
 def collect():
     result = {"ok": False, "front": None, "pages": [],
-              "firstMissingSignal": "manual-profile-unknown", "mutationPerformed": False}
+              "first_missing_signal": "manual-profile-unknown", "mutation_performed": False}
     try:
         profile = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
         name = profile.get("profile") if isinstance(profile, dict) else None
@@ -49,14 +50,14 @@ def collect():
     except FileNotFoundError:
         return result
     except (OSError, UnicodeError, ValueError):
-        result["firstMissingSignal"] = "manual-front-undeclared"
+        result["first_missing_signal"] = "manual-front-undeclared"
         return result
     front = data.get("manual_front") if isinstance(data, dict) else None
     if not isinstance(front, str) or not front.endswith("/"):
-        result["firstMissingSignal"] = "manual-front-undeclared"
+        result["first_missing_signal"] = "manual-front-undeclared"
         return result
     result["front"] = front
-    result["firstMissingSignal"] = "manual-root-unavailable"
+    result["first_missing_signal"] = "manual-root-unavailable"
     try:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         directory = os.open(runtime_root(), flags)
@@ -83,7 +84,7 @@ def collect():
         else:
             address = key[:-3] + "/"
         result["pages"].append({"page": key, "address": address, "url": front + address})
-    result.update(ok=True, firstMissingSignal="none")
+    result.update(ok=True, first_missing_signal=None)
     return result
 
 
@@ -92,6 +93,6 @@ def main(argv=None):
         request = read(known_fields=())
         result = attach(collect(), request)
     except (EnvelopeError, ValueError) as error:
-        result = {"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}
+        result = {"ok": False, "first_missing_signal": nullable_signal(str(error)), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1

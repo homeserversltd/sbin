@@ -445,7 +445,7 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
         restored = not failures
         rollback_errors = [str(item) for item in error.restore_errors]
         restore_error = "; ".join([*failures, *rollback_errors]) or None
-        failed_phase = error.parts["final_receipt"]["firstMissingSignal"].removesuffix("-failed")
+        failed_phase = error.parts["final_receipt"]["first_missing_signal"].removesuffix("-failed")
         stage = {"verify": "validate-nginx", "reload": "activate-nginx", "readback": "stage-nginx"}.get(failed_phase, "stage-nginx")
         cause = error.cause
         output = ((cause.stdout or "") + (cause.stderr or "")).strip() if isinstance(cause, subprocess.CalledProcessError) else str(cause)
@@ -456,7 +456,7 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
             rollback_reloaded=state["rollback_reloaded"],
             failed_step=stage, command_output=output,
             validation_output=state["validation_output"] if state["validated"] else output,
-            firstMissingSignal=f"agathodaimon-nginx-{stage}-{'timeout' if isinstance(cause, subprocess.TimeoutExpired) else 'failed'}",
+            first_missing_signal=f"agathodaimon-nginx-{stage}-{'timeout' if isinstance(cause, subprocess.TimeoutExpired) else 'failed'}",
             legacy_path=str(legacy), legacy_present=legacy_present,
             legacy_retired=legacy_present and not legacy.is_file(),
             legacy_remaining=legacy.is_file(), replacement_written=replacement_written,

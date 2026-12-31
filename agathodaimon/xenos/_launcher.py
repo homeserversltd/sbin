@@ -27,6 +27,7 @@ if __name__ == "__main__" and not _SOURCE.is_relative_to(Path("/var/lib/work")):
 from agathodaimon.lib.xenos_register import REGISTER_PATH
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 XENIA_ROOT = Path("/var/lib/xenia")
 SEAT_ROOT = Path("/var/lib/xenia")
@@ -57,7 +58,7 @@ class Refusal(RuntimeError):
     def receipt(self) -> dict[str, object]:
         receipt: dict[str, object] = {
             "ok": False,
-            "firstMissingSignal": self.first_missing_signal,
+            "first_missing_signal": nullable_signal(self.first_missing_signal),
         }
         if self.line_number is not None:
             receipt["lineNumber"] = self.line_number
@@ -171,7 +172,7 @@ def _execution_receipt(
     timed_out: bool,
 ) -> dict[str, object]:
     if timed_out:
-        return {"ok": False, "firstMissingSignal": "xenos-run-timeout"}
+        return {"ok": False, "first_missing_signal": "xenos-run-timeout"}
     receipt: dict[str, object] = {
         "ok": returncode == 0,
         "verb": verb,
@@ -180,7 +181,7 @@ def _execution_receipt(
         "stderr": stderr.decode("utf-8", errors="replace"),
     }
     if returncode != 0:
-        receipt["firstMissingSignal"] = f"xenos-{verb}-exit-nonzero"
+        receipt["first_missing_signal"] = f"xenos-{verb}-exit-nonzero"
     return receipt
 
 
@@ -840,7 +841,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args and args[0] in {"install", "uninstall"} and not legacy_verb_form:
             _emit({"schema": "appliance.xenia.install.v1", "verb": args[0], "id": args[1] if len(args) > 1 and args[1] != "--dry-run" else "", "ok": False, "road": "release", "source_sha": None, "sha256": None, "unit": None, "active": None, "health": None, "signal": "xenos-run-root-required", "changed": False})
         else:
-            _emit({"ok": False, "firstMissingSignal": "xenos-run-root-required"})
+            _emit({"ok": False, "first_missing_signal": "xenos-run-root-required"})
         return 1
     if args and args[0] in {"install", "uninstall"} and not legacy_verb_form:
         import _install
@@ -865,7 +866,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args and args[0] in {"seat", "census"} and not legacy_verb_form:
         verb = args[0]
         if len(args) != 2:
-            _emit({"ok": False, "firstMissingSignal": f"xenos-{verb}-arguments-invalid"})
+            _emit({"ok": False, "first_missing_signal": f"xenos-{verb}-arguments-invalid"})
             return 1
         try:
             receipt = seat_xenos(args[1]) if verb == "seat" else census_xenos(args[1])
@@ -873,12 +874,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             _emit(refusal.receipt())
             return 1
         except (OSError, subprocess.SubprocessError):
-            _emit({"ok": False, "firstMissingSignal": f"xenos-{verb}-observation-failed"})
+            _emit({"ok": False, "first_missing_signal": f"xenos-{verb}-observation-failed"})
             return 1
         _emit(receipt)
         return 0
     if len(args) < 3:
-        _emit({"ok": False, "firstMissingSignal": "xenos-run-arguments-invalid"})
+        _emit({"ok": False, "first_missing_signal": "xenos-run-arguments-invalid"})
         return 0
     xenos_id, verb, *remainder = args
     try:
@@ -887,9 +888,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif verb == "exec" and remainder:
             receipt = run_exec(xenos_id, remainder, _stdin_bytes())
         elif verb in {"band", "exec"}:
-            receipt = {"ok": False, "firstMissingSignal": "xenos-run-arguments-invalid"}
+            receipt = {"ok": False, "first_missing_signal": "xenos-run-arguments-invalid"}
         else:
-            receipt = {"ok": False, "firstMissingSignal": "xenos-run-verb-invalid"}
+            receipt = {"ok": False, "first_missing_signal": "xenos-run-verb-invalid"}
     except Refusal as refusal:
         receipt = refusal.receipt()
     _emit(receipt)

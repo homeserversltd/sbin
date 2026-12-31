@@ -27,6 +27,7 @@ from agathodaimon.lib.house_ca._core import (
     house_ca_lock,
 )
 from agathodaimon.lib.house_ca._nginx import _render_hestia_tls
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 _CHILD_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
@@ -182,7 +183,7 @@ def _child_receipt(primitive: str, *, proof: str, dry_run: bool = False, changed
     return {"schema": "caduceus.staff.receipt.v1", "primitive": primitive,
             "role": role if role == "homeserver" or role in _CHILD_ROLES else "unknown",
             "ok": signal == "none", "changed": changed,
-            "dry_run": dry_run, "proof": proof, "firstMissingSignal": signal, **fields}
+            "dry_run": dry_run, "proof": proof, "first_missing_signal": nullable_signal(signal), **fields}
 
 
 def sign_child_sub_ca(csr_pem: str, fqdn: str, lan_ip: str, aliases: Sequence[str] | None = (),
@@ -419,7 +420,7 @@ def install_child_sub_ca_and_leaf(fqdn: str, lan_ip: str, sub_ca_pem: str, ca_pe
             parts = nidus_write.write([dict(path=path, candidate=data, mode=mode) for path, data, mode in candidate],
                                       verify=verify, reload=reload if check_nginx else None)
         except nidus_write.WriteError as error:
-            phase = error.parts["final_receipt"]["firstMissingSignal"]
+            phase = error.parts["final_receipt"]["first_missing_signal"]
             return _child_receipt(primitive, changed=bool(error.restore_errors), signal=_child_failure(error.cause),
                                   proof="child-install-" + phase, **fields)
         fields.update(leaf_fingerprint=fingerprint, leaf_not_after=not_after, nginx_reloaded=reload_attempted)

@@ -8,13 +8,14 @@ from agathodaimon.storage.backup._nas_sync_guard import (
     mount_info, names_device, parse_rsync_stats, partlabel, run, shrink_reasons, tokens,
 )
 from agathodaimon.storage.nas import deed
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 RSYNC="/usr/bin/rsync"
 SOURCE=Path("/mnt/nas"); MAX_INPUT=65536
 
 def receipt(action,outcome,planned=False,mutation=False,**fields):
  defaults={"reason":None,"checks":[],"rsyncExitCode":None,"rsyncStats":None,"maxDelete":None,"maxDeleteBasis":None,"coldStart":None}
- return {"action":action,"ok":outcome=="ok","outcome":outcome,"planned":planned,"mutationPerformed":mutation,"firstMissingSignal":"none" if outcome=="ok" else fields.get("reason",outcome),**defaults,**fields}
+ return {"action":action,"ok":outcome=="ok","outcome":outcome,"planned":planned,"mutation_performed":mutation,"first_missing_signal":nullable_signal("none" if outcome=="ok" else fields.get("reason",outcome)),**defaults,**fields}
 def finish(v): return v
 def refused(action,reason,checks=None,**fields): return finish(receipt(action,"refused",reason=reason,checks=checks or [],**fields))
 def sync(baseline=None,accept_shrink=False,planned=False,runner=command,measure_fn=None):
@@ -92,9 +93,9 @@ def read_envelope():
  except (ValueError,RecursionError) as e:
   raise Refusal("agathodaimon-nas-request-invalid") from e
 def record_deed(v,started):
- reason=v.get("firstMissingSignal")
- signal=reason.split(":",1)[0] if isinstance(reason,str) else "nas-operation-failed"
- safe_receipt={"ok":v.get("ok") is True,"outcome":v.get("outcome"),"firstMissingSignal":signal}
+ reason=receipt_signal(v)
+ signal=reason.split(":",1)[0] if isinstance(reason,str) else None if v.get("ok") is True else "nas-operation-failed"
+ safe_receipt={"ok":v.get("ok") is True,"outcome":v.get("outcome"),"first_missing_signal":nullable_signal(signal)}
  stats=v.get("rsyncStats")
  raw=stats.get("Total transferred file size") if isinstance(stats,dict) else None
  match=re.fullmatch(r"([0-9][0-9,]*) bytes",raw) if isinstance(raw,str) else None
@@ -112,7 +113,7 @@ def record_deed(v,started):
  except Exception:
   v["deedLogSignal"]="agathodaimon-nas-deed-log-unavailable"
   if v.get("ok") is True:
-   v["ok"]=False; v["outcome"]="failed"; v["firstMissingSignal"]=v["deedLogSignal"]
+   v["ok"]=False; v["outcome"]="failed"; v["first_missing_signal"]=nullable_signal(v["deedLogSignal"])
 
 def main(argv=None):
  extra_words=len(sys.argv)>1 if argv is None else bool(list(argv))

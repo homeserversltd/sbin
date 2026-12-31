@@ -12,6 +12,7 @@ from typing import Sequence
 from agathodaimon._envelope import SCHEMA, EnvelopeError, attach, invalid_kernel_fields, read
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import atomic_replace_at
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _DIRECTORY = "/etc/sudoers.d"
 _TARGET = "owner-nopasswd"
@@ -178,7 +179,7 @@ def _emit(
         "fragment_present": fragment_present,
         "changed": changed,
         "path": _PATH,
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }
     if request is not None:
         receipt = attach(receipt, request)

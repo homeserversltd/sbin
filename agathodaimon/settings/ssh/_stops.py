@@ -14,6 +14,7 @@ from agathodaimon._nidus.refusal import named_signal
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.settings.ssh import _acts as ssh
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 PUBKEY = 'PubkeyAuthentication'
@@ -272,11 +273,11 @@ def main(name, known_fields):
             result = config_set(request.payload, commands, witness)
         else:
             result = globals()[name](request.payload, commands)
-        result.update(ok=True, commands=commands, firstMissingSignal='none')
+        result.update(ok=True, commands=commands, first_missing_signal=None)
         result = attach(result, request)
     except (EnvelopeError, ssh.Refusal, OSError) as error:
         result = {'ok': False, 'commands': commands,
-                  'firstMissingSignal': named_signal(error, 'agathodaimon-ssh-exposure') if isinstance(error, OSError) else str(error)}
+                  'first_missing_signal': nullable_signal(named_signal(error, 'agathodaimon-ssh-exposure') if isinstance(error, OSError) else str(error))}
         if name == 'config_set':
             result.update(witness)
     print(json.dumps(result, sort_keys=True))

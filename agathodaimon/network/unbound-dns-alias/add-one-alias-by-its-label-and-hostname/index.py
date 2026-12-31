@@ -4,11 +4,12 @@ from agathodaimon import _envelope
 from agathodaimon._nidus.refusal import named_signal
 from agathodaimon.network.dns import _mutate
 from agathodaimon.lib.unbound_dns.index import DnsError, DnsManager
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _failure(exc):
     signal = named_signal(exc, "dns-alias-create")
-    return {"ok": False, "mutationPerformed": False, "firstMissingSignal": signal}
+    return {"ok": False, "mutation_performed": False, "first_missing_signal": nullable_signal(signal)}
 
 
 def main(argv=None):

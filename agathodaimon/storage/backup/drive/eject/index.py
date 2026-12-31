@@ -7,6 +7,7 @@ from importlib import import_module
 
 from agathodaimon import _envelope
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 verify = import_module("agathodaimon.storage.backup.drive.verify-legitimacy.index")
 ROLE = "homeserver-backup-nas"
@@ -90,14 +91,14 @@ def _eject(result, requested):
             or checks.get("unlocked") is not False or checks.get("mountedRw") is not False
             or verify._backup_mount() is not None):
         raise Refusal("backup-drive-eject-failed")
-    result.update(ok=True, ejected=True, firstMissingSignal="none")
+    result.update(ok=True, ejected=True, first_missing_signal=None)
 
 
 def main(argv=None):
     del argv
     result = {"ok": False, "ejected": False, "pid2Paused": False, "device": None,
               "partition": None, "mapper": None, "mountpoint": MOUNT,
-              "firstMissingSignal": "backup-drive-eject-unavailable"}
+              "first_missing_signal": "backup-drive-eject-unavailable"}
     try:
         request = _envelope.read(known_fields=("device",), max_input_bytes=65536)
         device = request.payload.get("device")
@@ -113,11 +114,11 @@ def main(argv=None):
                 raise Refusal("backup-drive-eject-busy") from None
             raise Refusal("backup-drive-eject-unavailable") from None
     except Refusal as error:
-        result["firstMissingSignal"] = str(error)
+        result["first_missing_signal"] = nullable_signal(str(error))
     except _envelope.EnvelopeError:
-        result["firstMissingSignal"] = "backup-drive-request-invalid"
+        result["first_missing_signal"] = "backup-drive-request-invalid"
     except Exception:
-        result["firstMissingSignal"] = "backup-drive-eject-failed"
+        result["first_missing_signal"] = "backup-drive-eject-failed"
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result["ok"] else 1
 

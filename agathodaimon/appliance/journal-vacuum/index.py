@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Sequence
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _MAX_REQUEST = 65536
 _MAX_LINE_BYTES = 8192
@@ -114,7 +115,7 @@ def _run_vacuum(command: list[str] | None = None) -> tuple[int, int]:
 
 
 def _receipt(ok: bool, signal: str, freed_bytes: int = 0) -> dict[str, object]:
-    return {"ok": ok, "firstMissingSignal": signal, "freed_bytes": freed_bytes}
+    return {"ok": ok, "first_missing_signal": nullable_signal(signal), "freed_bytes": freed_bytes}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

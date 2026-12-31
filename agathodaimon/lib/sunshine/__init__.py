@@ -18,6 +18,7 @@ from agathodaimon._nidus import receipt
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 AUTH_REQUIRED = "sunshine-auth-required"
 REQUEST_FAILED = "sunshine-request-failed"
@@ -202,7 +203,7 @@ def serve(act, fields, defaults, *, takes_pin=False):
         if request is not None:
             for buffer in request.secret_bytes.values():
                 _envelope.wipe_bytes(buffer)
-    result.update(ok=signal == "none", firstMissingSignal=signal)
+    result.update(ok=signal == "none", first_missing_signal=nullable_signal(signal))
     if request is not None:
         result = _envelope.attach(result, replace(request, known_fields=(), secret_fields=("password",)))
     return receipt.emit(result)

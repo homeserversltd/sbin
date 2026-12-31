@@ -14,7 +14,7 @@ LSBLK = "/usr/bin/lsblk"
 
 
 def observe(role):
-    receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete",
+    receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-not-complete",
                "role": role, "partlabel": None, "partition": None, "steps": []}
     try:
         runtime._require_root(receipt)
@@ -90,7 +90,7 @@ def observe(role):
                        fstype=mounts[0]["fstype"] if len(mounts) == 1 else None,
                        state="role-observed")
         runtime._record(receipt, "role-observed", True, holders=holders, mounts=mounts)
-        receipt.update(ok=True, firstMissingSignal="none")
+        receipt.update(ok=True, first_missing_signal=None)
     except runtime.Refusal as failure:
         runtime._attach_failure(receipt, failure)
     return receipt
@@ -103,7 +103,7 @@ def main(argv=None):
         request = read(known_fields=("role",))
         receipt = observe(request.payload.get("role"))
     except (EnvelopeError, ValueError, UnicodeError):
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-request-invalid",
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-request-invalid",
                    "failedStep": "request", "steps": [], "role": None, "partlabel": None, "partition": None}
     if request is not None:
         receipt = attach(receipt, request)

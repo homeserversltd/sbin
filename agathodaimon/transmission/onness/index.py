@@ -18,13 +18,13 @@ def main(argv=None):
         deadline = time.monotonic() + seconds
         while True:
             latest = rt.status_read(provider, providers)
-            result["onness"] = {key: latest.get(key) for key in ("on", "conditions", "forwardPort", "peerPort", "rpcPort", "firstMissingSignal")}
+            result["onness"] = {key: latest.get(key) for key in ("on", "conditions", "forwardPort", "peerPort", "rpcPort", "first_missing_signal")}
             if latest.get("ok") is True and latest.get("on") is True:
-                result.update(ok=True, firstMissingSignal="none", mutationPerformed=False)
+                result.update(ok=True, first_missing_signal=None, mutation_performed=False)
                 break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                result.update(ok=False, firstMissingSignal="transmission-onness-not-confirmed", failedStep="onness", mutationPerformed=False)
+                result.update(ok=False, first_missing_signal="transmission-onness-not-confirmed", failedStep="onness", mutation_performed=False)
                 break
             time.sleep(min(1, remaining))
     except Exception as failure:

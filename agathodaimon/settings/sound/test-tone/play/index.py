@@ -2,6 +2,7 @@
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon.settings import _shared
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def main(argv=None):
@@ -16,6 +17,6 @@ def main(argv=None):
             result = receipt.finish(False, False, str(error))
         result = attach(result, request)
     except (EnvelopeError, ValueError) as error:
-        result = {"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}
+        result = {"ok": False, "first_missing_signal": nullable_signal(str(error)), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1

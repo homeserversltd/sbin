@@ -20,6 +20,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.lib.keyman_custody import call as custody_call
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.storage.backup.mirror.pull.index import seat
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 KEYMAN = "/vault/keyman/keyman"
 MAC = re.compile(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}\Z")
@@ -146,9 +147,9 @@ def ask(request_route="/api/v1/storage/backup/pair/request",
         return {"ok": True, "state": state, "homeserver": {"ipv4": host, "port": port}}
     except ValueError as error:
         signal = "backup-pair-already-accepted" if str(error) == "backup-pair-already-accepted" else "backup-drive-ask-failed"
-        return {"ok": False, "firstMissingSignal": signal}
+        return {"ok": False, "first_missing_signal": nullable_signal(signal)}
     except (OSError, TypeError, AttributeError, RuntimeError, http.client.HTTPException, KeymanExportError, subprocess.SubprocessError):
-        return {"ok": False, "firstMissingSignal": "backup-drive-ask-failed"}
+        return {"ok": False, "first_missing_signal": "backup-drive-ask-failed"}
     finally:
         wipe(username)
         wipe(credential)
@@ -164,7 +165,7 @@ def main(_argv=None):
             send("sbin", "backup-drive-ask", result["ok"], target="backup_pair",
                  duration_ms=int((time.monotonic() - started) * 1000), counts={},
                  outcome="ok" if result["ok"] else "failed",
-                 signal="none" if result["ok"] else result["firstMissingSignal"])
+                 signal="none" if result["ok"] else result["first_missing_signal"])
     except Exception:
         pass
     print(json.dumps(result, separators=(",", ":")))

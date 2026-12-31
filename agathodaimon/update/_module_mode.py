@@ -10,6 +10,7 @@ from agathodaimon._nidus.lock import household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.lib.harmonia_band import _module_toggle as _writer
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _MODULE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 _PREFIX = "agathodaimon-update-module-mode-"
@@ -21,8 +22,8 @@ class Refusal(ValueError):
 
 def _receipt(module=None, mode=None, modules=None, *, ok=True, changed=False, signal="none"):
     return {"ok": ok, "module": module, "mode": mode, "safe_modules": modules if modules is not None else [],
-            "changed": changed, "mutationPerformed": changed, "exceptionType": "",
-            "firstMissingSignal": signal}
+            "changed": changed, "mutation_performed": changed, "exceptionType": "",
+            "first_missing_signal": nullable_signal(signal)}
 
 
 def _load(raw):
@@ -135,7 +136,7 @@ def _emit(result, *, offer_refusal_deed=True):
         try:
             _deed.send("sbin", "update-module-mode", result["ok"],
                        outcome="changed" if result["ok"] else None,
-                       signal=result["firstMissingSignal"])
+                       signal=result["first_missing_signal"])
         except Exception:
             pass
     print(json.dumps(result, sort_keys=True))

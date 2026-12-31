@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from agathodaimon.network.wifi import _nmcli
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def main(argv=None):
@@ -33,7 +34,7 @@ def main(argv=None):
                     for device in devices
                 ]
         except _nmcli.WifiRefused as error:
-            result.update(ok=False, completed=False, firstMissingSignal=str(error),
+            result.update(ok=False, completed=False, first_missing_signal=nullable_signal(str(error)),
                           ethernet_connected=False, ethernet_devices=[])
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result["ok"] else 1

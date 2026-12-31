@@ -17,6 +17,7 @@ from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.hermes.kanban import decision
 from agathodaimon._nidus.receipt import emit
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 KEY = "kanban.dispatch_in_gateway"
 ROUTINE = "hermes-kanban-beat"
@@ -149,8 +150,8 @@ def main(arguments=None):
     started = time.monotonic()
     receipt = {"ok": False, "position": None, "before": None,
                "dispatch_in_gateway": None, "routine_enabled": None,
-               "gateway_restarted": None, "mutationPerformed": False,
-               "firstMissingSignal": "none"}
+               "gateway_restarted": None, "mutation_performed": False,
+               "first_missing_signal": None}
     request = None
     try:
         try:
@@ -175,7 +176,7 @@ def main(arguments=None):
                 result = _run_cli(user, home, cli, "config", "set", KEY, str(desired).lower())
                 if result.returncode != 0:
                     raise Refusal("hermes-kanban-config-write-failed")
-                receipt["mutationPerformed"] = True
+                receipt["mutation_performed"] = True
                 restarted = _restart(user)
                 if restarted is None:
                     raise Refusal("hermes-kanban-gateway-restart-failed")
@@ -183,13 +184,13 @@ def main(arguments=None):
             _observe(receipt, user, home, cli)
         receipt["ok"] = True
     except Refusal as error:
-        receipt["firstMissingSignal"] = str(error)
+        receipt["first_missing_signal"] = nullable_signal(str(error))
     except (OSError, KeyError, ValueError):
-        receipt["firstMissingSignal"] = "hermes-kanban-config-read-failed"
-    if receipt["mutationPerformed"]:
+        receipt["first_missing_signal"] = "hermes-kanban-config-read-failed"
+    if receipt["mutation_performed"]:
         send("sbin", "hermes-kanban-manager", receipt["ok"], target="hermes-gateway",
              duration_ms=int((time.monotonic() - started) * 1000),
-             signal=receipt["firstMissingSignal"])
+             signal=receipt["first_missing_signal"])
     if request is not None:
         receipt = _envelope.attach(receipt, request)
     return emit(receipt)

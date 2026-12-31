@@ -13,6 +13,7 @@ from agathodaimon.carapace import normalize_profile
 
 from . import _common, pin_lock, sudo_mode
 from ._attendance import ATTENDANCE_REFUSALS, GATE
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PLUG_ID = "keys"
 TITLE = "Keys"
@@ -153,7 +154,7 @@ def _post_attended(path: str, payload: dict[str, Any], timeout: int, parent: Any
                 GATE.open(payload["currentPin"])
             except RuntimeError as error:
                 signal = "exousia-pin-wrong" if str(error) == "PIN not accepted" else "caduceus-attendance-unavailable"
-                return False, {"firstMissingSignal": signal}
+                return False, {"first_missing_signal": nullable_signal(signal)}
             payload["attendance"] = GATE.attendance
             return _post(path, payload, timeout)
 

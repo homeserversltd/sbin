@@ -11,6 +11,7 @@ from agathodaimon import _envelope
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.storage.drive._resolve import SYSTEM_CRITICAL
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 WIPEFS = "/usr/sbin/wipefs"
 _COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -37,12 +38,12 @@ def _run(argv: Sequence[str]) -> None:
 
 def _receipt(action: str, planned: bool, commands: list[list[str]], **extra: Any) -> dict[str, Any]:
     return {"ok": True, "action": action, "planned": planned,
-            "mutationPerformed": not planned, "commands": commands, "firstMissingSignal": "none", **extra}
+            "mutation_performed": not planned, "commands": commands, "first_missing_signal": None, **extra}
 
 
 def _fail(signal: str, failed_step: str | None = None, return_code: int | None = None) -> dict[str, Any]:
     failure = {"ok": False, "action": "unknown", "planned": False,
-               "mutationPerformed": False, "commands": [], "firstMissingSignal": signal}
+               "mutation_performed": False, "commands": [], "first_missing_signal": nullable_signal(signal)}
     if failed_step is not None:
         failure["failedStep"] = failed_step
     if return_code is not None:

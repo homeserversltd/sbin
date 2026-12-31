@@ -77,7 +77,7 @@ def main(argv=None):
     except (OSError, ValueError, RecursionError):
         pass
     print(json.dumps({'ok': False, 'rows': [], 'next': None,
-                      'firstMissingSignal': 'agathodaimon-backup-ledger-source-unavailable'},
+                      'first_missing_signal': 'agathodaimon-backup-ledger-source-unavailable'},
                      separators=(',', ':')))
     return 1
 

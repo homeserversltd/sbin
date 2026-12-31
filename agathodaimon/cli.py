@@ -44,6 +44,7 @@ sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.path import bridge_legacy_scratch_root, shelf_version
 from agathodaimon._nidus.receipt import stamp_receipt, stream_receipt_seat
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 from agathodaimon.carapace import _load_feature_tree, _resolve_profile, normalize_profile
 from agathodaimon import _load_trace
 from agathodaimon._seat import InvalidIntentSeat, dump_intent_projection, read_intent_seat, read_intent_seats, read_seats
@@ -240,7 +241,7 @@ def _help_result(path: Path) -> dict:
     if kind == "chord" and not doc:
         doc = declaration.get("description") or (seat.get("description") if seat is not None else "") or ""
     result = {"schema": "agathodaimon.cli.help.v1", "path": path.relative_to(ROOT).as_posix(),
-              "kind": kind, "description": doc, "ok": True, "mutationPerformed": False,
+              "kind": kind, "description": doc, "ok": True, "mutation_performed": False,
               "payload_fields": [{"name": name,
                                   "meaning": doc if re.search(r"\b" + re.escape(name) + r"\b", doc, re.IGNORECASE) else None}
                                  for name in fields]}
@@ -511,14 +512,14 @@ def _dry_run_argv(envelope: dict | None, argv: list[str] | None, *, hand_options
 
 def _stop_has_no_act(path: Path) -> int:
     answer = {"path": path.relative_to(ROOT).as_posix(), "ok": False,
-              "firstMissingSignal": "agathodaimon-stop-has-no-act", "mutationPerformed": False}
+              "first_missing_signal": "agathodaimon-stop-has-no-act", "mutation_performed": False}
     print(json.dumps(answer))
     return 2
 
 
 def _stop_raised(exc: Exception, code: int = 1) -> int:
     # An exception does not tell us whether the stop had already acted.
-    print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-stop-raised",
+    print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-stop-raised",
                       "exceptionType": type(exc).__name__}))
     return code
 
@@ -583,7 +584,7 @@ def _invoke_seated_envelope(path: Path, envelope: dict, seat: dict | None,
         except SystemExit:
             print(json.dumps({"ok": False,
                               "error": "agathodaimon-envelope-invocation-failed",
-                              "firstMissingSignal": "agathodaimon-envelope-invocation-failed"}, separators=(",", ":")))
+                              "first_missing_signal": "agathodaimon-envelope-invocation-failed"}, separators=(",", ":")))
             return 2
         except Exception as exc:
             return _stop_raised(exc, 2)
@@ -1334,10 +1335,10 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
     if fields is not None:
         choices["payload_fields"] = fields
     result = {"schema": "caduceus.staff.receipt.v1", "ok": False,
-              "firstMissingSignal": signal, "mutationPerformed": False,
+              "first_missing_signal": nullable_signal(signal), "mutation_performed": False,
               "stop": {"noun": noun, "verb": verb}, "observed": observed,
               "could_change_to": choices, "attempt": {"attempted": False, "step": step},
-              "final_receipt": {"ok": False, "firstMissingSignal": signal}}
+              "final_receipt": {"ok": False, "first_missing_signal": nullable_signal(signal)}}
     command = _cli_prog()
     if nearest is not None:
         result["next_commands"] = [shlex.join([*command, *walked, nearest, "--help"]),
@@ -1608,7 +1609,7 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
                     and (answer["ok"] is False or _stage_changed(answer) is True)):
                 _deed.send("sbin", deed["verb"], answer["ok"], target=deed["target"],
                            outcome="changed" if answer["ok"] else "refused",
-                           signal=answer.get("firstMissingSignal") or "operation-failed",
+                           signal=receipt_signal(answer) or "operation-failed",
                            duration_ms=int((time.monotonic() - started) * 1000))
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)

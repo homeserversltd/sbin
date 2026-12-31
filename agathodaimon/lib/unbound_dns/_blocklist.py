@@ -19,6 +19,7 @@ from agathodaimon._nidus.refusal import Refusal
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import WriteError, atomic_replace_at, write
 from agathodaimon.lib.identity_lock import identity_locked
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 DEFAULT = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts'
 MAX_SOURCE = 64 * 1024 * 1024
@@ -277,8 +278,8 @@ def status_info():
 
 def receipt(ok, outcome, sources, count=0, signal='none', host=None, changed=False):
     return {'ok': ok, 'outcome': outcome, 'domainCount': count, 'sources': sources,
-            'firstMissingSignal': signal, 'firstFailingSource': host,
-            'changed': changed, 'mutationPerformed': changed}
+            'first_missing_signal': nullable_signal(signal), 'firstFailingSource': host,
+            'changed': changed, 'mutation_performed': changed}
 
 
 def verify():
@@ -377,7 +378,7 @@ def execute(verb, url=None):
             sources, changed = change_sources(verb, url)
             result = refresh(sources)
             result['changed'] = changed
-            result['mutationPerformed'] = changed or result['mutationPerformed']
+            result['mutation_performed'] = changed or result['mutation_performed']
             target = ('added' if verb == 'add' else 'removed') if changed else 'unchanged'
         else:
             result = refresh(read_sources())
@@ -391,7 +392,7 @@ def execute(verb, url=None):
     except (OSError, ValueError, UnicodeError):
         result = receipt(False, 'failed', [], signal='blocklist-config-write-failed')
         target = 'failed'
-    signal = result['firstMissingSignal']
+    signal = result['first_missing_signal']
     _deed.send('network-dns-blocklist', verb, result['ok'] and result['outcome'] != 'held', target=target,
                duration_ms=int((time.monotonic() - started) * 1000), signal=signal)
     return result

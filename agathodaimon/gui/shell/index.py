@@ -16,6 +16,7 @@ from agathodaimon.lib.gtk_plug_registry import (
 )
 from agathodaimon.gui.plugs._attendance import GATE
 from agathodaimon.gui.plugs._common_widgets import _children_of_type, resolve_icon_name
+from agathodaimon._nidus.receipt_fields import receipt_signal
 
 START_PLUG = "about-system"
 NOTIFICATIONS_PLUG = "notifications"
@@ -505,8 +506,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                     message = receipt.get("warning")
                     self.after_vault(message if isinstance(message, str) else "")
                 else:
-                    message = (receipt.get("message") or receipt.get("firstMissingSignal")
-                               or receipt.get("first_missing_signal")) if receipt is not None else error
+                    message = (receipt.get("message") or receipt_signal(receipt)) if receipt is not None else error
                     status.set_text(message if isinstance(message, str) and message else "Unlock refused")
                     entry.set_sensitive(True)
                     button.set_sensitive(True)
@@ -767,8 +767,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--self-check", action="store_true")
 
     def refuse_arguments() -> int:
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-gui-shell-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-gui-shell-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
 
     try:

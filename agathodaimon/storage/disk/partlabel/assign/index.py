@@ -49,7 +49,7 @@ def _preflight(current, target):
 
 
 def perform(current, target, *, request=None):
-    receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete",
+    receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-not-complete",
                "current_label": current, "label": target, "steps": []}
     started = time.monotonic()
     attempted = False
@@ -79,7 +79,7 @@ def perform(current, target, *, request=None):
             if check.returncode != 0 or runtime._decode_output(check, "partlabel-readback") != target:
                 raise runtime.Refusal("agathodaimon-nas-partlabel-readback-mismatch", "partlabel-readback", check.returncode)
             runtime._record(receipt, "partlabel-readback", True, partition=row["path"], identity=identity, label=target)
-            receipt.update(ok=True, firstMissingSignal="none", state="partlabel-assigned", partition=row["path"], deviceIdentity=identity)
+            receipt.update(ok=True, first_missing_signal=None, state="partlabel-assigned", partition=row["path"], deviceIdentity=identity)
     except runtime.Refusal as failure:
         runtime._attach_failure(receipt, failure)
     if attempted or receipt.get("ok") is not True:
@@ -93,7 +93,7 @@ def main(argv=None):
         request = read(known_fields=("current_label", "label"))
         receipt = perform(request.payload.get("current_label"), request.payload.get("label"), request=request.intent_id)
     except (EnvelopeError, ValueError, UnicodeError):
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
     if request is not None:
         receipt = attach(receipt, request)
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))

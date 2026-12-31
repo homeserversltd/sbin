@@ -12,6 +12,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings import _family
 from agathodaimon.settings.display import backends, policy, _acts as display
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync")
 
@@ -59,12 +60,12 @@ def _config_change(selected, changes):
                 if updated.encode("utf-8") != original:
                     atomic_replace(path, updated.encode("utf-8"), mode, owner)
             except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
-                return {"ok": False, "firstMissingSignal": "display-config-write-failed", "mutationPerformed": False}
+                return {"ok": False, "first_missing_signal": "display-config-write-failed", "mutation_performed": False}
 
             try:
                 result = _apply_change(selected, changes)
                 if result.get("ok") is not True:
-                    signal = str(result.get("firstMissingSignal", "display-apply-failed"))
+                    signal = str(receipt_signal(result) or "display-apply-failed")
                 else:
                     try:
                         observed = json.loads(path.read_text(encoding="utf-8"))
@@ -72,21 +73,21 @@ def _config_change(selected, changes):
                         if not isinstance(observed, dict):
                             raise ValueError("display-object-required")
                     except (OSError, ValueError, UnicodeError, RecursionError):
-                        result = {"ok": False, "firstMissingSignal": "display-config-unobserved", "mutationPerformed": True}
+                        result = {"ok": False, "first_missing_signal": "display-config-unobserved", "mutation_performed": True}
                         signal = "display-config-unobserved"
                     else:
                         result["display"] = observed
                         return result
             except Exception as error:
                 signal = str(error) or "display-apply-failed"
-                result = {"ok": False, "firstMissingSignal": signal, "mutationPerformed": False}
+                result = {"ok": False, "first_missing_signal": nullable_signal(signal), "mutation_performed": False}
             try:
                 atomic_replace(path, original, mode, owner)
             except OSError:
-                result["firstMissingSignal"] = signal + ":display-config-rollback-failed"
+                result["first_missing_signal"] = nullable_signal(signal + ":display-config-rollback-failed")
             return result
     except OSError:
-        return {"ok": False, "firstMissingSignal": "display-config-write-failed", "mutationPerformed": False}
+        return {"ok": False, "first_missing_signal": "display-config-write-failed", "mutation_performed": False}
 
 
 def run(request, fields):
@@ -97,9 +98,9 @@ def run(request, fields):
         changes = {field: request.payload[field] for field in fields if field in request.payload}
         started = time.monotonic()
         if not changes:
-            result = {"ok": False, "firstMissingSignal": "no-fields-supplied", "mutationPerformed": False}
+            result = {"ok": False, "first_missing_signal": "no-fields-supplied", "mutation_performed": False}
         elif len(changes) != 1:
-            result = {"ok": False, "firstMissingSignal": "mixed-display-fields", "mutationPerformed": False}
+            result = {"ok": False, "first_missing_signal": "mixed-display-fields", "mutation_performed": False}
         else:
             selected = backends.select_backend()
             if next(iter(changes)) in ("resolution", "refresh_rate") and "dry-run" not in source:
@@ -109,7 +110,7 @@ def run(request, fields):
         display._log_mutation("set", result, started)
         result = attach(result, request)
     except (EnvelopeError, ValueError, OSError, TypeError) as error:
-        result = {"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}
+        result = {"ok": False, "first_missing_signal": nullable_signal(str(error)), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1
 
@@ -118,6 +119,6 @@ def main(argv=None):
     try:
         request = read(known_fields=FIELDS)
     except (EnvelopeError, ValueError) as error:
-        print(json.dumps({"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}, sort_keys=True))
+        print(json.dumps({"ok": False, "first_missing_signal": nullable_signal(str(error)), "mutation_performed": False}, sort_keys=True))
         return 1
     return run(request, FIELDS)

@@ -12,6 +12,7 @@ from typing import Any, Callable, Iterator, Mapping
 
 from agathodaimon._nidus.lock import held
 from agathodaimon.transmission import runtime as rt
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _POLL_INTERVAL = 1
 _PEER_RETRY_INTERVAL = 10
@@ -118,7 +119,7 @@ def _failure(value: dict[str, Any], failure: Exception, rung: str) -> None:
         signal_name = "transmission-hold-failed"
         command_step = rung
     value["ok"] = False
-    value["firstMissingSignal"] = signal_name
+    value["first_missing_signal"] = nullable_signal(signal_name)
     value["failedRung"] = rung
     value["failedCommandError"] = {"signal": signal_name, "step": command_step}
     if isinstance(failure, rt.TransmissionError) and failure.detail:
@@ -176,7 +177,7 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
         stop.set()
 
     def record_stop() -> None:
-        result.update(ok=True, firstMissingSignal="none", stopped=True, stopSignal=signal_seen[0])
+        result.update(ok=True, first_missing_signal=None, stopped=True, stopSignal=signal_seen[0])
         result.pop("failedRung", None)
         result.pop("failedCommandError", None)
         rt._stamp(result, "stop", {"signal": signal_seen[0]},
@@ -383,7 +384,7 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
                       "teardown-and-readback", {"ok": not cleanup_failures, **cleanup_readback})
         try:
             if owns_lock and result.get("stopped") is not True:
-                marker = {"signal": result["firstMissingSignal"], "at": rt.now_utc()}
+                marker = {"signal": result["first_missing_signal"], "at": rt.now_utc()}
                 try:
                     # A Stop during reconnect cleanup still wins up to the
                     # marker's placement, while this hold owns the handlers.
@@ -407,7 +408,7 @@ def _dispatch(request: Any, *, owns_lock: bool) -> dict[str, Any]:
             result["cleanupFailures"] = cleanup_failures
             if not failed:
                 result["ok"] = False
-                result["firstMissingSignal"] = cleanup_failures[0]["signal"]
+                result["first_missing_signal"] = nullable_signal(cleanup_failures[0]["signal"])
                 result["failedRung"] = "cleanup"
                 result["failedCommandError"] = cleanup_failures[0]
 

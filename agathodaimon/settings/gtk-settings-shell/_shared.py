@@ -15,4 +15,4 @@ def launch(argv):
     )
     process, early_exit = owner_spawn(argv, environment)
     return {"ok": True, "launched": True, "detached": True,
-            "pid": process.pid, "early_exit": early_exit, "firstMissingSignal": "none"}
+            "pid": process.pid, "early_exit": early_exit, "first_missing_signal": None}

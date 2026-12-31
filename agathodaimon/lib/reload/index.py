@@ -11,6 +11,7 @@ from typing import Callable, Mapping, Sequence
 from agathodaimon._nidus import unit
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 SystemctlRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -114,5 +115,5 @@ def reload_services(
     return {
         "ok": first_missing_signal == "none",
         "services": entries,
-        "firstMissingSignal": first_missing_signal,
+        "first_missing_signal": nullable_signal(first_missing_signal),
     }

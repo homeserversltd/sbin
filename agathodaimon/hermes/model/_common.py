@@ -256,7 +256,7 @@ def _replace_config(target_root: Path, home: int, before: os.stat_result | None,
     if _file_version(before) != _file_version(_lstat(home, _CONFIG)):
         raise OSError("Hermes config changed during toggle")
     atomic_replace_at(home, _CONFIG, data, 0o600, owner, prefix=f".{_CONFIG}.")
-    receipt.update(facts, mutationPerformed=True)
+    receipt.update(facts, mutation_performed=True)
     os.fsync(home)
 
 

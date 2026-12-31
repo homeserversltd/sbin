@@ -13,6 +13,7 @@ import time
 from typing import NoReturn
 
 from agathodaimon._nidus.lock import acquire_fd
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _home = import_module("agathodaimon.storage.backup.local-folders.list.index")
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -164,7 +165,7 @@ def main():
         signal = _NAS
     except (ValueError, RuntimeError):
         signal = _FAILED
-    print(json.dumps({"ok": False, "firstMissingSignal": signal}, separators=(",", ":")),
+    print(json.dumps({"ok": False, "first_missing_signal": nullable_signal(signal)}, separators=(",", ":")),
           file=sys.stderr, flush=True)
     return 1
 

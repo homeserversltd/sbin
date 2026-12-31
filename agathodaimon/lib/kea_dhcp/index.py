@@ -24,6 +24,7 @@ from agathodaimon._nidus.refusal import Refusal
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.lib.firewall_held.index import held_macs
+from agathodaimon._nidus.receipt_fields import receipt_signal
 
 
 class DhcpError(Refusal):
@@ -507,7 +508,7 @@ class DhcpManager:
             if not isinstance(payload, dict):
                 raise DhcpError("caduceus-leases-malformed:payload-must-be-object")
             if envelope.get("ok") is False or payload.get("ok") is False:
-                signal = payload.get("firstMissingSignal", envelope.get("firstMissingSignal"))
+                signal = receipt_signal(payload, "first_missing_signal", receipt_signal(envelope))
                 raise DhcpError(f"caduceus-leases-unavailable:{signal or 'door-reported-failure'}")
             if envelope.get("ok") is not True and payload.get("ok") is not True:
                 raise DhcpError("caduceus-leases-malformed:ok-signal-missing")

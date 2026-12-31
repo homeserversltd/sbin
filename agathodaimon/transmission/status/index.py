@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from agathodaimon.transmission import runtime as rt
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def dispatch(request: Any) -> dict[str, Any]:
@@ -23,7 +24,7 @@ def dispatch(request: Any) -> dict[str, Any]:
             "conditions": {"namespace": False, "tunnel": False, "forward": False,
                            "daemon": False, "peerPort": False},
             "forwardPort": None, "peerPort": None, "rpcPort": None,
-            "firstMissingSignal": failure.signal_name,
+            "first_missing_signal": nullable_signal(failure.signal_name),
             "failedStep": failure.step, "steps": [],
         }
         if failure.detail:
@@ -56,11 +57,11 @@ def main(argv=None, *, band: str = "transmission/status") -> int:
             "conditions": {"namespace": False, "tunnel": False, "forward": False,
                            "daemon": False, "peerPort": False},
             "forwardPort": None, "peerPort": None, "rpcPort": None,
-            "firstMissingSignal": "transmission-request-invalid",
+            "first_missing_signal": "transmission-request-invalid",
             "steps": [],
         }
         if isinstance(failure, rt.TransmissionError):
-            result["firstMissingSignal"] = failure.signal_name
+            result["first_missing_signal"] = nullable_signal(failure.signal_name)
             result["failedStep"] = failure.step
         result = rt.finish(result, request)
     return rt.print_receipt(result, band, stamp_band=band != "transmission/status")

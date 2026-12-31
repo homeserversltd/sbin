@@ -7,6 +7,7 @@ import subprocess
 from decimal import Decimal, InvalidOperation
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _band = importlib.import_module('agathodaimon.appliance.journal-vacuum.index')
 _USAGE = re.compile(r'take up\s+([0-9]+(?:\.[0-9]+)?)\s*([KMGTPE]?i?B?)\b', re.IGNORECASE)
@@ -21,7 +22,7 @@ def main(argv=None):
         if payload is not None and not isinstance(payload, dict):
             raise ValueError
     except ValueError:
-        print(json.dumps({'ok': False, 'outcome': 'over', 'usageBytes': None, 'firstMissingSignal': 'journal-vacuum-payload-invalid'}))
+        print(json.dumps({'ok': False, 'outcome': 'over', 'usageBytes': None, 'first_missing_signal': 'journal-vacuum-payload-invalid'}))
         return 1
 
     usage = None
@@ -55,5 +56,5 @@ def main(argv=None):
     observed = usage is not None
     current = observed and usage <= _LIMIT
     signal = 'none' if observed else 'journal-vacuum-usage-unread'
-    print(json.dumps({'ok': observed, 'outcome': 'current' if current else 'over', 'usageBytes': usage, 'firstMissingSignal': signal}))
+    print(json.dumps({'ok': observed, 'outcome': 'current' if current else 'over', 'usageBytes': usage, 'first_missing_signal': nullable_signal(signal)}))
     return 0 if observed else 1

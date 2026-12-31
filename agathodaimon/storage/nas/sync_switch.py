@@ -66,7 +66,7 @@ def _exclusive_free():
 
 
 def perform(action, hold_id=None, *, request=None):
-    receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete", "steps": []}
+    receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-not-complete", "steps": []}
     started = time.monotonic()
     attempted = False
     marker = None
@@ -150,7 +150,7 @@ def perform(action, hold_id=None, *, request=None):
             if not valid_holder:
                 raise runtime.Refusal("agathodaimon-nas-sync-holder-unobservable", "holder-final-readback")
             receipt["holdId"] = marker
-        receipt.update(ok=True, firstMissingSignal="none", state="sync-held" if action == "hold" else "sync-released")
+        receipt.update(ok=True, first_missing_signal=None, state="sync-held" if action == "hold" else "sync-released")
     except runtime.Refusal as failure:
         runtime._attach_failure(receipt, failure)
     if attempted or receipt.get("ok") is not True:

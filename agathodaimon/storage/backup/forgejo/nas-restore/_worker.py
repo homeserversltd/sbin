@@ -29,6 +29,7 @@ from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import rename_at
 from agathodaimon.storage.nas import runtime as _nas
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class SourceError(Exception):
@@ -716,7 +717,7 @@ def _deed_once(reason, stage=None, kept=(), *, token_left=False, cleanup_left=()
 
 def _answer(error, step):
     result = {"ok": False, "step": step, "reason": error.reason,
-              "firstMissingSignal": PREFIX + error.reason}
+              "first_missing_signal": nullable_signal(PREFIX + error.reason)}
     if error.reason in ("forge-holds-own-work", "forge-unobserved"):
         result["foreignCount"] = error.count
     return result
@@ -766,7 +767,7 @@ def launch():
             if state == "not-found":
                 _deed_once(error.reason)
             return _answer(error, "launch")
-        return {"ok": True, "status": "accepted", "unit": unit, "firstMissingSignal": "none"}
+        return {"ok": True, "status": "accepted", "unit": unit, "first_missing_signal": None}
     except SourceError as exc:
         failure = Failure(exc.reason)
     except Failure as exc:

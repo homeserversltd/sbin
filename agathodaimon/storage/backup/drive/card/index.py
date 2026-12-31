@@ -45,7 +45,7 @@ def observe():
     result = {"ok": False, "present": False, "model": None, "sizeBytes": None,
               "usedBytes": None, "freeBytes": None, "health": "unknown",
               "readErrors": None, "transport": None, "serial": None, "wholeDisk": None, "candidates": [],
-              "firstMissingSignal": "backup-drive-card-unavailable"}
+              "first_missing_signal": "backup-drive-card-unavailable"}
     box = own_box()
     if box is not None:
         result["box"] = box
@@ -143,12 +143,12 @@ def observe():
         result["candidates"] = candidates
         # Only matching partitions backing the active mount can be the card.
         # Other attached disks may legitimately carry the same role label.
-        result.update(ok=True, firstMissingSignal="none")
+        result.update(ok=True, first_missing_signal=None)
         if mounted_id is None:
             return result
         mounted_matches = [(disk, part) for disk, part in matches if mounted_id in descendants(part)]
         if len(mounted_matches) > 1:
-            result.update(ok=False, candidates=[], firstMissingSignal="backup-drive-card-unavailable")
+            result.update(ok=False, candidates=[], first_missing_signal="backup-drive-card-unavailable")
             return result
         if not mounted_matches:
             return result
@@ -190,7 +190,7 @@ def observe():
         result.update(ok=False, present=False, model=None, sizeBytes=None, usedBytes=None,
                       freeBytes=None, health="unknown", readErrors=None, transport=None, serial=None,
                       wholeDisk=None, candidates=[],
-                      firstMissingSignal="backup-drive-card-unavailable")
+                      first_missing_signal="backup-drive-card-unavailable")
         return result
 
 
@@ -203,6 +203,6 @@ def main(argv=None):
         result = {"ok": False, "present": False, "model": None, "sizeBytes": None,
                   "usedBytes": None, "freeBytes": None, "health": "unknown",
                   "readErrors": None, "transport": None, "serial": None, "wholeDisk": None, "candidates": [],
-                  "firstMissingSignal": "backup-drive-card-unavailable"}
+                  "first_missing_signal": "backup-drive-card-unavailable"}
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result["ok"] else 1

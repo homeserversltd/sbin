@@ -23,6 +23,7 @@ from agathodaimon import _deed
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PREFIX = "forgejo-nas-export-"
 PROOF = ("DESTINATION", "MOUNT", "UNIT", "WORK", "PG_HOST", "PG_PORT")
@@ -151,12 +152,12 @@ def launch(wait=False):
             result = match.group(1).decode("ascii")
             ok = completed.returncode == 0 and result == "success"
             return {"ok": ok, "status": "done", "unit": unit, "result": result,
-                    "firstMissingSignal": "none" if ok else PREFIX + "run-failed"}
+                    "first_missing_signal": nullable_signal("none" if ok else PREFIX + "run-failed")}
         call(cmd, "launch-failed", timeout=15, stdout=subprocess.DEVNULL)
-        return {"ok": True, "status": "accepted", "unit": unit, "firstMissingSignal": "none"}
+        return {"ok": True, "status": "accepted", "unit": unit, "first_missing_signal": None}
     except Failure as e:
         deed(e.outcome, PREFIX + e.reason, 0, 0)
-        return {"ok": False, "step": "launch", "reason": e.reason, "firstMissingSignal": PREFIX + e.reason}
+        return {"ok": False, "step": "launch", "reason": e.reason, "first_missing_signal": nullable_signal(PREFIX + e.reason)}
 
 
 def config(cfg):

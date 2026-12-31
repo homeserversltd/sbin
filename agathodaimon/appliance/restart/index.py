@@ -9,7 +9,7 @@ def main(argv=None, *, band: str | None = None):
     try:
         request = _envelope.read_fields("name")
     except _envelope.EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "appliance-restart-request-invalid"}
+        receipt = {"ok": False, "first_missing_signal": "appliance-restart-request-invalid"}
     else:
         receipt = _envelope.attach(schedule_restart(request.payload.get("name")), request)
     if band is not None:

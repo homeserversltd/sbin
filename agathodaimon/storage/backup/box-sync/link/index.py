@@ -15,6 +15,7 @@ from agathodaimon._nidus.lock import held_dir
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY
 from agathodaimon.storage.backup.drive.ask import index as _drive_ask
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _push = import_module("agathodaimon.storage.backup.box-sync.push.index")
 _home = _push._folders._home
@@ -25,7 +26,7 @@ _FAILED = "box-sync-link-failed"
 
 
 def _refusal(signal):
-    return {"ok": False, "linked": False, "firstMissingSignal": signal}
+    return {"ok": False, "linked": False, "first_missing_signal": nullable_signal(signal)}
 
 
 def _inlet_pin(request):
@@ -87,7 +88,7 @@ def _post_link(host, port, mac, hostname, digest, pin):
     if isinstance(answer, dict):
         if status == 200 and answer.get("ok") is True:
             return {"ok": True, "linked": True, "state": "accepted",
-                    "has_backup_drive": bool(answer.get("has_backup_drive", False)), "firstMissingSignal": "none"}
+                    "has_backup_drive": bool(answer.get("has_backup_drive", False)), "first_missing_signal": None}
         if status in (401, 403):
             if answer.get("signal") == "exousia-pin-wrong":
                 return _refusal(_PIN_WRONG)
@@ -132,7 +133,7 @@ def main(argv=None):
         result = _refusal(_FAILED)
     else:
         result = _link(_inlet_pin(request)) if request.envelope else _refusal(_FAILED)
-    signal = result["firstMissingSignal"]
+    signal = result["first_missing_signal"]
     outcome = "ok" if result["ok"] else "failed" if signal == _FAILED else "refused"
     send("box-sync", "link", result["ok"], target="nas", outcome=outcome, signal=signal,
          duration_ms=int((time.monotonic() - started) * 1000))

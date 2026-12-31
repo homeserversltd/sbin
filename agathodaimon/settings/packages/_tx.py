@@ -16,6 +16,7 @@ from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings.packages._spine import validate_package
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 UNIT = "caduceus-packages-tx.service"
 _ENGINE_LOCK = Path("/var/lib/harmonia/engine-run.lock")
@@ -126,7 +127,7 @@ def _reply(action, packages, status, signal="none", tx_id=None, reason=None, hit
     return {"ok": status == "started", "status": status, "tx_id": tx_id,
             "unit": UNIT if tx_id else None, "action": action, "packages": packages,
             "blocked_reason": reason, "protected_hits": hits or [],
-            "firstMissingSignal": signal, "mutationPerformed": status == "started"}
+            "first_missing_signal": nullable_signal(signal), "mutation_performed": status == "started"}
 
 
 def _validate(action, packages, recommends):
@@ -155,7 +156,7 @@ def _simulate(action, packages, recommends):
     if (plan.get("ok") is not True or plan.get("blocked") is not False
             or not isinstance(plan.get("plan"), dict)
             or plan["plan"].get("broken_count") != 0):
-        signal = plan.get("firstMissingSignal") or "apt-simulation-broken"
+        signal = receipt_signal(plan) or "apt-simulation-broken"
         raise Refusal(signal if signal != "none" else "apt-simulation-broken", "refused",
                       plan.get("blocked_reason"), plan.get("protected_hits"))
     return plan
@@ -305,7 +306,7 @@ def read_status(include_log=False, log_lines=80):
     answer = {"ok": True, "active": False, "state": "idle", "tx_id": None, "action": None,
               "packages": [], "phase": None, "percent": None, "current_package": None,
               "detail": None, "exit_code": None, "error": None, "interrupted_dpkg": False,
-              "log_tail": [], "firstMissingSignal": "none"}
+              "log_tail": [], "first_missing_signal": None}
     try:
         state = _read_state()
         unit = _show()
@@ -320,27 +321,27 @@ def read_status(include_log=False, log_lines=80):
             answer.update(state="failed", error="package-transaction-state-missing")
         answer["active"] = answer["state"] == "running" and running
     except (Refusal, OSError, ValueError):
-        answer.update(ok=False, state="failed", firstMissingSignal="packages-status-unavailable")
+        answer.update(ok=False, state="failed", first_missing_signal="packages-status-unavailable")
     if not answer["active"] and shutil.which("dpkg"):
         try:
             audit = nidus_run(["/usr/bin/dpkg", "--audit"], stdin=subprocess.DEVNULL, timeout=20, kill_group=True)
             if audit.returncode:
-                answer.update(ok=False, firstMissingSignal="dpkg-audit-failed")
+                answer.update(ok=False, first_missing_signal="dpkg-audit-failed")
             else:
                 answer["interrupted_dpkg"] = bool(audit.stdout.strip())
                 if answer["interrupted_dpkg"]:
-                    answer.update(ok=False, firstMissingSignal="dpkg-interrupted")
+                    answer.update(ok=False, first_missing_signal="dpkg-interrupted")
         except (OSError, subprocess.SubprocessError):
-            answer.update(ok=False, firstMissingSignal="dpkg-audit-failed")
+            answer.update(ok=False, first_missing_signal="dpkg-audit-failed")
     if include_log or answer["state"] == "failed":
         try:
             journal = nidus_run(["/usr/bin/journalctl", "-u", UNIT, "-n", str(log_lines), "--no-pager", "-o", "cat"],
                                 stdin=subprocess.DEVNULL, timeout=15, kill_group=True)
             answer["log_tail"] = journal.stdout.splitlines()[-log_lines:] if log_lines else []
             if journal.returncode:
-                answer.update(ok=False, firstMissingSignal="package-journal-unavailable")
+                answer.update(ok=False, first_missing_signal="package-journal-unavailable")
         except (OSError, subprocess.SubprocessError):
-            answer.update(ok=False, firstMissingSignal="package-journal-unavailable")
+            answer.update(ok=False, first_missing_signal="package-journal-unavailable")
     return answer
 
 

@@ -16,6 +16,7 @@ from typing import Any, Sequence
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 SSHD = "/usr/sbin/sshd"
 TEE = "/usr/bin/tee"
@@ -50,7 +51,7 @@ def _must(result: subprocess.CompletedProcess[str], signal: str) -> None:
 
 def _receipt(state: str, *, ok: bool, changed: list[dict[str, str]], unchanged: list[dict[str, str]], readback: dict[str, Any] | None, commands: list[list[str]], signal: str = "none") -> dict[str, Any]:
     return {"ok": ok, "state": state, "changed": bool(changed), "changed_directives": changed,
-            "unchanged": unchanged, "readback": readback, "commands": commands, "firstMissingSignal": signal}
+            "unchanged": unchanged, "readback": readback, "commands": commands, "first_missing_signal": nullable_signal(signal)}
 
 
 def _read_config() -> tuple[str, list[list[str]]]:

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from agathodaimon import _envelope
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 verify = import_module('agathodaimon.storage.backup.drive.verify-legitimacy.index')
 unlock = import_module('agathodaimon.storage.backup.drive.unlock.index')
@@ -157,7 +158,7 @@ def format_drive(device, key, result):
             observed = verify.observe()
             if not observed.get('legit') or observed.get('partition') != part or observed.get('device') != device:
                 fail('backup-drive-format-failed')
-            result.update(ok=True, legit=True, firstMissingSignal='none')
+            result.update(ok=True, legit=True, first_missing_signal=None)
     except runtime.Refusal as error:
         if error.signal_name in ('sync-hold-refused-running', 'agathodaimon-nas-drive-operation-running'):
             fail('backup-drive-format-busy')
@@ -167,7 +168,7 @@ def format_drive(device, key, result):
 def main(argv=None):
     del argv
     result = {'ok': False, 'legit': False, 'keyStored': False, 'device': None, 'partition': None,
-              'mapper': None, 'mountpoint': None, 'firstMissingSignal': 'backup-drive-format-failed'}
+              'mapper': None, 'mountpoint': None, 'first_missing_signal': 'backup-drive-format-failed'}
     candidate = key = None
     try:
         request = _envelope.read(known_fields=('device', 'confirmErase'),
@@ -192,9 +193,9 @@ def main(argv=None):
             fail('backup-drive-key-store-failed')
         format_drive(device, key, result)
     except Refusal as error:
-        result['firstMissingSignal'] = str(error)
+        result['first_missing_signal'] = nullable_signal(str(error))
     except _envelope.EnvelopeError:
-        result['firstMissingSignal'] = 'backup-drive-format-request-invalid'
+        result['first_missing_signal'] = 'backup-drive-format-request-invalid'
     except Exception:
         pass
     finally:

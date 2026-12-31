@@ -9,6 +9,7 @@ from typing import Any
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.transmission import runtime as rt
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 _READBACK_TIMEOUT = 180
@@ -115,16 +116,16 @@ def dispatch(request: Any) -> dict[str, Any]:
                                             "hostVethPresent": final["hostVethPresent"]}, False,
                   "read-terminal-units-namespace-and-host-veth-absent", final)
         result["ok"] = True
-        result["firstMissingSignal"] = "none"
+        result["first_missing_signal"] = None
         return rt.finish(result, request)
     except Exception as failure:
         if isinstance(failure, rt.TransmissionError):
-            result["firstMissingSignal"] = failure.signal_name
+            result["first_missing_signal"] = nullable_signal(failure.signal_name)
             result["failedRung"] = failure.step
             if failure.detail:
                 result.update(failure.detail)
         else:
-            result["firstMissingSignal"] = "transmission-down-failed"
+            result["first_missing_signal"] = "transmission-down-failed"
             result["failedRung"] = rung
         result["ok"] = False
         if not result["steps"] or result["steps"][-1].get("step") != result["failedRung"]:

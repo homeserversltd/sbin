@@ -17,6 +17,7 @@ from agathodaimon import _envelope
 sys.modules["_envelope"] = _envelope
 from agathodaimon._deed import send
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import receipt_signal
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 _DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]+\Z")
@@ -24,12 +25,12 @@ _UNIT = re.compile(r"homeserver-nas-import-[0-9a-f]{32}\Z")
 
 
 def _receipt():
-    return {"ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete",
-            "changed": False, "mutationPerformed": False, "steps": []}
+    return {"ok": False, "first_missing_signal": "agathodaimon-nas-not-complete",
+            "changed": False, "mutation_performed": False, "steps": []}
 
 
 def _deed(receipt, started):
-    signal = receipt.get("firstMissingSignal")
+    signal = receipt_signal(receipt)
     if not isinstance(signal, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", signal):
         signal = "nas-import-refused"
     step = receipt.get("failedStep")
@@ -76,7 +77,7 @@ def dispatch(request):
         if result.returncode != 0:
             raise runtime.Refusal("agathodaimon-nas-import-launch-refused", "import-launch", result.returncode)
         runtime._record(receipt, "import-launch", True)
-        receipt.update(ok=True, firstMissingSignal="none", started=True, unit=unit,
+        receipt.update(ok=True, first_missing_signal=None, started=True, unit=unit,
                        device=device, partition=plan["dataPath"], label=plan["label"],
                        destination=plan["destination"])
     except runtime.Refusal as failure:

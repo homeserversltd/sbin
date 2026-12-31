@@ -7,6 +7,7 @@ from typing import Any
 
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.unit import systemctl
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 ACTIONS = {"start", "stop", "restart", "reload", "enable", "disable", "status"}
 CERT_DEPENDENTS = {"forgejo.service": "restart", "nginx.service": "reload"}
@@ -64,7 +65,7 @@ def _receipt(
         "active": active,
         "enabled": enabled,
         "output": output,
-        "firstMissingSignal": first_missing_signal,
+        "first_missing_signal": nullable_signal(first_missing_signal),
     }
 
 
@@ -145,7 +146,7 @@ def control(action: Any, service: Any) -> dict[str, Any]:
                 active=active,
                 enabled=enabled,
                 output=output,
-                first_missing_signal="none",
+                first_missing_signal=None,
             )
         )
 
@@ -185,6 +186,6 @@ def control(action: Any, service: Any) -> dict[str, Any]:
             active=active,
             enabled=enabled,
             output=output,
-            first_missing_signal="none" if ok else "portal-service-systemctl-failed",
+            first_missing_signal=None if ok else "portal-service-systemctl-failed",
         )
     )

@@ -30,20 +30,21 @@ SUNSHINE_MARKER = "caduceus-screen-follow-sunshine-output"
 SUNSHINE_UNIT = "sunshine@screen.service"
 
 
+from agathodaimon._nidus.receipt_fields import nullable_signal
 def _receipt(signal="none", *, observed=None, could_change_to=None, attempt=None,
              final_receipt=None, outputs_after=None, mutation_performed=False):
     ok = signal == "none"
     return {
         "ok": ok,
-        "firstMissingSignal": signal,
-        "mutationPerformed": mutation_performed,
+        "first_missing_signal": nullable_signal(signal),
+        "mutation_performed": mutation_performed,
         "observed": observed or {"connector": None, "sway": None},
         "could_change_to": could_change_to,
         "attempt": attempt or {"attempted": False, "commands": []},
         "final_receipt": final_receipt or {
             "ok": ok,
-            "firstMissingSignal": signal,
-            "mutationPerformed": mutation_performed,
+            "first_missing_signal": nullable_signal(signal),
+            "mutation_performed": mutation_performed,
         },
         "outputs_after": outputs_after,
     }
@@ -371,7 +372,7 @@ def _run(dry_run):
                 signal,
                 observed=observed,
                 could_change_to=could_change_to,
-                final_receipt={"ok": False, "firstMissingSignal": signal, "mutationPerformed": False},
+                final_receipt={"ok": False, "first_missing_signal": nullable_signal(signal), "mutation_performed": False},
             )
 
         initial_mismatch = _signals_mismatch(connector_before, sway_before)
@@ -384,8 +385,8 @@ def _run(dry_run):
                 attempt={"attempted": False, "dry_run": True, "commands": []},
                 final_receipt={
                     "ok": signal == "none",
-                    "firstMissingSignal": signal,
-                    "mutationPerformed": False,
+                    "first_missing_signal": nullable_signal(signal),
+                    "mutation_performed": False,
                     "dry_run": True,
                     "target": initial_target,
                 },
@@ -416,7 +417,7 @@ def _run(dry_run):
                 return _receipt(
                     signal, observed=observed, could_change_to=could_change_to,
                     attempt={"attempted": False, "commands": [], "output_subscription": wait},
-                    final_receipt={"ok": False, "firstMissingSignal": signal, "mutationPerformed": False},
+                    final_receipt={"ok": False, "first_missing_signal": nullable_signal(signal), "mutation_performed": False},
                     outputs_after=current_sway.get("outputs"),
                 )
             could_change_to = {
@@ -515,8 +516,8 @@ def _run(dry_run):
         ok = signal == "none" and outputs_after is not None
         final_receipt = {
             "ok": ok,
-            "firstMissingSignal": signal,
-            "mutationPerformed": mutation_performed,
+            "first_missing_signal": nullable_signal(signal),
+            "mutation_performed": mutation_performed,
             "target": target_after,
             "supervisor_errors": reported_errors,
             "connector_after": connector_after,

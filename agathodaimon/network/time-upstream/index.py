@@ -12,6 +12,7 @@ from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.lib.household_time import receipt
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 POOLS = "".join(f"pool {number}.debian.pool.ntp.org iburst\n" for number in range(4))
@@ -80,7 +81,7 @@ def upstream():
                        first_missing_signal="agathodaimon-time-upstream-write-failed")
     _reload_if_running()
     return receipt("upstream", ok=True, changed=True, gateway=gateway,
-                   answered=answered, mode=mode, first_missing_signal=signal)
+                   answered=answered, mode=mode, first_missing_signal=nullable_signal(signal))
 
 
 def main(argv=None):
@@ -88,7 +89,7 @@ def main(argv=None):
     try:
         request = read()
     except EnvelopeError as error:
-        value = receipt("invalid", ok=False, changed=False, first_missing_signal=str(error))
+        value = receipt("invalid", ok=False, changed=False, first_missing_signal=nullable_signal(str(error)))
         print(json.dumps(value, sort_keys=True))
         return 1
     value = attach(upstream(), request)

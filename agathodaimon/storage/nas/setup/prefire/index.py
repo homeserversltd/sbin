@@ -9,6 +9,7 @@ from agathodaimon import _envelope, _seat
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class ObservationError(Exception):
@@ -115,7 +116,7 @@ def observe(device, role):
                 if part_uuid is not None and not isinstance(part_uuid, str):
                     raise ValueError
         return {"ok": True, "sizeBytes": disk_size, "blank": not parts and not signatures,
-                "contents": contents, "partUuid": part_uuid, "firstMissingSignal": "none"}
+                "contents": contents, "partUuid": part_uuid, "first_missing_signal": None}
     except (ValueError, TypeError, KeyError, json.JSONDecodeError):
         raise ObservationError("nas-prefire-command-failed") from None
 
@@ -128,10 +129,10 @@ def main(argv=None):
         receipt = observe(request.payload.get("device"), request.payload.get("role"))
     except _envelope.EnvelopeError:
         receipt = {"ok": False, "sizeBytes": None, "blank": None, "contents": [],
-                   "partUuid": None, "firstMissingSignal": "nas-prefire-device-invalid"}
+                   "partUuid": None, "first_missing_signal": "nas-prefire-device-invalid"}
     except ObservationError as error:
         receipt = {"ok": False, "sizeBytes": None, "blank": None, "contents": [],
-                   "partUuid": None, "firstMissingSignal": error.signal}
+                   "partUuid": None, "first_missing_signal": nullable_signal(error.signal)}
     if request is not None:
         receipt = _envelope.attach(receipt, request)
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))

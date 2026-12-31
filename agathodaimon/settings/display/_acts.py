@@ -17,6 +17,7 @@ from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings import _shared
 from agathodaimon.settings.display import backends, policy
 from agathodaimon._envelope import EnvelopeError, Request, attach, read
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 DISPLAY_FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync")
 MODE_FIELDS = {"resolution", "refresh_rate"}
@@ -156,8 +157,8 @@ def _failure(signal: str, *, settings: Mapping[str, Any] | None = None,
     receipt: dict[str, Any] = {
         "ok": False,
         "changed": False,
-        "mutationPerformed": mutation_performed,
-        "firstMissingSignal": signal,
+        "mutation_performed": mutation_performed,
+        "first_missing_signal": nullable_signal(signal),
     }
     if settings is not None:
         receipt["values"] = _values(settings)
@@ -487,7 +488,7 @@ def _get_reply(settings: Mapping[str, Any], selected: Mapping[str, Any]) -> dict
         if is_headless:
             values["refresh_rate"] = "auto"
             options["refresh_rate"] = [automatic]
-        return {"ok": True, "values": values, "options": options, "headless": is_headless, "mutationPerformed": False,
+        return {"ok": True, "values": values, "options": options, "headless": is_headless, "mutation_performed": False,
                 "observations": {"backend": dict(selected), "settings": {"source": settings.get("source"), "fallback": None, "defaulted": []},
                                  "live": {"ok": True, "source": "sway-ipc", "preferred_exposed_by_sway": False, "kms_status": kms.get("status"), "kms_errors": kms.get("errors", []), "connectors": connectors, "signal": None}, "resolved": resolved}}
     except (OSError, ValueError, TypeError, KeyError) as error:
@@ -523,7 +524,7 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
                 live_attempted = True
                 _write_backlight_raw(device, desired)
             answer = receipt.finish(True, changed)
-            answer["mutationPerformed"] = changed
+            answer["mutation_performed"] = changed
             return answer
         original = _read_table()
         _lines, _start, _end, _body, rows, selection = _table_parse(original)
@@ -542,10 +543,10 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
             live_attempted = True
             _arrange(selected, receipt)
             if receipt is None:
-                answer: dict[str, Any] = {"ok": True, "changed": True, "mutationPerformed": True}
+                answer: dict[str, Any] = {"ok": True, "changed": True, "mutation_performed": True}
                 return answer
             answer = receipt.finish(True, True)
-            answer["mutationPerformed"] = True
+            answer["mutation_performed"] = True
             return answer
         if len(supplied) != 1:
             raise ValueError("mixed-display-fields")
@@ -559,7 +560,7 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
             if updated != original:
                 _write_table(path, updated)
             answer = receipt.finish(True, updated != original)
-            answer["mutationPerformed"] = updated != original
+            answer["mutation_performed"] = updated != original
             return answer
         output = _picked(outputs, selection)
         if not output:
@@ -615,7 +616,7 @@ def _apply(selected: Mapping[str, Any], operation: str, supplied: Mapping[str, A
         _set_live(selected, name, field, desired, receipt)
         _arrange(selected, receipt)
         answer = receipt.finish(True, updated != original or str(prior) != str(desired))
-        answer["mutationPerformed"] = True
+        answer["mutation_performed"] = True
         return answer
     except (OSError, ValueError, TypeError, KeyError) as error:
         signal = str(error)
@@ -662,7 +663,7 @@ def _log_mutation(operation: str, receipt: Mapping[str, Any], started: float) ->
         "who": "agathodaimon", "verb": operation, "target": "settings/display",
         "outcome": "ok" if receipt.get("ok") is True else "failed",
         "duration_ms": max(0, int((time.monotonic() - started) * 1000)),
-        "signal": str(receipt.get("firstMissingSignal", "none"))[:128],
+        "signal": str(receipt_signal(receipt) or "none")[:128],
     }
     if isinstance(connector, Mapping) and isinstance(connector.get("connector_id"), int):
         line["connector_id"] = connector["connector_id"]

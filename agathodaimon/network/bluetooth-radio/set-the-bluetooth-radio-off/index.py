@@ -12,6 +12,6 @@ def main(argv=None):
         result = _envelope.attach(_rfkill.set_radio(request.payload, False), request)
     except _envelope.EnvelopeError:
         result = {"ok": False, "action": "bluetooth-radio", "completed": False,
-                  "firstMissingSignal": "bluetooth-input-invalid"}
+                  "first_missing_signal": "bluetooth-input-invalid"}
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result["ok"] else 1

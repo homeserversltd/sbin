@@ -17,6 +17,7 @@ from ._attendance import GATE, PIN_REFUSALS
 from ._backup_pair import choose_drive
 from . import _common
 from ._common import _receipt_ok, _refusal_signal, build_settings_widget
+from agathodaimon._nidus.receipt_fields import receipt_signal
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
 _PENDING_NOTIFICATIONS_DOOR = (
@@ -392,7 +393,7 @@ def _trust_fetch(server: str, renew: bool, prompt: Callable[[], str | None]) -> 
         status, receipt = _attended(post, prompt)
         if status < 400 and receipt.get("ok") is True:
             return ""
-        signal = _text(receipt.get("firstMissingSignal", receipt.get("first_missing_signal")))
+        signal = _text(receipt_signal(receipt))
         if signal and signal != "none":
             return "Could not update trust: " + signal.replace("-", " ").replace("_", " ") + "."
     except RuntimeError as error:

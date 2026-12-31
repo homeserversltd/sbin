@@ -2,6 +2,7 @@
 import json
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon.settings.datetime._acts import set_values
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def main(argv=None):
@@ -12,11 +13,11 @@ def main(argv=None):
             source = {}
         changes = {field: request.payload[field] for field in source if field in request.payload}
         if not changes:
-            result = {"ok": False, "firstMissingSignal": "no-fields-supplied", "mutationPerformed": False}
+            result = {"ok": False, "first_missing_signal": "no-fields-supplied", "mutation_performed": False}
         else:
             result = set_values(changes)
         result = attach(result, request)
     except (EnvelopeError, ValueError) as error:
-        result = {"ok": False, "firstMissingSignal": str(error), "mutationPerformed": False}
+        result = {"ok": False, "first_missing_signal": nullable_signal(str(error)), "mutation_performed": False}
     print(json.dumps(result, sort_keys=True))
     return 0 if result.get("ok") else 1

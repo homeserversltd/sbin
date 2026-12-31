@@ -29,6 +29,7 @@ from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import WriteError
 from agathodaimon.settings import _shared
 from agathodaimon.settings.datetime import _bar_clock, _zone_mode
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 _household = import_module("agathodaimon.settings.datetime.household-time._household")
 _LOCAL_TIME = "%Y-%m-%d %H:%M"
@@ -217,7 +218,7 @@ def _apply(changes, receipt, readback, prepared):
                 applied = _household.set_timezone(house_zone, immediate=True,
                                                   observe_set=lambda result: _record(receipt, result))
                 if not applied["ok"]:
-                    raise ValueError(applied["firstMissingSignal"])
+                    raise ValueError(receipt_signal(applied) or "datetime-household-timezone-apply-failed")
                 readback["household_zone"]["status"] = "applied"
                 readback["timezone"] = house_zone
 
@@ -278,12 +279,12 @@ def set_values(changes):
                 result = receipt.finish(True, receipt.changed)
             except (OSError, ValueError, subprocess.SubprocessError, WriteError, RecursionError) as error:
                 result = receipt.finish(False, receipt.changed, _signal(error))
-            result.update(changed=receipt.changed, mutationPerformed=receipt.changed, readback=readback)
+            result.update(changed=receipt.changed, mutation_performed=receipt.changed, readback=readback)
             return result
     except (OSError, ValueError, RecursionError) as error:
         changed = receipt is not None and receipt.changed
-        return {"ok": False, "firstMissingSignal": _signal(error), "changed": changed,
-                "mutationPerformed": changed, "readback": readback}
+        return {"ok": False, "first_missing_signal": nullable_signal(_signal(error)), "changed": changed,
+                "mutation_performed": changed, "readback": readback}
 
 
 if __name__ == "__main__":

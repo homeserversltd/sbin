@@ -39,6 +39,7 @@ from ._files import (
     _validate_unbound,
 )
 
+from agathodaimon._nidus.receipt_fields import nullable_signal
 def _live_table(runner: Callable[[list[str]], tuple[bool, str, str]]) -> tuple[bool, str]:
     ok, output, error = runner([str(NFT), "-j", "list", "table", "inet", "caduceus_child_filter"])
     if ok:
@@ -363,5 +364,5 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
             "rollbackLiveNft": live_ok,
             "rollbackUnboundReload": rollback_reload,
             "rollbackDnsReadback": rollback_dns,
-            "firstMissingSignal": str(exc) if isinstance(exc, FirewallRefused) else "firewall-transaction-failed",
+            "first_missing_signal": nullable_signal(str(exc) if isinstance(exc, FirewallRefused) else "firewall-transaction-failed"),
         }

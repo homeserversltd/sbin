@@ -11,6 +11,7 @@ from agathodaimon import _envelope
 from agathodaimon._nidus.run import run
 from agathodaimon.storage.drive._resolve import SYSTEM_CRITICAL
 from agathodaimon.storage.nas import runtime
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _DEVICE = re.compile(r"/dev/[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SMARTCTL = "/usr/sbin/smartctl"
@@ -137,9 +138,9 @@ def _io_errors(whole):
 
 def observe(device):
     if not isinstance(device, str) or _DEVICE.fullmatch(device) is None:
-        return {"ok": False, "firstMissingSignal": "agathodaimon-disk-device-invalid"}
+        return {"ok": False, "first_missing_signal": "agathodaimon-disk-device-invalid"}
     if os.geteuid() != 0:
-        return {"ok": False, "firstMissingSignal": "agathodaimon-disk-root-required"}
+        return {"ok": False, "first_missing_signal": "agathodaimon-disk-root-required"}
     try:
         disk = _whole_disk(device)
         whole = disk["path"]
@@ -162,7 +163,7 @@ def observe(device):
                 "temperatureC": _int(data, "temperature", "current"),
                 "powerOnHours": _int(data, "power_on_time", "hours"),
                 "reallocatedSectors": reallocated, "ioErrorCount": errors,
-                "summary": summary, "firstMissingSignal": "none"}
+                "summary": summary, "first_missing_signal": None}
     except runtime.Refusal as error:
         signal = {
             "agathodaimon-nas-device-unobservable": "agathodaimon-disk-device-unobservable",
@@ -176,7 +177,7 @@ def observe(device):
         signal = "agathodaimon-disk-command-start-refused"
     except (ValueError, KeyError, UnicodeError):
         signal = "agathodaimon-disk-command-failed"
-    return {"ok": False, "firstMissingSignal": signal}
+    return {"ok": False, "first_missing_signal": nullable_signal(signal)}
 
 
 def main(argv=None):
@@ -186,7 +187,7 @@ def main(argv=None):
         request = _envelope.read_fields("device")
         receipt = observe(request.payload.get("device"))
     except _envelope.EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-disk-request-invalid"}
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-disk-request-invalid"}
     if request is not None:
         receipt = _envelope.attach(receipt, request)
     print(json.dumps(receipt, sort_keys=True))

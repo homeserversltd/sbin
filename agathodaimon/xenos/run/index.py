@@ -8,12 +8,13 @@ from typing import Sequence
 
 from agathodaimon._envelope import EnvelopeError, attach, read_fields
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 LAUNCHER = Path("/usr/local/sbin/agathodaimon/caduceus-xenos-run")
 
 
 def _receipt(first_missing_signal: str) -> dict[str, object]:
-    return {"ok": False, "firstMissingSignal": first_missing_signal}
+    return {"ok": False, "first_missing_signal": nullable_signal(first_missing_signal)}
 
 
 def _emit(result: dict, band: str | None) -> int:

@@ -11,7 +11,7 @@ def main(argv=None):
     try:
         request = _envelope.read_fields("ip")
     except _envelope.EnvelopeError:
-        receipt = {"ok": False, "error": "invalid-envelope", "firstMissingSignal": "wake-envelope-invalid"}
+        receipt = {"ok": False, "error": "invalid-envelope", "first_missing_signal": "wake-envelope-invalid"}
     else:
         try:
             receipt = _wol.probe(request.payload.get("ip"))
@@ -19,11 +19,11 @@ def main(argv=None):
             receipt = {"ok": False, "error": str(exc)}
         error = receipt.get("error", "")
         if receipt["ok"]:
-            receipt["firstMissingSignal"] = "none"
+            receipt["first_missing_signal"] = None
         elif error == "invalid IP":
-            receipt["firstMissingSignal"] = "wake-ip-invalid"
+            receipt["first_missing_signal"] = "wake-ip-invalid"
         else:
-            receipt["firstMissingSignal"] = "wake-probe-failed"
+            receipt["first_missing_signal"] = "wake-probe-failed"
         receipt = _envelope.attach(receipt, request)
     print(json.dumps(receipt, separators=(",", ":")))
     return 0 if receipt["ok"] else 1

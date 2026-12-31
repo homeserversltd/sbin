@@ -90,7 +90,7 @@ def volume(payload: dict[str, Any]) -> Mapping[str, Any]:
             success=lambda result: isinstance(result, subprocess.CompletedProcess) and result.returncode == 0,
         )
         notify = {"available": True, "ok": notified.returncode == 0}
-    return {"ok": True, "firstMissingSignal": "none", "sink": sink, "level": level, "mute": mute, "notification": notify, "socket_source": socket_source}
+    return {"ok": True, "first_missing_signal": None, "sink": sink, "level": level, "mute": mute, "notification": notify, "socket_source": socket_source}
 
 
 def _bars(pct: int) -> str:
@@ -201,18 +201,18 @@ def meter(payload: dict[str, Any]) -> Mapping[str, Any]:
         celsius = _temp_c()
         if celsius is not None:
             tooltip += f" · {celsius}°C"
-        return {"ok": True, "firstMissingSignal": "none", "text": text, "tooltip": tooltip, "class": class_name, "value": pct}
+        return {"ok": True, "first_missing_signal": None, "text": text, "tooltip": tooltip, "class": class_name, "value": pct}
     if kind == "ram":
         total, used = _memory_values()
         if total <= 0:
             raise FaceError("face-meter-ram-total-invalid")
         pct = used * 100 // total
-        return {"ok": True, "firstMissingSignal": "none", "text": f"RAM {_bars(pct)}", "tooltip": f"RAM: {pct}% ({used}/{total} MiB)", "class": _class_for(pct), "value": pct}
+        return {"ok": True, "first_missing_signal": None, "text": f"RAM {_bars(pct)}", "tooltip": f"RAM: {pct}% ({used}/{total} MiB)", "class": _class_for(pct), "value": pct}
     if kind == "disk":
         used, total, pct = _disk_values()
         if total <= 0:
             raise FaceError("face-meter-disk-total-invalid")
-        return {"ok": True, "firstMissingSignal": "none", "text": f"DSK {_bars(pct)}", "tooltip": f"Disk /: {pct}% ({used}/{total} MiB)", "class": _class_for(pct), "value": pct}
+        return {"ok": True, "first_missing_signal": None, "text": f"DSK {_bars(pct)}", "tooltip": f"Disk /: {pct}% ({used}/{total} MiB)", "class": _class_for(pct), "value": pct}
 
 
 def _load_optional_json(path: Path) -> Any:
@@ -320,7 +320,7 @@ def badge(payload: dict[str, Any]) -> Mapping[str, Any]:
         state = "good"
         tooltip = "Up to date"
     return {
-        "ok": True, "firstMissingSignal": "none", "text": "󰚰", "class": state,
+        "ok": True, "first_missing_signal": None, "text": "󰚰", "class": state,
         "tooltip": tooltip, "pending_count": len(pending),
         "hotfix_count": len(hotfixes), "failed_module_count": len(failed_modules),
     }

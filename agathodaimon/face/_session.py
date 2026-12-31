@@ -21,6 +21,7 @@ from agathodaimon.lib.owner_session import (
     _runuser_command, _socket_path, _systemctl_environment, _systemctl_environment_observed,
     _volume_owner_switch,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 # Compatibility adapters: the sole clocks and ContextVar live in _load_trace.
@@ -57,26 +58,26 @@ def invoke(verb: str, operation: Callable[[dict[str, Any]], Mapping[str, Any]]) 
                     payload = dict(primitive_payload) if isinstance(primitive_payload, Mapping) else {}
                 fields = dict(operation(payload))
                 fields.setdefault("ok", True)
-                fields.setdefault("firstMissingSignal", "none")
+                fields.setdefault("first_missing_signal", None)
                 receipt = {"verb": verb, **fields}
             except EnvelopeError as error:
-                receipt = {"verb": verb, "ok": False, "firstMissingSignal": str(error)}
+                receipt = {"verb": verb, "ok": False, "first_missing_signal": nullable_signal(str(error))}
             except FaceError as error:
                 receipt = {
                     "verb": verb,
                     "ok": False,
-                    "firstMissingSignal": error.signal,
+                    "first_missing_signal": nullable_signal(error.signal),
                     **error.fields,
                 }
             except Exception:
-                receipt = {"verb": verb, "ok": False, "firstMissingSignal": f"face-{verb}-operation-failed"}
+                receipt = {"verb": verb, "ok": False, "first_missing_signal": f"face-{verb}-operation-failed"}
             if trace is not None:
                 trace.set_outcome("failed" if receipt.get("ok") is False else "ok")
                 benchmark_report = trace.benchmark_report()
         if request is not None and trace is not None:
             request = replace(request, returned_load_context=trace.response_context())
     except EnvelopeError as error:
-        receipt = {"verb": verb, "ok": False, "firstMissingSignal": str(error)}
+        receipt = {"verb": verb, "ok": False, "first_missing_signal": nullable_signal(str(error))}
     if request is not None:
         receipt = attach(receipt, request)
     if benchmark_report is not None:

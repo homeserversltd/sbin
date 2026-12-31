@@ -12,6 +12,7 @@ from agathodaimon._nidus.write import rename_at
 from agathodaimon import _envelope
 from agathodaimon._nidus.path import rooted_path
 from agathodaimon._nidus.unit import control
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 TOKEN = "/etc/woodpecker-agent/token"
 UNIT = "woodpecker-agent.service"
@@ -81,7 +82,7 @@ def _store(token, receipt):
                 os.close(fd)
         rename_at(directory, name, directory, path.name)
         staged = False
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
         receipt["file"] = TOKEN
         os.fsync(directory)
     finally:
@@ -114,7 +115,7 @@ def main_for(verb, arguments=None):
         return emit(run(verb, arguments))
     started = time.monotonic()
     receipt = {"ok": False,
-               "firstMissingSignal": "none", "mutationPerformed": False}
+               "first_missing_signal": None, "mutation_performed": False}
     try:
         if verb == "agent-token":
             receipt.update(file=None, restart=None, restarted=False)
@@ -144,14 +145,14 @@ def main_for(verb, arguments=None):
             receipt.update(token_present=present, unit_active=active)
         receipt["ok"] = True
     except Refusal as error:
-        receipt["firstMissingSignal"] = str(error)
+        receipt["first_missing_signal"] = nullable_signal(str(error))
     except (OSError, ValueError, UnicodeError, KeyError, TypeError):
-        receipt["firstMissingSignal"] = "woodpecker-operation-failed"
+        receipt["first_missing_signal"] = "woodpecker-operation-failed"
     if verb == "agent-token":
         try:
             _deed(receipt, started)
         except (OSError, ValueError):
-            receipt.update(ok=False, firstMissingSignal="woodpecker-ledger-unavailable")
-    receipt["final"] = {"ok": receipt["ok"], "signal": receipt["firstMissingSignal"],
-                        "mutationPerformed": receipt["mutationPerformed"]}
+            receipt.update(ok=False, first_missing_signal="woodpecker-ledger-unavailable")
+    receipt["final"] = {"ok": receipt["ok"], "signal": receipt["first_missing_signal"] or "none",
+                        "mutation_performed": receipt["mutation_performed"]}
     return emit(receipt)

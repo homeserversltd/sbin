@@ -245,14 +245,14 @@ def run(payload, *, locked=False):
     home = decision.hermes_home()
     kanban_home = decision.kanban_home()
     response = {'ok': True, 'boards': [], 'beats': 0, 'event_through': None,
-                'mutationPerformed': False, 'firstMissingSignal': 'none'}
+                'mutation_performed': False, 'first_missing_signal': None}
     if not home.is_dir() or not (home / 'config.yaml').is_file() or not Path(decision.hermes_cli()).is_file() or not kanban_home.is_dir():
-        response.update(ok=False, firstMissingSignal='hermes-kanban-hermes-absent')
+        response.update(ok=False, first_missing_signal='hermes-kanban-hermes-absent')
         return response
     dry = payload.get('dry-run') is True or payload.get('dry_run') is True
     board = payload.get('board')
     if board is not None and not _board_available(kanban_home, board):
-        response.update(ok=False, firstMissingSignal='hermes-kanban-board-list-failed')
+        response.update(ok=False, first_missing_signal='hermes-kanban-board-list-failed')
         return response
     if not dry and not locked:
         return _launch(payload)
@@ -266,7 +266,7 @@ def run(payload, *, locked=False):
             try:
                 acquire_fd(handle.fileno(), blocking=False)
             except LockUnavailable:
-                response['firstMissingSignal'] = 'hermes-kanban-busy'
+                response['first_missing_signal'] = 'hermes-kanban-busy'
                 return response
         if board is not None:
             boards = [board]
@@ -281,7 +281,7 @@ def run(payload, *, locked=False):
                 boards = [b['slug'] for b in listing if not b.get('archived')]
                 _forget_archived_boards(boards)
             except (ValueError, KeyError, TypeError):
-                response.update(ok=False, firstMissingSignal='hermes-kanban-board-list-failed')
+                response.update(ok=False, first_missing_signal='hermes-kanban-board-list-failed')
                 return response
         for board in boards:
             try:
@@ -302,15 +302,15 @@ def run(payload, *, locked=False):
                     _failure_count(board, result['ok'])
                 response['beats'] += 1
                 response['event_through'] = max((x for x in (response['event_through'], result.pop('event_through')) if x is not None), default=None)
-                response['mutationPerformed'] |= result.pop('changed')
+                response['mutation_performed'] |= result.pop('changed')
                 response['boards'].append(result)
                 if not result['ok']:
-                    response.update(ok=False, firstMissingSignal='hermes-kanban-beat-failed')
+                    response.update(ok=False, first_missing_signal='hermes-kanban-beat-failed')
             except (OSError, sqlite3.Error, ValueError, subprocess.SubprocessError):
                 if not dry:
                     _failure_count(board, False)
                 response['boards'].append({'board': board, 'ok': False, 'actions': []})
-                response.update(ok=False, firstMissingSignal='hermes-kanban-beat-failed')
+                response.update(ok=False, first_missing_signal='hermes-kanban-beat-failed')
         return response
     finally:
         if handle is not None:
@@ -332,7 +332,7 @@ def _events(payload):
 
 def _launch(payload):
     failed = {'ok': False, 'boards': [], 'beats': 0, 'event_through': None,
-              'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'}
+              'mutation_performed': False, 'first_missing_signal': 'hermes-kanban-beat-failed'}
     proc = nidus_run.popen(
         [sys.executable, '-E', '-s', '-B', '-m', 'agathodaimon.hermes.kanban.runner', '--background'],
         cwd=Path(__file__).resolve().parents[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -355,14 +355,14 @@ def _launch(payload):
 
 def _background(payload):
     response = {'ok': True, 'boards': [], 'beats': 0, 'event_through': None,
-                'mutationPerformed': False, 'firstMissingSignal': 'none'}
+                'mutation_performed': False, 'first_missing_signal': None}
     lock = decision.kanban_home() / 'kanban' / 'beat.lock'
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open('a+b') as handle:
         try:
             acquire_fd(handle.fileno(), blocking=False)
         except LockUnavailable:
-            response['firstMissingSignal'] = 'hermes-kanban-busy'
+            response['first_missing_signal'] = 'hermes-kanban-busy'
             print(json.dumps(response), flush=True)
             return
         before = _events(payload)
@@ -389,4 +389,4 @@ if __name__ == '__main__':
             print(json.dumps(run(payload)))
     except Exception:
         print(json.dumps({'ok': False, 'boards': [], 'beats': 0, 'event_through': None,
-                          'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'}), flush=True)
+                          'mutation_performed': False, 'first_missing_signal': 'hermes-kanban-beat-failed'}), flush=True)

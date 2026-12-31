@@ -12,6 +12,7 @@ from agathodaimon import _envelope
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.lib.keyman_export.index import _mount_rows
 from agathodaimon.transmission import runtime as rt
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 
 LEGACY_BAND = "transmission/keys"
@@ -41,7 +42,7 @@ def _receipt(action: str | None, service: str | None = None) -> dict[str, Any]:
             "outcome": "not-requested",
         },
         "onness": None,
-        "firstMissingSignal": "transmission-keys-incomplete",
+        "first_missing_signal": "transmission-keys-incomplete",
         "steps": [],
     }
 
@@ -63,7 +64,7 @@ def _step(receipt: dict[str, Any], name: str, observed: Any, could_change: Any,
 
 def _fail(receipt: dict[str, Any], signal: str) -> dict[str, Any]:
     receipt["ok"] = False
-    receipt["firstMissingSignal"] = signal
+    receipt["first_missing_signal"] = nullable_signal(signal)
     return receipt
 
 
@@ -368,7 +369,7 @@ def _restart_native_if_active(receipt: dict[str, Any], unit_state: str,
     if unit_state not in {"active", "reloading"}:
         receipt["restart"]["outcome"] = "not-active"
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
         return receipt
 
     receipt["restart"]["attempted"] = True
@@ -407,7 +408,7 @@ def _restart_native_if_active(receipt: dict[str, Any], unit_state: str,
 
     onness_step = _step(
         receipt, "native-unit-onness-readback", {"unit": rt.NATIVE_UNIT}, False,
-        "provider-bound-status-readback", {"on": None, "firstMissingSignal": None},
+        "provider-bound-status-readback", {"on": None, "first_missing_signal": None},
     )
     try:
         provider = rt.provider_bound_to_unit(rt.NATIVE_UNIT)
@@ -417,30 +418,30 @@ def _restart_native_if_active(receipt: dict[str, Any], unit_state: str,
             "provider": provider,
             "ok": status.get("ok") is True,
             "on": status.get("on") is True,
-            "firstMissingSignal": status.get("firstMissingSignal"),
+            "first_missing_signal": receipt_signal(status),
             "conditions": status.get("conditions"),
         }
         receipt["onness"] = onness
         onness_step["observed"] = {
-            "on": onness["on"], "firstMissingSignal": onness["firstMissingSignal"],
+            "on": onness["on"], "first_missing_signal": nullable_signal(onness["first_missing_signal"]),
         }
         onness_step["finalState"] = {
-            "on": onness["on"], "firstMissingSignal": onness["firstMissingSignal"],
+            "on": onness["on"], "first_missing_signal": nullable_signal(onness["first_missing_signal"]),
         }
         if onness["ok"] and onness["on"]:
             receipt["ok"] = True
-            receipt["firstMissingSignal"] = "none"
+            receipt["first_missing_signal"] = None
             return receipt
-        signal = onness["firstMissingSignal"]
+        signal = onness["first_missing_signal"]
         if not isinstance(signal, str) or not signal or signal == "none":
             signal = "transmission-onness-not-established"
         return _fail(receipt, signal)
     except rt.TransmissionError as failure:
         signal = _signal(failure, "transmission-onness-readback-failed")
-        onness_step["finalState"] = {"on": None, "firstMissingSignal": signal}
+        onness_step["finalState"] = {"on": None, "first_missing_signal": nullable_signal(signal)}
         return _fail(receipt, signal)
     except Exception:
-        onness_step["finalState"] = {"on": None, "firstMissingSignal": "transmission-onness-readback-failed"}
+        onness_step["finalState"] = {"on": None, "first_missing_signal": "transmission-onness-readback-failed"}
         return _fail(receipt, "transmission-onness-readback-failed")
 
 

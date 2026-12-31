@@ -13,6 +13,7 @@ from agathodaimon.face._session import (
     DEFAULT_OWNER_HOME, FaceError, _absolute_home, _carry_presentation_environment, _owner,
     _owner_utility, _require_string, owner_home, owner_run, owner_session_environment, owner_spawn,
 )
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 DEFAULT_CACHE_STATE = "Different"
@@ -95,7 +96,7 @@ def launch(payload: dict[str, Any]) -> Mapping[str, Any]:
     carried = _carry_presentation_environment(environment)
     process, exit_code = owner_spawn(argv, environment)
     result = {
-        "ok": True, "firstMissingSignal": "none", "launched": True,
+        "ok": True, "first_missing_signal": None, "launched": True,
         "detached": True, "launcher": launcher, "pid": process.pid,
         "early_exit": exit_code, "socket_source": socket_source,
         "presentation_keys": carried,
@@ -283,7 +284,7 @@ def launcher_cache(payload: dict[str, Any]) -> Mapping[str, Any]:
         observed = _cache_input_observation(home, cache_directory)
         errors = observed["errors"]
         return {
-            "ok": not errors, "firstMissingSignal": errors[0] if errors else "none",
+            "ok": not errors, "first_missing_signal": nullable_signal(errors[0] if errors else "none"),
             "action": "check", "target": {"home": str(home), "cache_directory": str(cache_directory)},
             "observed": observed, "state": observed["state"], "changed": False,
         }
@@ -300,7 +301,7 @@ def launcher_cache(payload: dict[str, Any]) -> Mapping[str, Any]:
     if first_failure is None and not converged:
         first_failure = "launcher-cache-not-converged"
     return {
-        "ok": first_failure is None, "firstMissingSignal": first_failure or "none",
+        "ok": first_failure is None, "first_missing_signal": nullable_signal(first_failure or "none"),
         "action": "apply", "target": {"home": str(home), "cache_directory": str(cache_directory)},
         "changed": before.get("state") != final.get("state"),
         "observed": before, "could_change": {"state": "Empty", "path": str(cache_directory)},

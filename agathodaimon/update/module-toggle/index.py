@@ -43,8 +43,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if exc.code != 2:
                 raise
     else:
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-update-module-toggle-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-update-module-toggle-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
     if args.module_or_command == "list":
         value = list_disabled()

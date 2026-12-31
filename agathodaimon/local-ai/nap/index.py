@@ -27,7 +27,7 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
         canonical_dry = request.payload.get("dry-run", False)
         legacy_dry = request.payload.get("dry_run", False)
         if not isinstance(canonical_dry, bool) or not isinstance(legacy_dry, bool):
-            return {"ok": False, "firstMissingSignal": "nap-arguments-invalid"}
+            return {"ok": False, "first_missing_signal": "nap-arguments-invalid"}
         dry_run = dry_run or canonical_dry is True or legacy_dry is True
         user_id = request.payload.get("user_id", user_id)
     filter_spec = request.payload.get("filter") if request is not None else None
@@ -38,13 +38,13 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
             filter_arg = json.dumps(normalize_filter(filter_spec), separators=(",", ":"))
         except ValueError:
             return _envelope.attach(
-                {"ok": False, "firstMissingSignal": "nap-arguments-invalid",
+                {"ok": False, "first_missing_signal": "nap-arguments-invalid",
                  "judged": 0, "folded": 0, "stale": 0, "filtered": 0, "gist": 0},
                 request,
             )
     started = time.monotonic()
 
-    value = {"ok": False, "firstMissingSignal": "nap-account-pass-unavailable",
+    value = {"ok": False, "first_missing_signal": "nap-account-pass-unavailable",
              "judged": 0, "folded": 0, "stale": 0, "filtered": 0, "gist": 0}
     try:
         settings = json.loads((HERE.parent.parent / "defconfigs" / "local-ai-nap" / "profiles.json").read_text(encoding="utf-8"))
@@ -95,15 +95,15 @@ def main(args=None):
             return 0
         if exc.code != 2:
             raise
-        print(json.dumps({"ok": False, "firstMissingSignal": "agathodaimon-local-ai-nap-arguments-invalid",
-                          "mutationPerformed": False}))
+        print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-local-ai-nap-arguments-invalid",
+                          "mutation_performed": False}))
         return 2
     try:
         request = _optional_request("dry-run", "dry_run", "user_id", "filter")
     except UnicodeDecodeError:
         raise  # transport failure, as with the former read before parsing
     except ValueError:
-        print(json.dumps({"ok": False, "firstMissingSignal": "nap-envelope-invalid"}))
+        print(json.dumps({"ok": False, "first_missing_signal": "nap-envelope-invalid"}))
         return 2
     value = dispatch(request, dry_run=options.dry_run, user_id=options.user_id)
     print(json.dumps(value, separators=(",", ":")))

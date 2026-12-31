@@ -15,6 +15,7 @@ from agathodaimon.storage.backup.backblaze._store import scratch_root, config_pa
 from agathodaimon.storage.backup.backblaze._keyman import derivation, skeleton_password, credentials, seed, authorize
 from agathodaimon.storage.backup.backblaze._restic import restic_environment, invoke_restic, summary_counts, add_counts, backup_files, _ensure_repository, ensure_repository, snapshot_list
 from agathodaimon.storage.backup.backblaze._units import scratch_unit_prefix, run_unit, release_result, unit_status, unit_running, launch, wait_for_run, run_files
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 def __getattr__(name):
     if name == 'SEED_ATTEMPTED':
@@ -192,11 +193,11 @@ def main_for(verb, request_override=None, return_result=False, deed_verb=None):
         else:
             result = dispatch(verb, request.get('metadata'))
     except Refusal as error:
-        result = {'ok':False, 'step':error.step, 'reason':error.reason, 'firstMissingSignal':error.reason}
+        result = {'ok':False, 'step':error.step, 'reason':error.reason, 'first_missing_signal':nullable_signal(error.reason)}
         if getattr(error, 'mutation_performed', False):
-            result.update(mutationPerformed=True, mutationStep='keyman-seed')
+            result.update(mutation_performed=True, mutationStep='keyman-seed')
     except Exception:
-        result = {'ok':False, 'step':'request', 'reason':'request-unavailable', 'firstMissingSignal':'request-unavailable'}
+        result = {'ok':False, 'step':'request', 'reason':'request-unavailable', 'first_missing_signal':'request-unavailable'}
     finally:
         if run_lease is not None:
             run_lease.close()
@@ -205,7 +206,7 @@ def main_for(verb, request_override=None, return_result=False, deed_verb=None):
                 signal.alarm(0)
                 signal.signal(signal.SIGALRM, previous)
             except Exception:
-                result = {'ok':False, 'step':'request', 'reason':'request-unavailable', 'firstMissingSignal':'request-unavailable'}
+                result = {'ok':False, 'step':'request', 'reason':'request-unavailable', 'first_missing_signal':'request-unavailable'}
     if not result.get('ok') and not worker_reported and verb in ('bucket-add', 'bucket-credentials', 'bucket-remove', 'bucket-items', 'bucket-save', 'bucket-run'):
         metadata = request.get('metadata') if isinstance(request, dict) else None
         value = metadata.get('bucket') if isinstance(metadata, dict) else None

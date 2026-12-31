@@ -9,7 +9,7 @@ from agathodaimon.storage.nas import deed, runtime
 
 
 def perform(*, request=None):
-    receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-not-complete", "steps": []}
+    receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-not-complete", "steps": []}
     started = time.monotonic()
     attempted = False
     try:
@@ -55,7 +55,7 @@ def perform(*, request=None):
             runtime._record(receipt, "schedule-disabled", okay, noop=False, timerPresent=timer.exists(), timerState=state_after)
             if not okay:
                 raise runtime.Refusal("schedule-update-readback-mismatch", "schedule-disable")
-        receipt.update(ok=True, firstMissingSignal="none", state="schedule-disabled")
+        receipt.update(ok=True, first_missing_signal=None, state="schedule-disabled")
     except runtime.Refusal as failure:
         runtime._attach_failure(receipt, failure)
     except (OSError, UnicodeError, ValueError):
@@ -71,7 +71,7 @@ def main(argv=None):
         request = read()
         receipt = perform(request=request.intent_id)
     except (EnvelopeError, ValueError, UnicodeError):
-        receipt = {"ok": False, "firstMissingSignal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
+        receipt = {"ok": False, "first_missing_signal": "agathodaimon-nas-request-invalid", "failedStep": "request", "steps": []}
     if request is not None:
         receipt = attach(receipt, request)
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))

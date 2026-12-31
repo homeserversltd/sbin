@@ -41,4 +41,4 @@ def main(arguments=None):
         return emit(_envelope.attach(receipt, request))
     except (OSError, KeyError, ValueError, _envelope.EnvelopeError, subprocess.SubprocessError):
         return emit({'ok': False, 'boards': [], 'beats': 0, 'event_through': None,
-                     'mutationPerformed': False, 'firstMissingSignal': 'hermes-kanban-beat-failed'})
+                     'mutation_performed': False, 'first_missing_signal': 'hermes-kanban-beat-failed'})

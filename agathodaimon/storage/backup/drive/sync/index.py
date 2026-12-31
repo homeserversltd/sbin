@@ -11,6 +11,7 @@ import time
 from agathodaimon import _envelope
 from agathodaimon.storage.backup.drive.status import index as drive_status
 from agathodaimon.storage.backup.mirror.pull import index as mirror_pull
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 verify = import_module("agathodaimon.storage.backup.drive.verify-legitimacy.index")
 MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}")
@@ -43,15 +44,15 @@ def main(argv=None):
     del argv
     started = time.monotonic()
     result = {"ok": False, "durationMs": 0, "outcome": "refused", "reportPosted": False,
-              "firstMissingSignal": "backup-drive-sync-unavailable"}
+              "first_missing_signal": "backup-drive-sync-unavailable"}
     try:
         _envelope.read(known_fields=(), max_input_bytes=65536)
         if os.geteuid() != 0:
             return finish(result, started)
-        result["firstMissingSignal"] = "backup-drive-not-legit"
+        result["first_missing_signal"] = "backup-drive-not-legit"
         if verify.observe().get("legit") is not True:
             return finish(result, started)
-        result["firstMissingSignal"] = "backup-drive-not-paired"
+        result["first_missing_signal"] = "backup-drive-not-paired"
         status = drive_status.status()
         if not status.get("ok") or status.get("state") != "accepted":
             return finish(result, started)
@@ -60,19 +61,19 @@ def main(argv=None):
         mac = gateway_mac()
         if mac is None:
             return finish(result, started)
-        result["firstMissingSignal"] = "backup-drive-sync-failed"
+        result["first_missing_signal"] = "backup-drive-sync-failed"
         pulled = mirror_pull.pull({"home": {"mac": mac}})
         if pulled.get("ok") is True:
-            result.update(ok=True, outcome=pulled.get("outcome") or "ok", firstMissingSignal="none")
+            result.update(ok=True, outcome=pulled.get("outcome") or "ok", first_missing_signal=None)
         else:
-            signal = pulled.get("firstMissingSignal")
+            signal = receipt_signal(pulled)
             if signal == "single-instance-lock-contended":
                 signal = "backup-drive-sync-busy"
             elif signal in ("backup-pair-credential-unavailable", "mirror-home-unenrolled"):
                 signal = "backup-drive-not-paired"
             else:
                 signal = "backup-drive-sync-failed"
-            result.update(outcome=pulled.get("outcome") or "failed", firstMissingSignal=signal)
+            result.update(outcome=pulled.get("outcome") or "failed", first_missing_signal=nullable_signal(signal))
     except Exception:
         pass
     return finish(result, started)

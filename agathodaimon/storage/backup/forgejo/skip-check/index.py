@@ -17,15 +17,15 @@ DB_NAME = re.compile(r"[A-Za-z0-9_.-]+\Z")
 
 def check(name):
     result = {"ok": False, "name": name if isinstance(name, str) else None,
-              "matches": False, "firstMissingSignal": "forgejo-skip-check-not-complete"}
+              "matches": False, "first_missing_signal": "forgejo-skip-check-not-complete"}
     try:
         normalized = shared.normalize_skips([name])[0]
         result["name"] = normalized
     except shared.Refusal:
-        result["firstMissingSignal"] = "skip-entry-malformed"
+        result["first_missing_signal"] = "skip-entry-malformed"
         return result
     if os.geteuid() != 0:
-        result["firstMissingSignal"] = "forgejo-skip-check-root-required"
+        result["first_missing_signal"] = "forgejo-skip-check-root-required"
         return result
     try:
         ini = configparser.ConfigParser(interpolation=None, strict=False)
@@ -36,13 +36,13 @@ def check(name):
         database, user = get("NAME"), get("USER")
         host = get("HOST", "127.0.0.1:5432")
         if db_type not in ("postgres", "postgresql") or not DB_NAME.fullmatch(database) or not DB_NAME.fullmatch(user):
-            result["firstMissingSignal"] = "postgres-configuration-unsupported"
+            result["first_missing_signal"] = "postgres-configuration-unsupported"
             return result
         if host not in ("", "127.0.0.1:5432", "localhost:5432", "/var/run/postgresql"):
-            result["firstMissingSignal"] = "postgres-host-not-local"
+            result["first_missing_signal"] = "postgres-host-not-local"
             return result
     except (OSError, UnicodeError, configparser.Error, ValueError):
-        result["firstMissingSignal"] = "app-ini-unavailable"
+        result["first_missing_signal"] = "app-ini-unavailable"
         return result
     parts = normalized.lower().split("/")
     argv = ["/usr/sbin/runuser", "-u", "postgres", "--", "/usr/bin/psql", "-X", "-q", "-A", "-t",
@@ -59,12 +59,12 @@ def check(name):
                               env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, timeout=15, check=False)
         output = proc.stdout.strip()
         if proc.returncode or output not in (b"t", b"f"):
-            result["firstMissingSignal"] = "forgejo-skip-check-database-unavailable"
+            result["first_missing_signal"] = "forgejo-skip-check-database-unavailable"
             return result
     except (OSError, subprocess.TimeoutExpired):
-        result["firstMissingSignal"] = "forgejo-skip-check-database-unavailable"
+        result["first_missing_signal"] = "forgejo-skip-check-database-unavailable"
         return result
-    result.update(ok=True, matches=output == b"t", firstMissingSignal="none")
+    result.update(ok=True, matches=output == b"t", first_missing_signal=None)
     return result
 
 
@@ -76,7 +76,7 @@ def main(argv=None):
         result = check(request.payload.get("name"))
     except (EnvelopeError, ValueError, UnicodeError):
         result = {"ok": False, "name": None, "matches": False,
-                  "firstMissingSignal": "forgejo-skip-check-request-invalid"}
+                  "first_missing_signal": "forgejo-skip-check-request-invalid"}
     if request is not None:
         result = attach(result, request)
     print(json.dumps(result, separators=(",", ":")))

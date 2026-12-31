@@ -36,6 +36,7 @@ from agathodaimon._nidus.path import rooted_path as _rooted, runtime_root
 from agathodaimon._nidus.receipt import emit, now_iso
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY, export_credential
+from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 FORGE = "git.home.arpa"
 HOMESERVER_ENSURE_CARTRIDGE = "http://home.arpa:3014/api/v1/woodpecker/ensure-cartridge"
@@ -834,7 +835,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _ENSURE_SIGNALS = frozenset((
-    "none", "woodpecker-activation-unconfirmed", "woodpecker-api-invalid-reply",
+    "woodpecker-activation-unconfirmed", "woodpecker-api-invalid-reply",
     "woodpecker-api-refused", "woodpecker-api-unreachable", "woodpecker-arguments-invalid",
     "woodpecker-credential-invalid", "woodpecker-empty-repo-activation-refused",
     "woodpecker-forgejo-invalid-reply", "woodpecker-forgejo-refused", "woodpecker-forgejo-token-absent",
@@ -847,7 +848,7 @@ _ENSURE_SIGNALS = frozenset((
 
 def _ci_failure(signal_name):
     return {"ok": False, "activated": False, "secret_seeded": False,
-            "initial_build_triggered": False, "firstMissingSignal": signal_name}
+            "initial_build_triggered": False, "first_missing_signal": nullable_signal(signal_name)}
 
 
 def _ensure_cartridge_on_homeserver(tab_id, forge_id, *, redeliver_push=False):
@@ -878,16 +879,19 @@ def _ensure_cartridge_on_homeserver(tab_id, forge_id, *, redeliver_push=False):
         return invalid
     if not isinstance(data, dict) or type(data.get("ok")) is not bool:
         return invalid
-    signal_name = data.get("firstMissingSignal")
+    signal_name = receipt_signal(data)
     activated = data.get("activated") is True
     seeded = data.get("secret_seeded") is True
     triggered = activated and seeded and data.get("initial_build_triggered") is True
     ok = 200 <= status < 300 and data["ok"] and activated and seeded
     # Do not reflect arbitrary strings from a network reply into the receipt or its hints.
-    if not isinstance(signal_name, str) or signal_name not in _ENSURE_SIGNALS or ok != (signal_name == "none"):
+    if signal_name is None:
+        if not ok:
+            return invalid
+    elif ok or not isinstance(signal_name, str) or signal_name not in _ENSURE_SIGNALS:
         return invalid
     return {"ok": ok, "activated": activated, "secret_seeded": seeded,
-            "initial_build_triggered": triggered, "firstMissingSignal": signal_name}
+            "initial_build_triggered": triggered, "first_missing_signal": nullable_signal(signal_name)}
 
 
 def _tab_next(receipt):
@@ -974,13 +978,13 @@ def _new_tab(payload, profile, receipt):
         if rollback is True:
             receipt["attempt"].append({"step": "seed", "ok": False})
         elif rollback is False:
-            receipt["mutationPerformed"] = None
+            receipt["mutation_performed"] = None
             receipt["path"] = str(repo)
             receipt["attempt"].append({"step": "seed", "ok": None})
         diagnostics = {key: value for key, value in error.details.items() if key != "rollback"}
         raise Refusal(error.signal, **diagnostics) from None
     receipt["path"] = str(repo)
-    receipt["mutationPerformed"] = True
+    receipt["mutation_performed"] = True
     receipt["attempt"].extend({"step": step, "ok": True} for step in ("seed", "origin", "stage", "commit"))
     receipt["attempt"].append({"step": "create-repository", "ok": None})
     created, _, status_code = _api(profile, "POST", lambda _: "/user/repos", {
@@ -1000,9 +1004,9 @@ def _new_tab(payload, profile, receipt):
     retry_ci = False
     if ensure_ci is not None:
         ci = ensure_ci(tab_id, forge_id)
-        retry_ci = ci["firstMissingSignal"] == "woodpecker-empty-repo-activation-refused"
+        retry_ci = ci["first_missing_signal"] == "woodpecker-empty-repo-activation-refused"
         receipt["ci_activated"] = ci["activated"] and ci["secret_seeded"]
-        receipt["ci_reason"] = "woodpecker-ready-before-push" if ci["ok"] else ci["firstMissingSignal"]
+        receipt["ci_reason"] = "woodpecker-ready-before-push" if ci["ok"] else ci["first_missing_signal"]
     else:
         receipt["ci_reason"] = "woodpecker-homeserver-only"
 
@@ -1012,10 +1016,10 @@ def _new_tab(payload, profile, receipt):
         ci = ensure_ci(tab_id, forge_id, redeliver_push=True)
         receipt["ci_activated"] = ci["activated"] and ci["secret_seeded"]
         receipt["initial_build_triggered"] = receipt["ci_activated"] and ci["initial_build_triggered"]
-        reason = ci["firstMissingSignal"]
+        reason = ci["first_missing_signal"]
         if receipt["initial_build_triggered"]:
             reason = "woodpecker-push-webhook-queued"
-        elif reason == "none":
+        elif reason is None:
             reason = "woodpecker-push-webhook-unconfirmed"  # An older HomeServer did not report delivery.
         receipt["ci_reason"] = reason
     elif receipt["ci_activated"]:
@@ -1083,7 +1087,7 @@ def _propose(payload, profile, receipt):
         result = _git(repo, command, account=account, capture=False)
         if result.returncode != 0:
             raise _git_failure(result)
-        receipt["mutationPerformed"] = True
+        receipt["mutation_performed"] = True
         receipt["attempt"].append({"step": step, "ok": True})
     difference = _git(repo, ["diff", "--cached", "--quiet", "--exit-code"], account=account)
     if difference.returncode == 0:
@@ -1096,11 +1100,11 @@ def _propose(payload, profile, receipt):
             if deleted.returncode != 0:
                 raise _git_failure(deleted)
             receipt["attempt"].append({"step": "delete-empty-branch", "ok": True})
-        receipt["mutationPerformed"] = False
+        receipt["mutation_performed"] = False
         raise Refusal("thyrsus-nothing-to-propose")
     if difference.returncode != 1:
         raise _git_failure(difference)
-    receipt["mutationPerformed"] = True
+    receipt["mutation_performed"] = True
     committed = _git(repo, [*author_config, "commit", "--quiet", "-m", message], account=account, capture=False)
     if committed.returncode != 0:
         raise _git_failure(committed)
@@ -1132,9 +1136,9 @@ def _admit(payload, profile, receipt):
         raise Refusal("thyrsus-forge-unreachable")
     path = _repo_api(namespace, repo_name) + "/pulls/" + str(number)
     receipt["observed"] = {"worktree": True}
-    receipt["mutationPerformed"] = None
+    receipt["mutation_performed"] = None
     _api(profile, "POST", lambda _: path + "/merge", {"Do": "merge"})
-    receipt["mutationPerformed"] = True
+    receipt["mutation_performed"] = True
     receipt["attempt"].append({"step": "merge", "ok": True})
     pull, _, status_code = _api(profile, "GET", lambda _: path)
     merged_sha = pull.get("merge_commit_sha")
@@ -1164,7 +1168,7 @@ def _set_token(token: bytearray | None, profile, receipt):
     if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
         raise Refusal("thyrsus-token-absent", detail="token-storage-unavailable")
     outcome = store_key(SERVICE, token, username="owner", replace=True)
-    receipt["mutationPerformed"] = outcome.mutation
+    receipt["mutation_performed"] = outcome.mutation
     if not outcome.ok:
         if outcome.signal.endswith(("non-root", "root-required", "uninitialized-system")):
             raise Refusal("thyrsus-vault-locked")
@@ -1235,8 +1239,8 @@ def main_for(verb, arguments=None):
     request = None
     token = None
     flat_token = False
-    receipt = {"ok": False, "firstMissingSignal": "none",
-               "mutationPerformed": False, "observed": None, "could-change": [], "attempt": []}
+    receipt = {"ok": False, "first_missing_signal": None,
+               "mutation_performed": False, "observed": None, "could-change": [], "attempt": []}
     if verb == "propose":
         receipt.update(branch=None, pr_url=None)
     if verb == "admit":
@@ -1311,21 +1315,21 @@ def main_for(verb, arguments=None):
             _set_token(token, profile, receipt)
         receipt["ok"] = True
     except Refusal as error:
-        receipt.update(firstMissingSignal=error.signal, **error.details)
+        receipt.update(first_missing_signal=nullable_signal(error.signal), **error.details)
     except EnvelopeError:
-        receipt["firstMissingSignal"] = "thyrsus-envelope-invalid"
+        receipt["first_missing_signal"] = "thyrsus-envelope-invalid"
     except (OSError, ValueError, UnicodeError, KeyError, TypeError):
-        receipt["firstMissingSignal"] = "thyrsus-observation-failed"
+        receipt["first_missing_signal"] = "thyrsus-observation-failed"
     finally:
         if token is not None:
             _envelope.wipe_bytes(token)
-        receipt["final"] = {"ok": receipt["ok"], "signal": receipt["firstMissingSignal"],
-                            "mutationPerformed": receipt["mutationPerformed"]}
-        successful_noop = receipt["ok"] is True and receipt["mutationPerformed"] is False
+        receipt["final"] = {"ok": receipt["ok"], "signal": receipt["first_missing_signal"] or "none",
+                            "mutation_performed": receipt["mutation_performed"]}
+        successful_noop = receipt["ok"] is True and receipt["mutation_performed"] is False
         if request is not None and verb in WRITES and not successful_noop:
             try:
                 _deed(verb, receipt, started)
             except (OSError, ValueError):
-                receipt.update(ok=False, firstMissingSignal="thyrsus-ledger-unavailable")
+                receipt.update(ok=False, first_missing_signal="thyrsus-ledger-unavailable")
                 receipt["final"].update(ok=False, signal="thyrsus-ledger-unavailable")
     return emit(_reply(receipt, request, flat_token))

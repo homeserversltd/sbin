@@ -66,7 +66,7 @@ def _replace(service_field, username_field, password_field) -> dict[str, Any]:
         if unit_state is not None:
             return _restart_native_if_active(receipt, unit_state, step="replace-native-unit-restart")
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
         return receipt
     except rt.TransmissionError as failure:
         return _fail(receipt, _signal(failure, "transmission-keys-replace-failed"))

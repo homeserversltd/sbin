@@ -6,6 +6,7 @@ from agathodaimon import _envelope
 from agathodaimon._deed import send
 from agathodaimon.hermes.matrix import _common
 from agathodaimon._nidus.receipt import emit
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _uses_argv_payload() -> bool:
@@ -18,7 +19,7 @@ def _uses_argv_payload() -> bool:
 def main(arguments=None):
     started = time.monotonic()
     receipt = dict(homeserver="", user_id="", allowed_users="", allow_all_users=False,
-                   token_stored_in_vault=False, mautrix_installed=False, mutationPerformed=False,
+                   token_stored_in_vault=False, mautrix_installed=False, mutation_performed=False,
                    gateway_restarted=False)
     token = None
     bot_password = None
@@ -43,7 +44,7 @@ def main(arguments=None):
                 _envelope.wipe_bytes(buffer)
 
     ok = signal == "none"
-    receipt.update(ok=ok, firstMissingSignal=signal)
+    receipt.update(ok=ok, first_missing_signal=nullable_signal(signal))
     send("sbin", "hermes-matrix-connect", ok, target="hermes-matrix", signal=signal,
          duration_ms=int((time.monotonic() - started) * 1000))
     return emit(receipt)

@@ -6,6 +6,7 @@ from pathlib import Path
 from importlib import import_module
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _backup = import_module("agathodaimon.storage.backup.forgejo.backup-b2._backup")
 
@@ -26,11 +27,11 @@ def invoke(act, read_request):
         try:
             request = read_request()
         except _envelope.EnvelopeError:
-            return finish(act, {"ok": False, "firstMissingSignal": "forgejo-backup-b2-" + act + "-envelope-invalid"})
+            return finish(act, {"ok": False, "first_missing_signal": nullable_signal("forgejo-backup-b2-" + act + "-envelope-invalid")})
         return dispatch(act, request)
     except _backup.Refusal as error:
         return finish(act, {"ok": False, "step": error.step, "reason": error.reason,
-                            "firstMissingSignal": "forgejo-backup-b2-" + act + "-" + error.reason})
+                            "first_missing_signal": nullable_signal("forgejo-backup-b2-" + act + "-" + error.reason)})
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous_handler)
@@ -71,5 +72,5 @@ def dispatch(act, request):
             result = _backup.launch(bucket)
     except (_backup.Refusal, _backup.backblaze.Refusal) as error:
         result = {"ok": False, "step": error.step, "reason": error.reason}
-    result["firstMissingSignal"] = "none" if result["ok"] else "forgejo-backup-b2-" + act + "-" + result["reason"]
+    result["first_missing_signal"] = nullable_signal("none" if result["ok"] else "forgejo-backup-b2-" + act + "-" + result["reason"])
     return finish(act, result, request)

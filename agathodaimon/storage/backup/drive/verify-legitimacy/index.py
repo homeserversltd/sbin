@@ -13,6 +13,7 @@ from typing import NamedTuple
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run
 from agathodaimon.storage.backup.drive.card.index import own_box
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 LSBLK = "/usr/bin/lsblk"
 BLKID = "/usr/sbin/blkid"
@@ -147,7 +148,7 @@ def _select(partitions, mount, deadline):
 def _unavailable():
     return {"ok": False, "legit": False, "device": None, "partition": None, "partlabel": None,
             "model": None, "sizeBytes": None, "checks": dict.fromkeys(MISSING, False),
-            "firstMissingSignal": UNAVAILABLE}
+            "first_missing_signal": nullable_signal(UNAVAILABLE)}
 
 
 def _verify(result):
@@ -163,7 +164,7 @@ def _verify(result):
     mount = _backup_mount()
     choice = _select(partitions, mount, deadline)
     if choice is None:
-        result.update(ok=True, firstMissingSignal=MISSING["partlabel"] if mount else "backup-drive-absent")
+        result.update(ok=True, first_missing_signal=nullable_signal(MISSING["partlabel"] if mount else "backup-drive-absent"))
         return
 
     partition, parent, metadata = choice
@@ -189,7 +190,7 @@ def _verify(result):
         partition=_device(partition.get("path")), partlabel=label if isinstance(label, str) and len(label) <= 64 else None,
         model=model if isinstance(model, str) and len(model) <= 64 and MODEL.fullmatch(model) else None,
         sizeBytes=size if type(size) is int and size >= 1 else None, checks=checks,
-        firstMissingSignal=next((signal for name, signal in MISSING.items() if not checks[name]), "none"),
+        first_missing_signal=nullable_signal(next((signal for name, signal in MISSING.items() if not checks[name]), "none")),
     )
 
 

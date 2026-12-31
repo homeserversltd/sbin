@@ -9,7 +9,7 @@ def main(argv=None):
     try:
         request = _envelope.read_fields("bucket", "path", "expected")
     except _envelope.EnvelopeError:
-        receipt = {"ok": False, "firstMissingSignal": "backblaze-bucket-items-remove-envelope-invalid"}
+        receipt = {"ok": False, "first_missing_signal": "backblaze-bucket-items-remove-envelope-invalid"}
     else:
         receipt = _stop.run("remove", request)
     return _stop.finish("remove", receipt)

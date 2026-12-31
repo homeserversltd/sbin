@@ -4,6 +4,7 @@ import time
 from agathodaimon import _envelope
 from agathodaimon.storage.nas import deed
 from agathodaimon.storage.nas.setup import _setup
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 FIELDS = ("device", "role", "createdKeyIdentity", "formatOk", "diskMutationAttempted",
           "createdPartitionIdentity", "deviceIdentity", "diskCleanVerified",
@@ -18,7 +19,7 @@ def main(argv=None):
         request.update({field: envelope.payload.get(field) for field in FIELDS[2:]})
     except (_envelope.EnvelopeError, _setup.Refusal) as error:
         failure = _setup._envelope_refusal(error) if isinstance(error, _envelope.EnvelopeError) else error
-        receipt = {"ok": False, "firstMissingSignal": failure.signal_name,
+        receipt = {"ok": False, "first_missing_signal": nullable_signal(failure.signal_name),
                    "role": None, "device": None, "steps": [{"step": failure.step, "ok": False,
                    "readback": {"rc": failure.return_code}}], "rollbackSteps": []}
         if 'envelope' in locals():

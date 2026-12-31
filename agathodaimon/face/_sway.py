@@ -154,7 +154,7 @@ def focus(payload: dict[str, Any]) -> Mapping[str, Any]:
     windows.sort(key=lambda row: (row["workspace_num"], row["workspace"], row["output"], row["y"], row["x"], row["id"]))
     if not windows:
         return {
-            "ok": True, "firstMissingSignal": "none", "changed": False,
+            "ok": True, "first_missing_signal": None, "changed": False,
             "target": None, "socket_source": socket_source,
         }
     active_index = next((i for i, row in enumerate(windows) if row["focused"]), -1)
@@ -176,7 +176,7 @@ def focus(payload: dict[str, Any]) -> Mapping[str, Any]:
                 socket_source=socket_source,
             )
     return {
-        "ok": True, "firstMissingSignal": "none", "changed": True,
+        "ok": True, "first_missing_signal": None, "changed": True,
         "target": target, "socket_source": socket_source,
     }
 
@@ -247,7 +247,7 @@ def workspace(payload: dict[str, Any]) -> Mapping[str, Any]:
         if any(row.get("success") is not True for row in response):
             raise FaceError("swaymsg-workspace-response-invalid", **refusal_context)
     return {
-        "ok": True, "firstMissingSignal": "none", "target": target,
+        "ok": True, "first_missing_signal": None, "target": target,
         "previous": previous, "ring": ring, "carry": carry,
         "socket_source": socket_source,
     }
@@ -311,7 +311,7 @@ def fetch(payload: dict[str, Any]) -> Mapping[str, Any]:
             requested_count=len(windows), socket_source=socket_source,
         )
     return {
-        "ok": True, "firstMissingSignal": "none", "moved_count": len(moved),
+        "ok": True, "first_missing_signal": None, "moved_count": len(moved),
         "requested_count": len(windows), "current_workspace": current_name,
         "socket_source": socket_source,
     }

@@ -7,6 +7,7 @@ from _envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.storage.nas import runtime
 from agathodaimon.storage.nas._listing import listing
+from agathodaimon._nidus.receipt_fields import receipt_signal
 
 
 def _blacklist():
@@ -35,7 +36,7 @@ def public_listing(path):
         relative = path + "/" + name if path else name
         child = listing(relative, blacklisted=blacklisted, first_only=True)
         if not child["ok"]:
-            result.update(ok=False, folders=[], truncated=False, firstMissingSignal=child["firstMissingSignal"])
+            result.update(ok=False, folders=[], truncated=False, first_missing_signal=receipt_signal(child) or "agathodaimon-nas-list-unavailable")
             return result
         folders.append({"name": name, "hasChildren": bool(child["folders"])})
     result["folders"] = folders
@@ -50,7 +51,7 @@ def main(argv=None):
         result = public_listing(request.payload.get("path", ""))
     except (EnvelopeError, ValueError, UnicodeError):
         result = {"ok": False, "path": None, "folders": [], "truncated": False,
-                  "firstMissingSignal": "agathodaimon-nas-request-invalid"}
+                  "first_missing_signal": "agathodaimon-nas-request-invalid"}
     if request is not None:
         result = attach(result, request)
     print(json.dumps(result, separators=(",", ":")))

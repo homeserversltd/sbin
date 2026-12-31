@@ -13,7 +13,7 @@ def main(argv=None):
         result = _envelope.attach(result, request)
     except (Exception, _envelope.EnvelopeError):
         result = {"ok": False, "step": "launch", "reason": "launch-failed",
-                  "firstMissingSignal": "forgejo-nas-export-launch-failed"}
+                  "first_missing_signal": "forgejo-nas-export-launch-failed"}
         _worker.deed("refused", "forgejo-nas-export-launch-failed", 0, 0)
     print(json.dumps(result, separators=(",", ":")))
     return 0 if result.get("ok") else 1

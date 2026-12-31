@@ -31,7 +31,7 @@ def _status() -> dict[str, Any]:
         step["observed"] = {"keys": keys}
         step["finalState"] = {"keys": keys, "complete": True}
         receipt["ok"] = True
-        receipt["firstMissingSignal"] = "none"
+        receipt["first_missing_signal"] = None
         return receipt
     except rt.TransmissionError as failure:
         return _fail(receipt, _signal(failure, "transmission-provider-metadata-unreadable"))

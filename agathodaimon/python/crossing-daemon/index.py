@@ -72,7 +72,7 @@ def main(argv=None) -> int:
             raise
         print(json.dumps({
             'ok': False,
-            'firstMissingSignal': 'agathodaimon-crossing-daemon-arguments-invalid',
+            'first_missing_signal': 'agathodaimon-crossing-daemon-arguments-invalid',
         }))
         return 2
     if args.install or args.remove:

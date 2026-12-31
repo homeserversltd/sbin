@@ -12,6 +12,7 @@ from agathodaimon._nidus import json_splice
 from agathodaimon._nidus.lock import HouseholdConfigLockUnavailable, acquire_fd, household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _home = import_module("agathodaimon.storage.backup.local-folders.list.index")
 _LOCK = "/run/lock/box-sync-config.lock"
@@ -40,8 +41,8 @@ def _result(signal="none", *, folders=None, changed=False, error=None, linked=Fa
     folders = [] if folders is None else folders
     result = {"ok": signal == "none", "root": _home.HOME,
               "folders": folders, "fullPaths": [_home.full_path(path) for path in folders],
-              "firstMissingSignal": signal,
-              "mutationPerformed": changed}
+              "first_missing_signal": nullable_signal(signal),
+              "mutation_performed": changed}
     if result["ok"]:
         result["linked"] = linked
         result["destination"] = _destination()

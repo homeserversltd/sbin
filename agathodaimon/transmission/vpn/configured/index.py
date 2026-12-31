@@ -13,7 +13,7 @@ def main(argv: Any = None) -> int:
     del argv
     request = None
     result = rt.receipt()
-    result.update(configured=None, keys=None, mutationPerformed=False)
+    result.update(configured=None, keys=None, mutation_performed=False)
     try:
         request = rt.read_request()
         options, _providers = rt.resolve_bound_vpn(request)
@@ -23,7 +23,7 @@ def main(argv: Any = None) -> int:
             raise rt.TransmissionError("transmission-vault-locked", "key-presence")
         presence = keys._observe_key_map(result, [provider])
         result.update(ok=True, configured=presence[provider] == "present",
-                      firstMissingSignal="none")
+                      first_missing_signal=None)
     except Exception as failure:
         failed = rt.failure_receipt(failure, result.get("provider"))
         result.update(failed)

@@ -12,6 +12,7 @@ from typing import Any, Sequence
 import agathodaimon.lib.sacred_credential.index as sacred_credential
 from agathodaimon import _envelope
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 MAX_INPUT_BYTES = 131072
 _INVALID_REQUEST = "agathodaimon-vault-open-request-invalid"
@@ -37,7 +38,7 @@ def _receipt(
     return {
         "ok": ok,
         "present": present,
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }
 
 
@@ -56,7 +57,7 @@ def _unlock_receipt(
         "already_open": already_open,
         "mounted": mounted,
         "mapper_closed": mapper_closed,
-        "firstMissingSignal": signal,
+        "first_missing_signal": nullable_signal(signal),
     }
 
 

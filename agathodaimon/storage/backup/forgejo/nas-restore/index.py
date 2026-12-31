@@ -11,7 +11,7 @@ def main(argv=None):
         request = _envelope.read_fields()
     except (Exception, _envelope.EnvelopeError):
         result = {"ok": False, "step": "preflight", "reason": "launch-failed",
-                  "firstMissingSignal": "forgejo-nas-restore-launch-failed"}
+                  "first_missing_signal": "forgejo-nas-restore-launch-failed"}
         _worker._deed_once("launch-failed")
         print(json.dumps(result, separators=(",", ":")))
         return 1
