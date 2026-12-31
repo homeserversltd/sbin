@@ -24,7 +24,7 @@ def _read_snapshot(problems_only):
 
 
 def _rows(receipt):
-    rows = receipt.get("rows")
+    rows = receipt["rows"] if "rows" in receipt else receipt.get("events")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return None
     return rows
@@ -166,14 +166,16 @@ def build_widget():
             at = event.get("at")
             group = day_groups[fmt.day_bucket(at, viewed_at)]
             bad = fmt.failed(event)
+            pending = fmt.waiting(event)
             subtitle = " · ".join(filter(None, (
-                fmt.timestamp_label(at, viewed_at), "Failed" if bad else "Done",
+                fmt.timestamp_label(at, viewed_at), "Failed" if bad else "Waiting" if pending else "Done",
                 fmt.format_duration(event.get("duration_ms")),
             )))
             row = Adw.ExpanderRow(use_markup=False)
             row.set_title(fmt.event_title(event))
             row.set_subtitle(subtitle)
-            row.add_prefix(Gtk.Image.new_from_icon_name("dialog-warning-symbolic" if bad else "emblem-ok-symbolic"))
+            icon = "dialog-warning-symbolic" if bad else "appointment-soon-symbolic" if pending else "emblem-ok-symbolic"
+            row.add_prefix(Gtk.Image.new_from_icon_name(icon))
             support = Adw.ActionRow(title="Technical details", use_markup=False)
             support.set_subtitle(fmt.technical_summary(event))
             copy = Gtk.Button(label="Copy", valign=Gtk.Align.CENTER, sensitive=bool(fmt.copy_text(event)))
@@ -219,7 +221,7 @@ def build_widget():
             level = level_receipt.get("level")
             count = len(rows) if mode and rows is not None else receipt.get("total_lines")
             if (rows is None or recent_problems is None or type(level) is not int or level not in radios
-                    or type(count) is not int or count < len(rows) or (count > 0 and not rows)):
+                    or type(count) is not int or count < len(rows)):
                 read_failure()
                 return
             settled_level = selected_level = level
@@ -235,6 +237,7 @@ def build_widget():
             page_rows = rows[:_MAX_ROWS if mode else _PAGE_SIZE]
             total, next_offset = count, len(page_rows)
             empty.set_title("No problems recorded recently." if mode else "No activity recorded yet.")
+            empty.set_subtitle("" if mode else "Settings changes, automatic updates, sign-ins, and problems will appear here.")
             empty.set_visible(not rows)
             render_rows(page_rows)
             update_pager()
