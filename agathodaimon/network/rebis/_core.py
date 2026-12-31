@@ -17,14 +17,15 @@ _TAILSCALE_PROOFS = (
 )
 
 
-def _receipt(attempt, signal="none", *, observed=None, final=None, mutation=False):
+def _receipt(attempt, signal="none", *, observed=None, final=None, mutation=False,
+             attempted: bool = False):
     # The staff front door supplies the shared receipt schema and stop identity.
     targets = list(_POSTURES) if attempt == "toggle" else [attempt] if attempt in _POSTURES else []
     return {
         "ok": signal == "none",
         "observed": observed,
         "could-change": targets,
-        "attempt": attempt,
+        "attempt": attempt if isinstance(attempt, dict) else {"action": attempt, "attempted": bool(attempted)},
         "final": final,
         "firstMissingSignal": signal,
         "mutationPerformed": mutation,
@@ -39,10 +40,10 @@ def _status(value):
     if (posture not in _POSTURES or (last is not None and last not in _POSTURES)
             or not isinstance(replay, bool) or not isinstance(running, bool)):
         # Older Rebis builds don't report Tailscale. Don't display that as disconnected.
-        return _receipt("status", "rebis-output-invalid")
+        return _receipt("status", "rebis-output-invalid", attempted=False)
     observed = {"posture": posture, "lastPosture": last, "replayNeeded": replay,
                 "tailscaleRunning": running}
-    return _receipt("status", observed=observed, final={**observed, "installed": True})
+    return _receipt("status", observed=observed, final={**observed, "installed": True}, attempted=False)
 
 
 def _toggle(command, code, value):
@@ -75,11 +76,12 @@ def _toggle(command, code, value):
         signal, changed = "rebis-output-invalid", None
     else:
         signal, changed = "none", True
-    return _receipt(command, signal, observed=observed, final=final, mutation=changed)
+    return _receipt(command, signal, observed=observed, final=final, mutation=changed,
+                    attempted=dimension != "secure-membrane")
 
 
 def _cross(action, command):
-    missing = _receipt(command, "rebis-binary-missing", final={"installed": False})
+    missing = _receipt(command, "rebis-binary-missing", final={"installed": False}, attempted=False)
     binary = shutil.which(os.environ.get("REBIS_BIN", "/usr/local/bin/rebis"))
     if binary is None:
         return missing
@@ -93,18 +95,20 @@ def _cross(action, command):
     except FileNotFoundError:
         return missing
     except OSError:
-        return _receipt(command, _FAILURE[action])
+        return _receipt(command, _FAILURE[action], attempted=False)
     except subprocess.TimeoutExpired:
-        return _receipt(command, _FAILURE[action], mutation=unknown_change)
+        return _receipt(command, _FAILURE[action], mutation=unknown_change,
+                        attempted=action == "toggle")
 
     if action == "status" and result.returncode != 0:
-        return _receipt(command, _FAILURE[action])
+        return _receipt(command, _FAILURE[action], attempted=False)
     try:
         value = json.loads(result.stdout)
     except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
-        return _receipt(command, "rebis-output-invalid", mutation=unknown_change)
+        return _receipt(command, "rebis-output-invalid", mutation=unknown_change,
+                        attempted=action == "toggle")
     return _status(value) if action == "status" else _toggle(command, result.returncode, value)
 
 
@@ -113,7 +117,7 @@ def main(action):
     try:
         request = _envelope.read_fields(*fields)
     except (_envelope.EnvelopeError, RecursionError):
-        receipt = _receipt("read-envelope", _FAILURE[action])
+        receipt = _receipt("read-envelope", _FAILURE[action], attempted=False)
     else:
         if action == "status":
             receipt = _cross(action, action)
@@ -122,7 +126,7 @@ def main(action):
             payload = request.value.get("payload") if request.envelope else None
             if (command not in (*_POSTURES, "toggle")
                     or (payload is not None and not isinstance(payload, dict))):
-                receipt = _receipt("validate-posture", _FAILURE[action])
+                receipt = _receipt("validate-posture", _FAILURE[action], attempted=False)
             else:
                 receipt = _cross(action, command)
         receipt = _envelope.attach(receipt, request)
