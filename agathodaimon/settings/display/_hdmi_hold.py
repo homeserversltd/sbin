@@ -147,14 +147,20 @@ def execute(verb, payload):
             outcome = run(argv, timeout=timeout)
             if outcome.returncode:
                 raise RuntimeError(argv[0] + '-failed')
+    def merge_write_receipt(parts):
+        # Keep the writer's file lists inside the shared receipt's object fields.
+        result.update(parts,
+                      observed={'state': state, 'files': parts['observed']},
+                      could_change_to={'files': parts['could_change_to'], 'commands': commands})
+
     try:
         parts = write([{'path': p, 'candidate': data, 'mode': mode, 'owner': ('root', 'root')} for p, data, mode in edits], reload=rebuild)
     except WriteError as exc:
-        result.update(exc.parts)
+        merge_write_receipt(exc.parts)
         result['ok'] = False
         result['first_missing_signal'] = nullable_signal(exc.parts['final_receipt']['first_missing_signal'])
         result['restore_failed'] = bool(exc.restore_errors)
         return result
-    result.update(parts)
+    merge_write_receipt(parts)
     result['mutation_performed'] = parts['changed']
     return result
