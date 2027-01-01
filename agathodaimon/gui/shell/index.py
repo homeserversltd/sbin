@@ -754,10 +754,17 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 )
                 sidebar_bar.pack_end(indicator)
             homesi = _profile() == "homesi"
+            header_labels: list[tuple[Any, str]] = []
+
+            def pack_labeled_indicator(button: Any) -> None:
+                sidebar_bar.pack_end(button)
+                content = button.get_child()
+                header_labels.append((content, content.get_label()))
+
             if homesi:
-                sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator(
+                pack_labeled_indicator(load_plug_asset(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator(
                     self.show_header_failure))
-            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator(
+            pack_labeled_indicator(load_plug_asset(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator(
                 self.show_header_failure))
 
             def open_shortcuts() -> None:
@@ -767,12 +774,25 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                     if not shortcuts_row.get_mapped() or not shortcuts_row.grab_focus():
                         _focus_page(active["content"], Gtk)
 
-            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "keybinds.py").build_indicator(open_shortcuts))
-            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "power.py").build_indicator())
-            # The HomeSI header has one extra labeled control. Keep room for
-            # all controls while leaving most of the default window to the page.
-            split.set_max_sidebar_width(460)
-            split.set_min_sidebar_width(415 if homesi else 340)
+            pack_labeled_indicator(load_plug_asset(PLUGS_DIR / "keybinds.py").build_indicator(open_shortcuts))
+            sidebar_bar.pack_start(load_plug_asset(PLUGS_DIR / "power.py").build_indicator())
+            split.set_sidebar_width_fraction(1 / 3)
+            split.set_min_sidebar_width(200)
+            split.set_max_sidebar_width(415 if homesi else 340)
+
+            def collapse_header_labels(_breakpoint: Any) -> None:
+                for content, _label in header_labels:
+                    content.set_label("")
+
+            def restore_header_labels(_breakpoint: Any) -> None:
+                for content, label in header_labels:
+                    content.set_label(label)
+
+            condition = Adw.BreakpointCondition.parse("max-width: 1180sp" if homesi else "max-width: 960sp")
+            breakpoint = Adw.Breakpoint.new(condition)
+            breakpoint.connect("apply", collapse_header_labels)
+            breakpoint.connect("unapply", restore_header_labels)
+            self.window.add_breakpoint(breakpoint)
 
             # Keep the declared names so switching themes can restore their preferred icons.
             header_icons = {image: (image.get_icon_name(), image.get_icon_name())

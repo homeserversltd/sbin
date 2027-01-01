@@ -397,6 +397,7 @@ def build_indicator(open_shortcuts):
 
     button = Gtk.Button(child=Adw.ButtonContent(icon_name="input-keyboard-symbolic", label="Keybinds"),
                         tooltip_text="Show Keybinds")
+    button.update_property([Gtk.AccessibleProperty.LABEL], ["Show Keybinds"])
 
     def clicked(opener):
         window = opener.get_root()
