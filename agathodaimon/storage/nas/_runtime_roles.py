@@ -38,7 +38,9 @@ from ._runtime_mounts import (
     _mount_readback,
     _observe_mount_and_mapper,
     _observed_holder_info,
+    _stale_mapper_identity,
     _vault_is_mounted,
+    _xfs_is_shutdown,
 )
 from ._runtime_services import (
     _list_enabled_nas_services,
@@ -49,6 +51,10 @@ from ._runtime_services import (
 from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 KEYMAN_EXPORTER = "/vault/keyman/keyman"
+_STALE_BACKING_SIGNALS = {
+    "agathodaimon-nas-mapper-backing-unobservable",
+    "agathodaimon-nas-mapper-backing-mismatch",
+}
 
 
 def _attach_failure(receipt: dict[str, Any], failure: Refusal) -> Refusal:
@@ -137,6 +143,76 @@ def _info_for(role: str, partition: str) -> dict[str, str]:
     return info
 
 
+def _teardown_stale_role(receipt: dict[str, Any], role: str, mapper: str, mountpoint: str,
+                         proof: tuple[str, str], partition_id: str | None) -> None:
+    """Under drive_guard, dismantle only the verified stale mapper and its XFS mount."""
+    identity, _uuid = proof
+
+    def verify_mapper() -> None:
+        if _stale_mapper_identity(mapper, partition_id) != proof:
+            _fail(receipt, "agathodaimon-nas-mapper-backing-mismatch", "stale-teardown-preflight")
+
+    def role_mount() -> dict[str, str] | None:
+        entries = _mountinfo()
+        mounted = _mount_for_target(entries, mountpoint)
+        nested = [row["target"] for row in entries if row["target"].startswith(mountpoint + "/")]
+        if nested or any(row["dev"] == identity and row["target"] != mountpoint for row in entries):
+            _fail(receipt, "agathodaimon-nas-mount-busy", "stale-mount-preflight", nestedMounts=nested)
+        if mounted is not None and (mounted["dev"] != identity or mounted["fstype"] != "xfs"
+                                    or mounted["root"] != "/"):
+            _fail(receipt, "agathodaimon-nas-mounted-state-mismatch", "stale-mount-preflight")
+        return mounted
+
+    verify_mapper()
+    before = role_mount()
+    receipt["mapperReadbackBefore"] = {"exists": True, "backingMatches": False, "identity": identity}
+    if before is not None:
+        receipt["mountReadbackBefore"] = {"mounted": True, "sourceMatches": True, "fstype": "xfs",
+                                          "mountinfoIdentity": identity, "target": mountpoint}
+    _record(receipt, "stale-teardown-start", True, mapper=mapper, identity=identity, mountpoint=mountpoint)
+    for service in _list_enabled_nas_services(receipt, mountpoint):
+        if service["enabled"] or service["activeBefore"]:
+            _stop_service(receipt, service["unit"])
+    _share_step(receipt, role, exclude_role=True, expect="unshared", step="share-detach",
+                signal="agathodaimon-nas-share-rebuild-failed")
+
+    verify_mapper()
+    if role_mount() != before:
+        _fail(receipt, "agathodaimon-nas-mounted-state-mismatch", "stale-mount-preflight")
+    lazy = False
+    if before is not None:
+        unmount = _run(["/usr/bin/umount", mountpoint], step="stale-mount-stop", timeout=180)
+        _record(receipt, "stale-mount-stop", unmount.returncode == 0, rc=unmount.returncode)
+        if unmount.returncode != 0:
+            verify_mapper()
+            if role_mount() != before or not _xfs_is_shutdown(mountpoint, identity):
+                raise Refusal("agathodaimon-nas-mount-busy", "stale-mount-stop", unmount.returncode, receipt)
+            lazy = True
+            unmount = _run(["/usr/bin/umount", "-l", mountpoint], step="stale-mount-stop-lazy", timeout=180)
+            _record(receipt, "stale-mount-stop-lazy", unmount.returncode == 0, rc=unmount.returncode)
+            if unmount.returncode != 0:
+                raise Refusal("agathodaimon-nas-mount-busy", "stale-mount-stop-lazy", unmount.returncode, receipt)
+    if role_mount() is not None:
+        _fail(receipt, "agathodaimon-nas-mount-busy", "mount-absent-readback")
+    receipt["mountReadback"] = {"mounted": False, "sourceMatches": False, "fstype": None}
+    verify_mapper()
+    close = _run([CRYPTSETUP, "close", mapper], step="stale-opener-stop", timeout=180)
+    _record(receipt, "stale-opener-stop", close.returncode == 0, rc=close.returncode)
+    if close.returncode != 0:
+        raise Refusal("agathodaimon-nas-mapper-busy", "stale-opener-stop", close.returncode, receipt)
+    try:
+        os.lstat(runtime_path(f"/dev/mapper/{mapper}"))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        _fail(receipt, "agathodaimon-nas-mapper-readback-failed", "mapper-absent-readback")
+    else:
+        _fail(receipt, "agathodaimon-nas-mapper-busy", "mapper-absent-readback")
+    receipt["mapperReadback"] = {"exists": False, "backingMatches": False}
+    _record(receipt, "stale-teardown", True, mapper=mapper, mountpoint=mountpoint, lazy=lazy,
+            mountAbsent=True, mapperAbsent=True)
+
+
 @guarded_drive
 def attach_role(role: str, *, start_services: bool = True,
                 after_mount_verified: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
@@ -158,9 +234,33 @@ def attach_role(role: str, *, start_services: bool = True,
         if nested_mounts:
             _fail(receipt, "agathodaimon-nas-mountpoint-busy", "mount-preflight",
                   nestedMounts=nested_mounts)
+        target_identity = None
+        try:
+            if current_mount is not None:
+                mapper_before, mount = _observe_mount_and_mapper(receipt, runtime_info)
+            else:
+                target_identity = _device_identity(partition, "partition-readback")
+                mapper_before = _mapper_state(receipt, runtime_info)
+        except Refusal as failure:
+            if (failure.signal_name not in _STALE_BACKING_SIGNALS
+                    or runtime_info["mapper"] != info["mapper"]):
+                raise
+            target_identity = _device_identity(partition, "partition-readback")
+            proof = _stale_mapper_identity(info["mapper"], target_identity)
+            if proof is None or _list_holders(target_identity):
+                raise
+            luks = _run([CRYPTSETUP, "isLuks", "--", partition],
+                        step="luks-readback", suppress_output=True)
+            if luks.returncode != 0:
+                _fail(receipt, "agathodaimon-nas-luks-required", "luks-readback", luks.returncode, isLuks=False)
+            if (_device_identity(role_partition(role), "partition-readback") != target_identity
+                    or _list_holders(target_identity)):
+                _fail(receipt, "agathodaimon-nas-partition-identity-mismatch", "stale-teardown-preflight")
+            _teardown_stale_role(receipt, role, info["mapper"], info["mountpoint"], proof, target_identity)
+            current_mount = None
+            mapper_before = _mapper_state(receipt, runtime_info)
         if current_mount is not None:
-            mapper, mount = _observe_mount_and_mapper(receipt, runtime_info)
-            if (mapper.get("exists") is not True or mapper.get("backingMatches") is not True
+            if (mapper_before.get("exists") is not True or mapper_before.get("backingMatches") is not True
                     or mount.get("mounted") is not True or mount.get("sourceMatches") is not True
                     or mount.get("fstype") != "xfs"):
                 raise Refusal("agathodaimon-nas-mounted-state-mismatch", "mount-readback", receipt=receipt)
@@ -177,8 +277,6 @@ def attach_role(role: str, *, start_services: bool = True,
             _record(receipt, "attach-noop", True, alreadyMounted=True,
                     startStopAttempted=False, mapperMatches=True, xfs=True)
             return receipt
-        target_identity = _device_identity(partition, "partition-readback")
-        mapper_before = _mapper_state(receipt, runtime_info)
         expected_holders = {_sysfs_block_name(mapper_before["identity"])} if mapper_before.get("exists") else set()
         holders = _list_holders(target_identity)
         foreign_holders = [name for name in holders if name not in expected_holders]
@@ -368,6 +466,14 @@ def detach_role(role: str) -> dict[str, Any]:
     receipt["unitsStopped"] = []
     share_removed = False
 
+    def complete() -> dict[str, Any]:
+        receipt["ok"] = True
+        receipt["first_missing_signal"] = None
+        _record(receipt, "detach-complete", True,
+                servicesStopped=list(receipt["servicesStopped"]),
+                unitsStopped=list(receipt["unitsStopped"]))
+        return receipt
+
     def restore_share() -> None:
         try:
             _share_step(receipt, role, exclude_role=False, expect=None, step="share-restore",
@@ -398,11 +504,31 @@ def detach_role(role: str) -> dict[str, Any]:
         _require_root(receipt)
         info = _role_info(role)
         receipt.update(partlabel=info["partlabel"], mapper=info["mapper"], mountpoint=info["mountpoint"])
-        partition = role_partition(role)
+        try:
+            partition = role_partition(role)
+        except Refusal as failure:
+            if failure.signal_name != "agathodaimon-nas-partlabel-absent":
+                raise
+            proof = _stale_mapper_identity(info["mapper"], None)
+            if proof is None:
+                raise
+            _teardown_stale_role(receipt, role, info["mapper"], info["mountpoint"], proof, None)
+            return complete()
         receipt["partition"] = partition
         runtime_info = _observed_holder_info(receipt, _info_for(role, partition))
         receipt["mapper"] = runtime_info["mapper"]
-        mapper_state = _mapper_state(receipt, runtime_info)
+        try:
+            mapper_state = _mapper_state(receipt, runtime_info)
+        except Refusal as failure:
+            if (failure.signal_name not in _STALE_BACKING_SIGNALS
+                    or runtime_info["mapper"] != info["mapper"]):
+                raise
+            partition_id = _device_identity(partition, "partition-readback")
+            proof = _stale_mapper_identity(info["mapper"], partition_id)
+            if proof is None or _list_holders(partition_id):
+                raise
+            _teardown_stale_role(receipt, role, info["mapper"], info["mountpoint"], proof, partition_id)
+            return complete()
         receipt["mapperReadback"] = dict(mapper_state)
         receipt["mapperReadbackBefore"] = dict(mapper_state)
         mapper_exists = mapper_state.get("exists") is True
@@ -481,12 +607,7 @@ def detach_role(role: str) -> dict[str, Any]:
         if not mapper_absent:
             raise Refusal("agathodaimon-nas-mapper-busy", "mapper-absent-readback", receipt=receipt)
         receipt["mapperReadback"] = {"exists": False, "backingMatches": False}
-        receipt["ok"] = True
-        receipt["first_missing_signal"] = None
-        _record(receipt, "detach-complete", True,
-                servicesStopped=list(receipt["servicesStopped"]),
-                unitsStopped=list(receipt["unitsStopped"]))
-        return receipt
+        return complete()
     except Refusal as failure:
         if share_removed:
             restore_share()

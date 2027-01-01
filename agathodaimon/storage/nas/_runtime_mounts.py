@@ -1,6 +1,8 @@
 """Fixed-unit validation and NAS mapper and mount readback."""
 from __future__ import annotations
 
+import errno
+import fcntl
 import json
 import os
 import re
@@ -9,12 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from ._runtime_core import (
+    _assert_inside_scratch,
     _decode_output,
     _fail,
     _record,
     Refusal,
     _require_root,
     _run,
+    _scratch_root,
     runtime_path,
     _systemctl,
 )
@@ -35,6 +39,9 @@ from ._runtime_devices import (
 CRYPTSETUP = "/usr/sbin/cryptsetup"
 
 FINDMNT = "/usr/bin/findmnt"
+
+# Linux XFS UAPI: _IOR('X', 127, struct xfs_bulkstat_req), a 64-byte header.
+_XFS_IOC_BULKSTAT = 0x8040587F
 
 UNIT_DIR = "/etc/systemd/system"
 
@@ -198,6 +205,71 @@ def _mapper_state(receipt: dict[str, Any], info: dict[str, Any]) -> dict[str, An
         raise Refusal("agathodaimon-nas-mapper-backing-mismatch", "mapper-readback",
                       result.returncode, receipt)
     return observed
+
+
+def _stale_mapper_identity(mapper: str, live_partition_id: str | None) -> tuple[str, str] | None:
+    """Return the mapper identity and DM UUID only for proven absent LUKS backing."""
+    try:
+        identity = _device_identity(f"/dev/mapper/{mapper}", "mapper-backing-readback")
+        index = runtime_path(SYS_DEV_BLOCK)
+        device = _safe_resolve(index / identity, "mapper-backing-readback")
+        if _sysfs_dev(device) != identity:
+            return None
+        name = _safe_resolve(device / "dm/name", "mapper-backing-readback").read_text(encoding="ascii").strip()
+        uuid = _safe_resolve(device / "dm/uuid", "mapper-backing-readback").read_text(encoding="ascii").strip()
+        if name != mapper or not re.fullmatch(r"CRYPT-LUKS[12]-[0-9a-fA-F]{32}-" + re.escape(mapper), uuid):
+            return None
+        slaves = _safe_resolve(device / "slaves", "mapper-backing-readback")
+        entries = list(slaves.iterdir())
+        if not entries:
+            return identity, uuid
+        if len(entries) != 1 or not entries[0].is_symlink():
+            return None
+        root = _scratch_root()
+        if root is not None:
+            _assert_inside_scratch(entries[0], root)
+        try:
+            target = entries[0].resolve(strict=True)
+        except FileNotFoundError:
+            return identity, uuid
+        # Read the dev attribute without conflating missing with denial or malformed bytes.
+        try:
+            if root is not None:
+                _assert_inside_scratch(target / "dev", root)
+            slave_id = (target / "dev").read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            return identity, uuid
+        if not _IDENTITY.fullmatch(slave_id) or slave_id == live_partition_id:
+            return None
+        try:
+            if root is not None:
+                _assert_inside_scratch(index / slave_id, root)
+            (index / slave_id).resolve(strict=True)
+        except FileNotFoundError:
+            return identity, uuid
+        # Any registered backing, including a different live partition, vetoes cleanup.
+    except (Refusal, OSError, RuntimeError, UnicodeError):
+        pass
+    return None
+
+
+def _xfs_is_shutdown(mountpoint: str, identity: str) -> bool:
+    """On XFS BULKSTAT checks shutdown (EIO) before rejecting zero records (EINVAL)."""
+    try:
+        fd = os.open(runtime_path(mountpoint), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        dev = os.fstat(fd).st_dev
+        if f"{os.major(dev)}:{os.minor(dev)}" != identity:
+            return False
+        try:
+            fcntl.ioctl(fd, _XFS_IOC_BULKSTAT, bytearray(64))
+        except OSError as error:
+            return error.errno == errno.EIO
+        return False
+    finally:
+        os.close(fd)
 
 
 def _mount_readback(info: dict[str, Any]) -> dict[str, Any]:
