@@ -94,6 +94,8 @@ class UpdatesView:
         self.check_button = self.Gtk.Button(label="Check for updates")
         self.software_pending: bool | None = None
         self.software_update_count = 0
+        self.software_checked_at: int | None = None
+        self.software_check_known = False
         self.update_button = self.Gtk.Button(label="Update Now")
         self.update_button.add_css_class("suggested-action")
         self.update_button.add_css_class("pill")

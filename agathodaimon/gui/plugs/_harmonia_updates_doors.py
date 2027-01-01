@@ -26,6 +26,10 @@ MODULE_MODE_READ_DOOR = "/api/v1/update/module-mode/read"
 MODULE_MODE_SET_DOOR = "/api/v1/update/module-mode/set"
 HISTORY_DOOR = "/api/v1/appliance/harmonia-update-engine/list-every-harmonia-update-history-entry"
 HEADLINE_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-update-headline-from-the-pending-interactable-files-and-the-last-run"
+STATS_LATEST_DOOR = (
+    "/api/v1/appliance/appliance-stats-sampler/"
+    "read-the-latest-appliance-stats-sample-with-model-lanes-and-last-update-check"
+)
 INTERACTABLES_DOOR = "/api/v1/appliance/harmonia-pending-interactables/list-every-pending-harmonia-interactable"
 INTERACTABLE_RUN_DOOR = "/api/v1/appliance/harmonia-pending-interactables/run-one-pending-harmonia-interactable-by-its-id"
 INTERACTABLE_SILENCE_DOOR = "/api/v1/appliance/harmonia-pending-interactables/set-one-harmonia-interactable-silenced-on-by-its-id"
@@ -34,6 +38,35 @@ STATUS_SCHEMA = "caduceus.update.status.v1"
 HISTORY_SCHEMA = "caduceus.update.history.v1"
 UPDATE_POLL_MS = 3_000
 UPDATE_WATCH_SECONDS = 30 * 60
+
+
+def parse_update_check_answer(answer: Any) -> tuple[bool | None, int]:
+    if not isinstance(answer, dict) or type(answer.get("pending")) is not bool:
+        return None, 0
+    pending = answer["pending"]
+    modules = answer.get("modules")
+    count = modules.get("pending") if isinstance(modules, dict) else None
+    return pending, count if pending and type(count) is int and count > 0 else 0
+
+
+def parse_stored_update_check(receipt: Any) -> tuple[bool, bool | None, int, int | None]:
+    """Keep an authoritative empty check distinct from an unreadable reply."""
+    if not isinstance(receipt, dict) or not _receipt_ok(receipt) or "update" not in receipt:
+        return False, None, 0, None
+    stored = receipt["update"]
+    if stored is None:
+        return True, None, 0, None
+    if not isinstance(stored, dict):
+        return False, None, 0, None
+    pending, count = parse_update_check_answer(stored.get("answer"))
+    checked_at = stored.get("checked_at")
+    if pending is None:
+        return False, None, 0, None
+    return True, pending, count, checked_at if type(checked_at) is int else None
+
+
+def update_behind_label(count: int, *, fallback: str) -> str:
+    return f"{count} {'module' if count == 1 else 'modules'} behind" if count > 0 else fallback
 
 
 def _matches_read_schema(receipt: Any, former: str, path: str) -> bool:

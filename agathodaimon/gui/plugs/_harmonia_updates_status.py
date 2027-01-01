@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import threading
 from http.client import HTTPException
-from time import monotonic
+from time import monotonic, time
 from typing import Any
 from agathodaimon._nidus.path import shelf_version
 from ._common import _HTTPRefusal, _background, _receipt_ok
@@ -23,6 +23,9 @@ from ._harmonia_updates_doors import (
     _has_history,
     _matches_read_schema,
     _update_now,
+    parse_stored_update_check,
+    parse_update_check_answer,
+    update_behind_label,
 )
 from ._harmonia_updates_format import (
     _format_failure_copy_text,
@@ -108,25 +111,20 @@ class UpdatesStatus:
         headline = answer["headline"] if answer is not None else "Update status unavailable"
         state = answer["state"] if answer is not None else "unavailable"
         # The headline door's "waiting" describes config files, not software.
-        # Only the owner's software check can supply a software count.
+        # The stored software check is independent of the config headline.
         if latest_failed:
             state, headline = "failed", "Last update didn't finish"
-        elif state in ("waiting", "current", "no-runs") and self.software_pending is not None:
-            pending = self.software_update_count
-            if self.software_pending:
-                state = "waiting"
-                headline = "Updates available"
-                if pending:
-                    unit = "update" if pending == 1 else "updates"
-                    headline = f"{pending} {unit} waiting"
-            else:
-                state, headline = "current", "Up to date"
+        elif self.software_pending is True:
+            state = "waiting"
+            headline = update_behind_label(self.software_update_count, fallback="Updates available")
+        elif self.software_pending is False:
+            state, headline = "current", "Up to date"
         elif state == "waiting":
             headline = "Config changes waiting for you"
         elif state == "current":
             state, headline = "unchecked", "Check for software updates"
-        elif empty_history and headline == "No update runs recorded yet":
-            headline = "No updates checked yet"
+        elif empty_history and (self.software_check_known or headline == "No update runs recorded yet"):
+            state, headline = "unchecked", "No updates checked yet"
         style = "success" if state == "current" else ""
         self.headline_label.set_text(headline)
         for css_class in ("success", "error"):
@@ -152,7 +150,11 @@ class UpdatesStatus:
                 f"Last run {last_update}" if isinstance(finished_at, str) else "Last run time unavailable"
             )
         elif empty_history:
-            self.last_update_label.set_text("Check for updates to see if newer releases are available.")
+            if self.software_checked_at is None:
+                self.last_update_label.set_text("Check for updates to see if newer releases are available.")
+            else:
+                checked = _local_time(str(self.software_checked_at), unix_seconds=True)
+                self.last_update_label.set_text(f"Last checked: {checked}")
             self.history_button.set_subtitle("No runs recorded")
         else:
             self.last_update_label.set_text("Last update time unavailable")
@@ -259,6 +261,19 @@ class UpdatesStatus:
         self.render_status()
         return False
 
+    def finish_stored_check(self, receipt: Any, error: str | None, generation: int) -> bool:
+        if (generation != self.reads["stored_check"] or not self.state.alive
+                or self.state.check_busy or self.state.update_busy or error):
+            return False
+        known, pending, count, checked_at = parse_stored_update_check(receipt)
+        if known:
+            self.software_check_known = True
+            self.software_pending = pending
+            self.software_update_count = count
+            self.software_checked_at = checked_at
+            self.render_status()
+        return False
+
     def finish_status(self, receipt: Any, error: str | None, generation: int) -> bool:
         if generation != self.reads["status"] or not self.state.alive:
             return False
@@ -362,6 +377,7 @@ class UpdatesStatus:
         self.state.check_sequence += 1
         sequence = self.state.check_sequence
         self.state.check_busy = True
+        self.reads["stored_check"] += 1
         self.render_update_buttons()
         self.show_update_message("Checking for updates…")
 
@@ -374,16 +390,14 @@ class UpdatesStatus:
         if not self.check_is_current(sequence):
             return False
         self.state.check_busy = False
-        self.software_pending = None
-        self.software_update_count = 0
         if not error and isinstance(receipt, dict) and _receipt_ok(receipt):
-            pending = receipt.get("pending")
-            if type(pending) is bool:
+            pending, count = parse_update_check_answer(receipt)
+            if pending is not None:
+                self.software_check_known = True
                 self.software_pending = pending
-                modules = receipt.get("modules")
-                count = modules.get("pending") if isinstance(modules, dict) else None
-                if pending and type(count) is int and count > 0:
-                    self.software_update_count = count
+                self.software_update_count = count
+                checked_at = receipt.get("checked_at")
+                self.software_checked_at = checked_at if type(checked_at) is int else int(time())
             self.show_update_message("Update check finished.", "success")
         else:
             self.show_update_message("Could not check for updates. Try again in a moment.",
@@ -400,9 +414,8 @@ class UpdatesStatus:
         self.state.update_sequence += 1
         sequence = self.state.update_sequence
         self.state.update_busy = True
+        self.reads["stored_check"] += 1
         self.update_retry = False
-        self.software_pending = None
-        self.software_update_count = 0
         self.render_update_buttons()
         # Hold activation in the handler, not by taking sensitivity or focus away.
         self.update_button.set_child(self.update_spinner)

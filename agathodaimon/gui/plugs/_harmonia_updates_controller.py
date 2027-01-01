@@ -11,6 +11,7 @@ from ._harmonia_updates_doors import (
     INTERACTABLES_DOOR,
     MODULES_DOOR,
     SCHEDULE_DOOR,
+    STATS_LATEST_DOOR,
     STATUS_DOOR,
     TIMER_DOOR,
     TIMER_TOGGLE_DOOR,
@@ -86,7 +87,7 @@ class HarmoniaUpdatesController(UpdatesView, UpdatesStatus, UpdatesModules, Upda
         self.Pango = Pango
 
         self.reads = {name: 0 for name in (
-            "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "schedule",
+            "status", "timer", "safe_mode", "modules", "interactables", "history", "headline", "schedule", "stored_check",
         )}
         self.state = UpdatesViewState()
         from ._harmonia_updates_diff_preview import DiffPreview
@@ -185,6 +186,8 @@ class HarmoniaUpdatesController(UpdatesView, UpdatesStatus, UpdatesModules, Upda
         self.request_read("status", STATUS_DOOR, self.finish_status)
         self.request_read("interactables", INTERACTABLES_DOOR, self.finish_interactables)
         self.request_headline()
+        if not self.state.check_busy and not self.state.update_busy:
+            self.request_read("stored_check", STATS_LATEST_DOOR, self.finish_stored_check)
         self.request_timer()
         if not self.state.schedule_busy:
             self.request_read("schedule", SCHEDULE_DOOR, self.finish_schedule)

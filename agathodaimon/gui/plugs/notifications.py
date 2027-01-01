@@ -19,7 +19,9 @@ from ._backup_pair import choose_drive
 from . import _common
 from ._common import _receipt_ok, _refusal_signal, build_settings_widget
 from ._common_widgets import resolve_icon_name
-from ._harmonia_updates_doors import INTERACTABLES_DOOR
+from ._harmonia_updates_doors import (
+    INTERACTABLES_DOOR, STATS_LATEST_DOOR, parse_stored_update_check, update_behind_label,
+)
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
@@ -68,12 +70,15 @@ def _posted_label(value: str) -> str:
     return f"{local.strftime('%b')} {local.day}, {clock}"
 
 
+def _notification_time(row: dict[str, Any]) -> datetime:
+    return _posted_datetime(row["posted_at"]) or datetime.min.replace(tzinfo=timezone.utc)
+
+
 def _fold(items: list[dict[str, Any]], *, gateway: bool) -> list[dict[str, Any]]:
     """Fold only rows with a known kind and body; keep newest row's fields."""
     groups: dict[tuple[str, str, str, bool], dict[str, Any]] = {}
     folded = []
-    oldest = datetime.min.replace(tzinfo=timezone.utc)
-    for item in sorted(items, key=lambda row: _posted_datetime(row["posted_at"]) or oldest, reverse=True):
+    for item in sorted(items, key=_notification_time, reverse=True):
         identity = item["mac"] or item["hostname"]
         # A newer read-only ask from the same sender must not hide the local Yes.
         key = (item["kind"], identity.casefold(), item["state"], not gateway and bool(item.get("act")))
@@ -398,11 +403,50 @@ def _trust_pending(trust: dict[str, Any] | None) -> bool:
     return trust is not None and trust.get("state") in ("accept", "renew")
 
 
+def _reconcile_local_update(model: dict[str, Any]) -> None:
+    """The local check replaces only the local update card, never a ledger row on disk."""
+    try:
+        status, receipt = _post_json(STATS_LATEST_DOOR, {})
+    except (OSError, HTTPException, ValueError):
+        return
+    if not 200 <= status < 300:
+        return
+    known, pending, count, checked_at = parse_stored_update_check(receipt)
+    if not known:
+        return
+
+    own_mac = model["own_mac"]
+    items = [item for item in model["notifications"]
+             if item["kind"] != "update-available" or item["mac"].lower() != own_mac]
+    if pending is True:
+        own_mac = own_mac or _own_mac()
+        posted_at = ""
+        if checked_at is not None:
+            try:
+                posted_at = datetime.fromtimestamp(checked_at, timezone.utc).isoformat()
+            except (OverflowError, OSError, ValueError):
+                pass
+        items.append({
+            "id": f"update-available:{own_mac or 'local'}", "kind": "update-available",
+            "state": "pending", "color": "blue", "title": "Update available",
+            "body": update_behind_label(count, fallback="Updates waiting"), "posted_at": posted_at,
+            "mac": own_mac, "instruction": UPDATE_INSTRUCTION, "actions": [], "count": 1,
+            "hostname": "", "canonical_name": "", "ipv4": "", "names": [], "status": "",
+        })
+        items.sort(key=_notification_time, reverse=True)
+    model.update(notifications=items, own_mac=own_mac)
+    if items or model["state"] not in ("unavailable", "refused"):
+        model.update(state="ready" if items else "empty", pending_count=len(items), message="")
+
+
 def read_model() -> dict[str, Any]:
     model = _read_notifications_model()
+    gateway = _is_gateway()
+    if not gateway:
+        _reconcile_local_update(model)
     trust = _read_trust()
     model["trust"] = trust
-    filenames = [] if _is_gateway() else _read_pending_config_diffs()
+    filenames = [] if gateway else _read_pending_config_diffs()
     model["config_diffs"] = {"count": len(filenames), "filenames": filenames}
     local_cards = int(_trust_pending(trust)) + int(bool(filenames))
     if local_cards:
