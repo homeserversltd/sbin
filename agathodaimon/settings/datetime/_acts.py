@@ -29,7 +29,7 @@ from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import WriteError
 from agathodaimon.settings import _shared
 from agathodaimon.settings.datetime import _bar_clock, _zone_mode
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _household = import_module("agathodaimon.settings.datetime.household-time._household")
 _LOCAL_TIME = "%Y-%m-%d %H:%M"
@@ -218,7 +218,7 @@ def _apply(changes, receipt, readback, prepared):
                 applied = _household.set_timezone(house_zone, immediate=True,
                                                   observe_set=lambda result: _record(receipt, result))
                 if not applied["ok"]:
-                    raise ValueError(receipt_signal(applied) or "datetime-household-timezone-apply-failed")
+                    raise ValueError(nullable_signal(applied.get("first_missing_signal")) or "datetime-household-timezone-apply-failed")
                 readback["household_zone"]["status"] = "applied"
                 readback["timezone"] = house_zone
 

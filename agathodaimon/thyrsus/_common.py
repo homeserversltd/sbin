@@ -36,7 +36,7 @@ from agathodaimon._nidus.path import rooted_path as _rooted, runtime_root
 from agathodaimon._nidus.receipt import emit, now_iso
 from agathodaimon._nidus import run as nidus_run
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY, export_credential
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 FORGE = "git.home.arpa"
 HOMESERVER_ENSURE_CARTRIDGE = "http://home.arpa:3014/api/v1/woodpecker/ensure-cartridge"
@@ -879,7 +879,7 @@ def _ensure_cartridge_on_homeserver(tab_id, forge_id, *, redeliver_push=False):
         return invalid
     if not isinstance(data, dict) or type(data.get("ok")) is not bool:
         return invalid
-    signal_name = receipt_signal(data)
+    signal_name = nullable_signal(data.get("first_missing_signal"))
     activated = data.get("activated") is True
     seeded = data.get("secret_seeded") is True
     triggered = activated and seeded and data.get("initial_build_triggered") is True

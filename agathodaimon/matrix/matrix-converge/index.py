@@ -14,7 +14,7 @@ from typing import Sequence
 from agathodaimon.lib.reload import FingerprintGate, reload_services
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.write import atomic_replace
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 FLOOR = ("matrix-synapse-py3", "nginx", "postgresql-client", "logrotate", "openssl", "unbound", "ca-certificates", "curl", "tar", "python3")
 
@@ -50,7 +50,7 @@ def reload_if_material_changed(service: str, paths: Sequence[Path], state_root: 
     )
     step = receipt["services"][0]
     if not receipt["ok"]:
-        raise RuntimeError(receipt_signal(receipt) or "matrix-service-reload-failed")
+        raise RuntimeError(nullable_signal(receipt.get("first_missing_signal")) or "matrix-service-reload-failed")
     return {**step, "reloaded": step["reload_outcome"] == "reloaded"}
 
 

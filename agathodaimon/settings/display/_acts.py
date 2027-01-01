@@ -17,7 +17,7 @@ from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings import _shared
 from agathodaimon.settings.display import backends, policy
 from agathodaimon._envelope import EnvelopeError, Request, attach, read
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 DISPLAY_FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync")
 MODE_FIELDS = {"resolution", "refresh_rate"}
@@ -663,7 +663,7 @@ def _log_mutation(operation: str, receipt: Mapping[str, Any], started: float) ->
         "who": "agathodaimon", "verb": operation, "target": "settings/display",
         "outcome": "ok" if receipt.get("ok") is True else "failed",
         "duration_ms": max(0, int((time.monotonic() - started) * 1000)),
-        "signal": str(receipt_signal(receipt) or "none")[:128],
+        "signal": str(nullable_signal(receipt.get("first_missing_signal")) or "none")[:128],
     }
     if isinstance(connector, Mapping) and isinstance(connector.get("connector_id"), int):
         line["connector_id"] = connector["connector_id"]

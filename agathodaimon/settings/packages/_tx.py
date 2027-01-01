@@ -16,7 +16,7 @@ from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings.packages._spine import validate_package
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 UNIT = "caduceus-packages-tx.service"
 _ENGINE_LOCK = Path("/var/lib/harmonia/engine-run.lock")
@@ -156,7 +156,7 @@ def _simulate(action, packages, recommends):
     if (plan.get("ok") is not True or plan.get("blocked") is not False
             or not isinstance(plan.get("plan"), dict)
             or plan["plan"].get("broken_count") != 0):
-        signal = receipt_signal(plan) or "apt-simulation-broken"
+        signal = nullable_signal(plan.get("first_missing_signal")) or "apt-simulation-broken"
         raise Refusal(signal if signal != "none" else "apt-simulation-broken", "refused",
                       plan.get("blocked_reason"), plan.get("protected_hits"))
     return plan

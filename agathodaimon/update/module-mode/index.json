@@ -1,15 +1,3 @@
 {
-  "hand": "envelope",
-  "children": ["read", "set"],
-  "sclerite": {
-    "name": "all",
-    "features": {
-      "all": {
-        "band": true,
-        "verbs": [],
-        "routes": [],
-        "administrative": {"band": false, "verbs": [], "routes": []}
-      }
-    }
-  }
+  "children": ["read", "set"]
 }

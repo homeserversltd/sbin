@@ -9,7 +9,7 @@ import time
 import uuid
 
 from agathodaimon.storage.nas import runtime
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def record(verb: str, target: str, receipt: dict, started: float, *, request=None, transferred_bytes=None, counts=None) -> None:
@@ -19,7 +19,7 @@ def record(verb: str, target: str, receipt: dict, started: float, *, request=Non
         raise ValueError("invalid NAS deed verb")
     if target not in {"nas-sync", "nas-partition", "nas-primary", "nas-backup", "nas-role"}:
         raise ValueError("invalid NAS deed target")
-    signal = receipt_signal(receipt)
+    signal = nullable_signal(receipt.get("first_missing_signal"))
     if signal is None and receipt.get("ok") is True:
         signal = "none"
     elif not isinstance(signal, str) or not re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", signal):

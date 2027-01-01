@@ -7,7 +7,7 @@ from _envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.storage.nas import runtime
 from agathodaimon.storage.nas._listing import listing
-from agathodaimon._nidus.receipt_fields import receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _blacklist():
@@ -36,7 +36,7 @@ def public_listing(path):
         relative = path + "/" + name if path else name
         child = listing(relative, blacklisted=blacklisted, first_only=True)
         if not child["ok"]:
-            result.update(ok=False, folders=[], truncated=False, first_missing_signal=receipt_signal(child) or "agathodaimon-nas-list-unavailable")
+            result.update(ok=False, folders=[], truncated=False, first_missing_signal=nullable_signal(child.get("first_missing_signal")) or "agathodaimon-nas-list-unavailable")
             return result
         folders.append({"name": name, "hasChildren": bool(child["folders"])})
     result["folders"] = folders

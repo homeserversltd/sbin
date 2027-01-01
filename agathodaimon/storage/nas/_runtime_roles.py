@@ -48,7 +48,7 @@ from ._runtime_services import (
     _start_nas_services,
     _stop_service,
 )
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 KEYMAN_EXPORTER = "/vault/keyman/keyman"
 _STALE_BACKING_SIGNALS = {
@@ -84,7 +84,7 @@ def _share_step(receipt: dict[str, Any], role: str, *, exclude_role: bool,
         failed = True
     if (not failed and role == "backup" and isinstance(result, dict)
             and result.get("ok") is False
-            and receipt_signal(result) == "agathodaimon-drive-shares-smb-conf-unavailable"):
+            and nullable_signal(result.get("first_missing_signal")) == "agathodaimon-drive-shares-smb-conf-unavailable"):
         receipt["shareStep"] = {
             "ok": True, "role": role, "share": share, "step": step,
             "action": "skipped-no-samba", "served": False, "written": False,
@@ -94,7 +94,7 @@ def _share_step(receipt: dict[str, Any], role: str, *, exclude_role: bool,
         _record(receipt, step, True, served=False, written=False, reloaded=False, skipped="no-samba")
         return
     if not failed and (not isinstance(result, dict) or result.get("ok") is not True):
-        cause = receipt_signal(result) if isinstance(result, dict) else "rebuild-raised"
+        cause = nullable_signal(result.get("first_missing_signal")) if isinstance(result, dict) else "rebuild-raised"
         failed = True
     served = written = reloaded = False
     shares = []

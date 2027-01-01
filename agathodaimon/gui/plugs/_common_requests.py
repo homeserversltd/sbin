@@ -7,7 +7,7 @@ import threading
 from http.client import HTTPException
 from typing import Any
 from agathodaimon._caduceus_socket import open_local_caduceus_connection, request_local_caduceus
-from agathodaimon._nidus.receipt_fields import receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 def _caduceus_url() -> str:
     return os.environ.get("CADUCEUS_URL") or ""
@@ -128,18 +128,18 @@ def _write_settings(family: str, field: str, value: Any, door: str | None = None
 
 
 def _signal(receipt: dict[str, Any]) -> str:
-    value = receipt_signal(receipt)
+    value = nullable_signal(receipt.get("first_missing_signal"))
     return value if isinstance(value, str) else ""
 
 
 # A door verdict rides beside the stop's receipt.
 def _refusal_signal(receipt: dict[str, Any]) -> str:
-    value = receipt_signal(receipt, "door_signal")
+    value = nullable_signal(receipt.get("door_signal"))
     return value if isinstance(value, str) else _signal(receipt)
 
 
 def _receipt_ok(receipt: dict[str, Any]) -> bool:
-    return receipt.get("ok") is True and receipt_signal(receipt, "door_signal") is None
+    return receipt.get("ok") is True and nullable_signal(receipt.get("door_signal")) is None
 
 def _background(GLib: Any, work: Any, finish: Any) -> None:
     """Give the GTK thread one completion even when the worker cannot start."""

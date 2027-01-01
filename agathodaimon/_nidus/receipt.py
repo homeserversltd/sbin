@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from agathodaimon import _load_trace
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _stream_seat = ContextVar("staff_stream_receipt_seat", default=None)
 
@@ -49,7 +49,7 @@ def stamp_receipt(receipt, target, *, seat=None):
     receipt.setdefault("observed", None)
     receipt.setdefault("could_change_to", None)
     receipt.setdefault("attempt", None)
-    signal = receipt_signal(receipt)
+    signal = nullable_signal(receipt.get("first_missing_signal"))
     receipt.setdefault("final_receipt", {"ok": receipt["ok"], "first_missing_signal": nullable_signal(signal)})
     if seat is None:
         seat = _stream_seat.get()

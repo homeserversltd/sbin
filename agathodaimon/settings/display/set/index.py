@@ -12,7 +12,7 @@ from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon.settings import _family
 from agathodaimon.settings.display import backends, policy, _acts as display
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 FIELDS = ("output", "resolution", "refresh_rate", "scale", "orientation", "brightness", "hdr", "adaptive_sync")
 
@@ -65,7 +65,7 @@ def _config_change(selected, changes):
             try:
                 result = _apply_change(selected, changes)
                 if result.get("ok") is not True:
-                    signal = str(receipt_signal(result) or "display-apply-failed")
+                    signal = str(nullable_signal(result.get("first_missing_signal")) or "display-apply-failed")
                 else:
                     try:
                         observed = json.loads(path.read_text(encoding="utf-8"))

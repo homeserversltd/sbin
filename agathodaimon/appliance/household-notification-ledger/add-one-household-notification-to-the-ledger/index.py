@@ -60,7 +60,7 @@ def main(argv=None):
             return _failure("notify-door-unavailable")
         # Carry the notification outcome, not the inner door's receipt envelope.
         payload = {"ok": result["ok"]}
-        for field in ("id", "state", "first_missing_signal", "firstMissingSignal"):
+        for field in ("id", "state", "first_missing_signal"):
             if field in result:
                 payload[field] = result[field]
         if result.get("forwarded") is True:

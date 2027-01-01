@@ -43,7 +43,7 @@ from ._runtime_daemon import (
     unit_active,
     unit_state,
 )
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _MAX_RECEIPT_STEPS = 32
 _CALL_STARTED = time.monotonic()
@@ -139,7 +139,7 @@ def print_receipt(value: dict[str, Any], band: str, *, stamp_band: bool = False)
             if token is not None:
                 line[key] = token
         step = _log_token(value.get("failedRung") or value.get("failedStep") or latest.get("step"))
-        signal_name = _log_token(receipt_signal(value))
+        signal_name = _log_token(nullable_signal(value.get("first_missing_signal")))
         if step:
             line["step"] = step
         if signal_name and signal_name != "none":

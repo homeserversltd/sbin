@@ -11,7 +11,7 @@ import time
 from agathodaimon import _envelope
 from agathodaimon.storage.backup.drive.status import index as drive_status
 from agathodaimon.storage.backup.mirror.pull import index as mirror_pull
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 verify = import_module("agathodaimon.storage.backup.drive.verify-legitimacy.index")
 MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}")
@@ -66,7 +66,7 @@ def main(argv=None):
         if pulled.get("ok") is True:
             result.update(ok=True, outcome=pulled.get("outcome") or "ok", first_missing_signal=None)
         else:
-            signal = receipt_signal(pulled)
+            signal = nullable_signal(pulled.get("first_missing_signal"))
             if signal == "single-instance-lock-contended":
                 signal = "backup-drive-sync-busy"
             elif signal in ("backup-pair-credential-unavailable", "mirror-home-unenrolled"):

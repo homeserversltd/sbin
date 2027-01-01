@@ -16,7 +16,7 @@ from agathodaimon._envelope import (
     _pin_bearing_exousia, _redact_declared, contains_secret, invalid_intent_field, secret_names,
 )
 from agathodaimon._seat import InvalidIntentSeat, dump_intent_projection
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_member, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 @dataclass(frozen=True)
@@ -179,7 +179,7 @@ def _resolve_arguments(value, request, completed, request_secrets, stage_secrets
 
 
 def _stage_changed(receipt):
-    values = (receipt.get("changed"), receipt_member(receipt, "mutation_performed"))
+    values = (receipt.get("changed"), receipt.get("mutation_performed"))
     booleans = [value for value in values if isinstance(value, bool)]
     return any(booleans) if booleans else None
 
@@ -349,7 +349,7 @@ def _walk_chord_inner(
             ))
             dependency_blocked = any(
                 completed.get(dep, {}).get("outcome") != "stage-completed"
-                and not (phase == "finally" and receipt_signal(completed.get(dep, {})) == "chord-interrupted")
+                and not (phase == "finally" and nullable_signal(completed.get(dep, {}).get("first_missing_signal")) == "chord-interrupted")
                 for dep in stage.get("depends_on", [])
             )
             if (phase == "serve" and blocked) or rescue_untriggered or dependency_blocked:
@@ -417,7 +417,7 @@ def _walk_chord_inner(
                     change_known = change_known and stage_changed is not None
                     changed = changed or stage_changed is True
                 if refusal is None and (code != 0 or receipt.get("ok") is False):
-                    refusal = receipt_signal(receipt) or "chord-stage-refused"
+                    refusal = nullable_signal(receipt.get("first_missing_signal")) or "chord-stage-refused"
                 if phase == "observe" and refusal is None:
                     result = receipt.get("result")
                     diff = result.get("diff") if isinstance(result, dict) else None
@@ -458,7 +458,7 @@ def _walk_chord_inner(
         word = _stage_word(row)
         if word == "changed" or (word == "refused" and not dry_run):
             _stage_deed(routine_id, row, word,
-                        receipt_signal(row) or refusal, duration_ms)
+                        nullable_signal(row.get("first_missing_signal")) or refusal, duration_ms)
     serve_offset = 1 if ring is not None else 0
     final_offset = serve_offset + len(serve) + len(rescue)
     serve_ok = all(not stage.get("required", True) or row["outcome"] == "stage-completed"

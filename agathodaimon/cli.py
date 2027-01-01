@@ -44,7 +44,7 @@ sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.path import shelf_version
 from agathodaimon._nidus.receipt import stamp_receipt, stream_receipt_seat
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 from agathodaimon.carapace import _load_feature_tree, _resolve_profile, normalize_profile
 from agathodaimon import _load_trace
 from agathodaimon._seat import InvalidIntentSeat, dump_intent_projection, read_intent_seat, read_intent_seats, read_seats
@@ -1578,7 +1578,7 @@ def _dispatch_scoped(args, folder, seats, intents, warm_crossing, started):
                     and (answer["ok"] is False or _stage_changed(answer) is True)):
                 _deed.send("sbin", deed["verb"], answer["ok"], target=deed["target"],
                            outcome="changed" if answer["ok"] else "refused",
-                           signal=receipt_signal(answer) or "operation-failed",
+                           signal=nullable_signal(answer.get("first_missing_signal")) or "operation-failed",
                            duration_ms=int((time.monotonic() - started) * 1000))
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)

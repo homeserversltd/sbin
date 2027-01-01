@@ -5,7 +5,7 @@ import sys
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon.exousia._common import ExousiaUnprovisioned, MalformedInput, invoke_library
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _refuse(signal):
@@ -41,7 +41,7 @@ def _main(argv=None):
         value = request.payload
         old_pin, new_pin = _pin(value, "oldPin", "old"), _pin(value, "newPin", "new")
         result = invoke_library("atomic-change-pin", {"oldPin": old_pin, "newPin": new_pin})
-        signal = receipt_signal(result)
+        signal = nullable_signal(result.get("first_missing_signal"))
         if result.get("ok") is False and isinstance(signal, str) and signal:
             raise ExousiaUnprovisioned(signal)
         if result.get("ok") is True:

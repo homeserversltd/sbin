@@ -20,7 +20,7 @@ from pathlib import Path
 from threading import current_thread, main_thread
 
 from agathodaimon import _load_trace, cli
-from agathodaimon._nidus.receipt_fields import receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 SCHEMA = 'caduceus.staff.crossing.v1'
 REQUEST_LIMIT = 256 * 1024
@@ -530,7 +530,7 @@ class CrossingDaemon:
         if isinstance(body, dict):
             session.changed = cli._stage_changed(body) is True
             session.receipt_failed = body.get('ok') is False
-            found = receipt_signal(body)
+            found = nullable_signal(body.get("first_missing_signal"))
             if session.outcome == 'failed' and found in (
                 'agathodaimon-band-not-published', 'agathodaimon-envelope-invocation-failed',
                 'chord-secret-carrier-refused',

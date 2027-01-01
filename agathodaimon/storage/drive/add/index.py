@@ -10,7 +10,7 @@ from typing import Any, NoReturn, Sequence
 from _envelope import attach as attach_envelope, read as read_envelope
 from agathodaimon.storage.drive import deed
 from agathodaimon.storage.nas import runtime
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _receipt(device):
@@ -275,7 +275,7 @@ def _act_body(device, dry_run, rebuild_shares, ledger, receipt, context):
         except Exception:
             _refuse("agathodaimon-drive-shares-refused", "drive-shares")
         if not isinstance(reply, dict) or reply.get("ok") is not True:
-            receipt["shareFailure"] = receipt_signal(reply) if isinstance(reply, dict) else None
+            receipt["shareFailure"] = nullable_signal(reply.get("first_missing_signal")) if isinstance(reply, dict) else None
             if isinstance(reply, dict) and isinstance(receipt["shareFailure"], str) and receipt["shareFailure"].endswith("command-group-unreaped"):
                 raise runtime.Refusal(receipt["shareFailure"], reply.get("failedStep") or "drive-shares")
             _refuse("agathodaimon-drive-shares-refused", "drive-shares")

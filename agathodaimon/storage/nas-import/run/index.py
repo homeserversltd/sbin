@@ -17,7 +17,7 @@ from agathodaimon import _envelope
 sys.modules["_envelope"] = _envelope
 from agathodaimon._deed import send
 from agathodaimon.storage.nas import runtime
-from agathodaimon._nidus.receipt_fields import receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 _DEVICE = re.compile(r"/dev/[A-Za-z0-9._-]+\Z")
@@ -30,7 +30,7 @@ def _receipt():
 
 
 def _deed(receipt, started):
-    signal = receipt_signal(receipt)
+    signal = nullable_signal(receipt.get("first_missing_signal"))
     if not isinstance(signal, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", signal):
         signal = "nas-import-refused"
     step = receipt.get("failedStep")

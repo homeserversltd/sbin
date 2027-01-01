@@ -29,7 +29,7 @@ import urllib.request
 
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
 from agathodaimon._nidus.unit import systemctl
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 GIB = 1024 ** 3
 LOCAL_AI_SCHEMA = "appliance.local_ai.v1"
@@ -2033,7 +2033,7 @@ def main(verb: str, args=None) -> int:
                 "sbin", "local-ai-slot-apply", reply["ok"],
                 target=f"model-slot-{name}" if name in _seat_spec()["roles"] else "model-slot",
                 duration_ms=int((time.monotonic() - started) * 1000),
-                signal=receipt_signal(reply, "first_missing_signal", "none"),
+                signal=nullable_signal(reply.get("first_missing_signal", "none")),
             )
         except Exception:
             print("caduceus-deed-post-failed", file=sys.stderr)

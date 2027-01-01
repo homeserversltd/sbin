@@ -5,7 +5,7 @@ import re
 
 from agathodaimon import _deed, _envelope
 from agathodaimon.lib import harmonia_band
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _RUN_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _PREFIX = "agathodaimon-update-rollback-dismiss-"
@@ -46,7 +46,7 @@ def main(argv=None):
     except (OSError, ValueError, RecursionError):
         return _emit(run_id, _STOP_RAISED)
 
-    signal = receipt_signal(receipt)
+    signal = nullable_signal(receipt.get("first_missing_signal"))
     if returncode != 0 or receipt.get("ok") is False:
         if not isinstance(signal, str) or not signal.strip() or signal == "none":
             signal = _STOP_RAISED

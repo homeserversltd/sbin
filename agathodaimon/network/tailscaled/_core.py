@@ -34,7 +34,7 @@ from agathodaimon._nidus.run import popen as nidus_popen
 from agathodaimon._nidus.write import WriteError, atomic_replace
 from agathodaimon._nidus.write import write as write_transaction
 from agathodaimon.carapace import normalize_profile
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 NOUN = "tailscale"
 TAILSCALE = "/usr/bin/tailscale"
@@ -1188,7 +1188,7 @@ def _tailnet(name: str, dry_run: bool = False) -> dict[str, Any]:
             if isinstance(certificate, dict):
                 attempted.extend(item for item in certificate.get("writtenPaths", []) if isinstance(item, str))
             if not isinstance(certificate, dict) or certificate.get("ok") is not True:
-                signal_name = receipt_signal(certificate) if isinstance(certificate, dict) else None
+                signal_name = nullable_signal(certificate.get("first_missing_signal")) if isinstance(certificate, dict) else None
                 raise Refused(signal_name if isinstance(signal_name, str) and signal_name != "none" else "tailscale-tailnet-certificate-refresh-failed")
             changed_files.extend(item for item in certificate.get("writtenPaths", []) if isinstance(item, str))
         stage = "hestia-leaves"

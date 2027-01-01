@@ -18,7 +18,7 @@ from agathodaimon.storage.backup.mirror.pull import index as pull
 from agathodaimon.storage.nas import deed, runtime
 from agathodaimon.storage.nas.setup import _setup
 from agathodaimon.storage.nas.setup.prefire import index as prefire
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 REQUEST_ROUTE = "/api/v1/storage/backup-box-pairing/add-a-pending-member-for-a-lan-box-that-requests-pairing"
 STATUS_ROUTE = "/api/v1/storage/backup-box-pairing/status-one-pair-member-named-by-mac-and-credential-in-the-payload"
@@ -311,7 +311,7 @@ def stamp(device, flash, intent_id, observed, identity):
                 started = time.monotonic()
                 rescued = _setup.rollback(rescue)
                 deed.finish("nas-setup", "nas-backup", rescued, started, request=intent_id)
-            return refusal(receipt_signal(result), name)
+            return refusal(nullable_signal(result.get("first_missing_signal")), name)
     return None
 
 
@@ -382,7 +382,7 @@ def admit(envelope):
                     or (attach.get("shareStep") or {}).get("written") is True):
                 deed.finish("nas-attach", "nas-backup", attach, started, request=envelope.intent_id)
             if attach.get("ok") is not True:
-                result = refusal(receipt_signal(attach) or "nas-attach-failed", "attach")
+                result = refusal(nullable_signal(attach.get("first_missing_signal")) or "nas-attach-failed", "attach")
         result["flashed"] = flashed
         return result
     except DriveChoiceRequired as error:

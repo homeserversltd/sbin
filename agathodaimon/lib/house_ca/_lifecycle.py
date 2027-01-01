@@ -29,7 +29,7 @@ from agathodaimon.lib.house_ca._nginx import (
     apply_nginx,
 )
 from agathodaimon.lib.house_ca._trust import _browser_bridge, _trust_store_layout
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_member, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _cert_dir_leaves(directory: Path) -> dict[str, tuple[list[str], list[str]]]:
@@ -213,7 +213,7 @@ def constituent_lock(portal: str, lan_ip: str, aliases: Sequence[str] = (), *, d
                 break
             names_bound.append(name)
     return _receipt(
-        "constituent_lock", changed=any(receipt_member(row, "mutation_performed", False) for row in results),
+        "constituent_lock", changed=any(row.get("mutation_performed", False) for row in results),
         dry_run=dry_run, portal=portal, aliases=names[1:], lan_ip=ip,
         dns_target="home.arpa", dns_names=dns_names,
         names_bound=names_bound, dns_aliases=results,
@@ -275,17 +275,17 @@ def portal_admit(portal: str, lan_ip: str, upstream: str | None, aliases: Sequen
         locked = constituent_lock(portal, lan_ip, aliases, dry_run=dry_run)
         children.append(locked)
         if not locked.get("ok"):
-            raise RuntimeError(receipt_signal(locked) or "agathodaimon-portal-child-failed")
+            raise RuntimeError(nullable_signal(locked.get("first_missing_signal")) or "agathodaimon-portal-child-failed")
         failed = "issue_leaf"
         leaf = issue_leaf(portal, [*aliases, *([tailnet_name] if tailnet_name else [])], [lan_ip], dry_run=dry_run, exact=True)
         children.append(leaf)
         if not leaf.get("ok"):
-            raise RuntimeError(receipt_signal(leaf) or "agathodaimon-portal-child-failed")
+            raise RuntimeError(nullable_signal(leaf.get("first_missing_signal")) or "agathodaimon-portal-child-failed")
         failed = "apply_nginx"
         applied = apply_nginx(portal, row.get("upstream"), str(cert_dir() / f"{portal}.pem"), str(cert_dir() / f"{portal}.key.pem"), aliases, tailnet_port=row.get("tailnet_port"), locations=row.get("locations"), dry_run=dry_run, max_body_size=row["max_body_size"], read_timeout=row["read_timeout"], row=row)
         children.append(applied)
         if not applied.get("ok"):
-            raise RuntimeError(receipt_signal(applied) or "agathodaimon-portal-child-failed")
+            raise RuntimeError(nullable_signal(applied.get("first_missing_signal")) or "agathodaimon-portal-child-failed")
         failed = "state_commit"
         row.update({"fqdn": portal, "aliases": applied["aliases"], "lan_ip": lan_ip})
         if row.get("upstream") is None:

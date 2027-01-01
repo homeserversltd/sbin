@@ -15,7 +15,7 @@ from pathlib import Path
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.settings import _programs, _shared
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 DOMAINS = (("desktop-entry-database", False), ("kde-kservice", True), ("wofi-drun", True))
@@ -25,7 +25,7 @@ def _refresh():
     cache = import_module("agathodaimon.settings.default-apps._cache")
     answer = cache.refresh(_shared.OWNER_USER, DOMAINS, home=_shared.home())
     if not answer.get("ok"):
-        raise ValueError(receipt_signal(answer) or "desktop-cache-failed")
+        raise ValueError(nullable_signal(answer.get("first_missing_signal")) or "desktop-cache-failed")
 
 
 def _launcher_path(directory, slug, name, command):

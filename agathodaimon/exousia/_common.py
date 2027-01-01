@@ -6,7 +6,7 @@ from pathlib import Path
 
 from agathodaimon._envelope import EnvelopeError, attach, read, redact_text
 from agathodaimon._nidus.run import run as nidus_run
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 class MalformedInput(ValueError):
@@ -110,7 +110,7 @@ def invoke_library(verb, value):
 
 
 def _unprovisioned(result):
-    signal = receipt_signal(result)
+    signal = nullable_signal(result.get("first_missing_signal"))
     if result.get("ok") is False and isinstance(signal, str) and signal:
         raise ExousiaUnprovisioned(signal)
 

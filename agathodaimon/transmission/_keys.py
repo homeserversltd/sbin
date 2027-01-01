@@ -12,7 +12,7 @@ from agathodaimon import _envelope
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.lib.keyman_export.index import _mount_rows
 from agathodaimon.transmission import runtime as rt
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 _KEY_DIRECTORY = "/vault/.keys"
@@ -414,7 +414,7 @@ def _restart_native_if_active(receipt: dict[str, Any], unit_state: str,
             "provider": provider,
             "ok": status.get("ok") is True,
             "on": status.get("on") is True,
-            "first_missing_signal": receipt_signal(status),
+            "first_missing_signal": nullable_signal(status.get("first_missing_signal")),
             "conditions": status.get("conditions"),
         }
         receipt["onness"] = onness

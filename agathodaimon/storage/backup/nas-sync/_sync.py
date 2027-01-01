@@ -8,7 +8,7 @@ from agathodaimon.storage.backup._nas_sync_guard import (
     mount_info, names_device, parse_rsync_stats, partlabel, run, shrink_reasons, tokens,
 )
 from agathodaimon.storage.nas import deed
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 RSYNC="/usr/bin/rsync"
 SOURCE=Path("/mnt/nas"); MAX_INPUT=65536
@@ -93,7 +93,7 @@ def read_envelope():
  except (ValueError,RecursionError) as e:
   raise Refusal("agathodaimon-nas-request-invalid") from e
 def record_deed(v,started):
- reason=receipt_signal(v)
+ reason=nullable_signal(v.get("first_missing_signal"))
  signal=reason.split(":",1)[0] if isinstance(reason,str) else None if v.get("ok") is True else "nas-operation-failed"
  safe_receipt={"ok":v.get("ok") is True,"outcome":v.get("outcome"),"first_missing_signal":nullable_signal(signal)}
  stats=v.get("rsyncStats")

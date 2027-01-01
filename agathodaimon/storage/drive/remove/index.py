@@ -10,7 +10,7 @@ from typing import Any, NoReturn, Sequence
 from _envelope import attach as attach_envelope, read as read_envelope
 from agathodaimon.storage.drive import _drive, _opened, _resolve, _shares, deed
 from agathodaimon.storage.nas import runtime
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_member, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def _receipt(device):
@@ -47,7 +47,7 @@ def _observe(receipt, node, target):
 def _merge_share(receipt, reply):
     if isinstance(reply, dict):
         receipt["changed"] = receipt["changed"] or reply.get("changed") is True
-        receipt["mutation_performed"] = receipt["mutation_performed"] or receipt_member(reply, "mutation_performed") is True
+        receipt["mutation_performed"] = receipt["mutation_performed"] or reply.get("mutation_performed") is True
         receipt["pruned"] = reply.get("pruned", [])
 
 
@@ -65,7 +65,7 @@ def _restore(receipt, target):
         receipt["sharesRestored"] = confirmed
         receipt["shareRestoreIncluded"] = included
         if not confirmed:
-            signal = receipt_signal(reply) if isinstance(reply, dict) else None
+            signal = nullable_signal(reply.get("first_missing_signal")) if isinstance(reply, dict) else None
             receipt["rollbackSignal"] = signal if signal and signal != "none" else "agathodaimon-drive-share-restore-unconfirmed"
     except Exception:
         receipt["sharesRestored"] = False
@@ -182,7 +182,7 @@ def _act_body(device, dry_run, receipt, context):
     reply = _shares.rebuild(exclude_mountpoints=(target,), force_reload=True) if mount is not None else _shares.rebuild(exclude_mountpoints=())
     _merge_share(receipt, reply)
     if not isinstance(reply, dict) or reply.get("ok") is not True:
-        signal = receipt_signal(reply) if isinstance(reply, dict) else None
+        signal = nullable_signal(reply.get("first_missing_signal")) if isinstance(reply, dict) else None
         receipt["sharesSignal"] = signal
         if isinstance(signal, str) and signal.endswith("command-group-unreaped"):
             receipt["mutationUnknown"] = True

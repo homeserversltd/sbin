@@ -14,7 +14,7 @@ from agathodaimon.carapace import normalize_profile
 from . import _common, notifications
 from ._attendance import GATE, PIN_REFUSALS
 from ._backup_pair import choose_drive
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PLUG = (None if notifications._profile() == "homeserver" else
         {"id": "backups", "title": "Backups", "icon": "drive-harddisk-symbolic", "order": 47, "parent": None})
@@ -438,7 +438,7 @@ def _record_time(entry: Any, allowed: tuple[str, ...]) -> str | None:
 
 def _record_rows(receipt: dict[str, Any]) -> list[tuple[str, str]] | None:
     if (not isinstance(receipt, dict) or not _backup_receipt_ok(receipt, LAST_COPY_DOOR)
-            or receipt_signal(receipt) is not None):
+            or nullable_signal(receipt.get("first_missing_signal")) is not None):
         return None
     try:
         copied_at = _record_time(receipt["lastCopy"], ("ok",))

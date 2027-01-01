@@ -20,7 +20,7 @@ from agathodaimon._nidus.refusal import Refusal
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon.lib.reload.index import reload_services
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 # Managed drop-in lineage carried from sbin 0851389; direct-file lineage remains above.
 class DnsError(Refusal):
@@ -78,7 +78,7 @@ class DnsManager:
         receipt = reload_services([self.SERVICE], command_runner=self._command_runner)
         step = receipt["services"][0]
         if not receipt["ok"]:
-            raise DnsError(receipt_signal(receipt) or "unbound-reload-failed")
+            raise DnsError(nullable_signal(receipt.get("first_missing_signal")) or "unbound-reload-failed")
         return step
 
     @staticmethod

@@ -7,7 +7,7 @@ import time
 from _envelope import EnvelopeError, attach, read
 from agathodaimon import _deed
 from agathodaimon.storage.drive import _shares
-from agathodaimon._nidus.receipt_fields import receipt_member, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 def main(argv=None):
@@ -19,8 +19,8 @@ def main(argv=None):
         receipt = _shares.rebuild()
     except (EnvelopeError, ValueError, UnicodeError):
         receipt = {"ok": False, "first_missing_signal": "agathodaimon-drive-shares-request-invalid", "failedStep": "request", "changed": False, "mutation_performed": False, "reloaded": False, "file": _shares.FILE, "includedBySmbConf": False, "shares": [], "pruned": [], "steps": []}
-    if receipt_member(receipt, "mutation_performed") or not receipt.get("ok"):
-        _deed.send("sbin", "drive-shares-rebuild", bool(receipt.get("ok")), target="drive-shares", duration_ms=int((time.monotonic() - started) * 1000), signal=receipt_signal(receipt, "first_missing_signal", "operation-failed"))
+    if receipt.get("mutation_performed") or not receipt.get("ok"):
+        _deed.send("sbin", "drive-shares-rebuild", bool(receipt.get("ok")), target="drive-shares", duration_ms=int((time.monotonic() - started) * 1000), signal=nullable_signal(receipt.get("first_missing_signal", "operation-failed")))
     if request is not None:
         receipt = attach(receipt, request)
     print(json.dumps(receipt, separators=(",", ":")))

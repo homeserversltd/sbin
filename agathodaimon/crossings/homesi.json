@@ -186,7 +186,6 @@
     "unit/start",
     "unit/status",
     "unit/stop",
-    "update/module-mode",
     "update/module-mode/read",
     "update/module-mode/set",
     "update/module-toggle",

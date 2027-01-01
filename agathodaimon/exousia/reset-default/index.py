@@ -6,7 +6,7 @@ import sys
 
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon.exousia._common import invoke_library
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _SIGNAL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 
@@ -52,7 +52,7 @@ def _main(argv=None):
         return 1
 
     if value.get("ok") is False:
-        signal = receipt_signal(value)
+        signal = nullable_signal(value.get("first_missing_signal"))
         if not isinstance(signal, str) or _SIGNAL.fullmatch(signal) is None:
             signal = "exousia-reset-refused"
         result = {"ok": False, "first_missing_signal": nullable_signal(signal)}

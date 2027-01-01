@@ -7,7 +7,7 @@ from typing import Any
 from agathodaimon._envelope import EnvelopeError, attach, read
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.settings.samba import _acts as samba
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 SWITCH_UNITS = (*samba.UNITS, ("wsdd2", "wsdd2.service"))
 
@@ -52,7 +52,7 @@ def _apply(enabled: bool) -> dict[str, Any]:
     status = samba.status()
     readback = status["readback"]
     if not status["ok"]:
-        signals.append(receipt_signal(status) or "agathodaimon-settings-samba-status-failed")
+        signals.append(nullable_signal(status.get("first_missing_signal")) or "agathodaimon-settings-samba-status-failed")
     else:
         smbd = readback["services"]["smbd"]
         # The status booleans alone can read false for a transition or runtime enablement.

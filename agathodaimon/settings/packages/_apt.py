@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ._spine import evaluate_plan, validate_package
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _ACTIONS = frozenset({"install", "remove", "purge", "autoremove", "repair"})
 _SUMMARY = re.compile(
@@ -309,7 +309,7 @@ def _call_python_apt(action: str, packages: list[str],
         return {"ok": False, "first_missing_signal": "apt-helper-output-unclassifiable"}
     if not isinstance(value, dict):
         return {"ok": False, "first_missing_signal": "apt-helper-output-unclassifiable"}
-    if result.returncode != 0 and receipt_signal(value) != "apt-not-available":
+    if result.returncode != 0 and nullable_signal(value.get("first_missing_signal")) != "apt-not-available":
         return {"ok": False, "first_missing_signal": "apt-helper-failed"}
     return value
 
@@ -676,7 +676,7 @@ def simulate(action: Any, packages: Any, install_recommends: Any = True) -> dict
     if shutil.which("apt-get") is None:
         return _result(action, ok=False, signal="apt-not-available", reason="APT is unavailable.")
     helper = None if action == "repair" else _call_python_apt(action, names, install_recommends)
-    if helper is None or receipt_signal(helper) == "apt-not-available":
+    if helper is None or nullable_signal(helper.get("first_missing_signal")) == "apt-not-available":
         fallback = _fallback_plan(action, names, install_recommends)
         if fallback is None:
             signal = "apt-not-available" if shutil.which("apt-get") is None else "apt-fallback-unavailable-or-unclassifiable"
@@ -684,7 +684,7 @@ def simulate(action: Any, packages: Any, install_recommends: Any = True) -> dict
         plan, dpkg_meta = fallback
     else:
         if helper.get("ok") is not True:
-            signal = receipt_signal(helper)
+            signal = nullable_signal(helper.get("first_missing_signal"))
             if not isinstance(signal, str) or not signal:
                 signal = "apt-helper-failed"
             return _result(action, ok=False, blocked=True, reason=signal, signal=signal)

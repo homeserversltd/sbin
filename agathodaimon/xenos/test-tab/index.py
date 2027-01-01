@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 from agathodaimon._envelope import EnvelopeError, attach, read_fields
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PROOF = Path(__file__).resolve().is_relative_to(Path('/var/lib/work'))
 GITHUB_REPO = 'https://github.com/homeserversltd/xenia-hello-world-example'
@@ -126,7 +126,7 @@ def wait(url, signal, deadline):
 def message(raw):
     try:
         value = decode(raw)
-        text = value.get('message') or receipt_signal(value) or value.get('signal')
+        text = value.get('message') or nullable_signal(value.get("first_missing_signal")) or value.get('signal')
         if isinstance(text, str):
             return re.sub(r'[^A-Za-z0-9._:-]', '-', text)[:160] or 'refused'
     except (ValueError, UnicodeError):

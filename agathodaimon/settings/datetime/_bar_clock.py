@@ -12,7 +12,7 @@ from pathlib import Path
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon._nidus.write import WriteError, write
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 FORMATS = {
     "24h": ("{:%H:%M} \uf017 ", "{:%A, %B %d, %Y (%R)} "),
@@ -226,7 +226,7 @@ def set_format(home: Path, name: str) -> dict:
     if not isinstance(result, dict):
         raise ValueError("datetime-bar-clock-write-failed")
     if child.returncode != 0 or result.get("ok") is not True:
-        raise ValueError(receipt_signal(result, "first_missing_signal", "datetime-bar-clock-write-failed"))
+        raise ValueError(nullable_signal(result.get("first_missing_signal", "datetime-bar-clock-write-failed")))
     return result
 
 

@@ -12,7 +12,7 @@ from typing import Any, Mapping, Sequence
 from agathodaimon import _load_trace
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon._seat import STAFF_KERNEL as _FROZEN_KERNEL, read_intent_seat
-from agathodaimon._nidus.receipt_fields import receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 SCHEMA = "caduceus.staff.v1"
 SECRET_FIELD_INVALID = "agathodaimon-envelope-secret-field-invalid"
 _PIN_FIELDS = ("pin", "oldPin", "newPin")
@@ -430,7 +430,7 @@ def read(
 
 
 def _outcome(receipt: Mapping[str, Any]) -> str:
-    first_missing_signal = receipt_signal(receipt)
+    first_missing_signal = nullable_signal(receipt.get("first_missing_signal"))
     return "failed" if receipt.get("ok") is False or receipt.get("verified") is False or first_missing_signal is not None else "ok"
 
 

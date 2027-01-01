@@ -13,7 +13,7 @@ from agathodaimon._deed import send
 from agathodaimon._nidus.run import popen as nidus_popen
 from .common import BACKEND, MAX_OUTPUT, PREFIX, _collect_secret_values, _scrub
 from .custody import call
-from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_member, receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _MAX_SERVICE_NAME = 238
 _MAX_FIELD_VALUE = 511
@@ -231,7 +231,7 @@ def _receipt_output(output: bytearray) -> bool:
     if not isinstance(value, dict):
         return False
     stop = value.get("stop")
-    signal = receipt_member(value, "first_missing_signal", _MISSING_RECEIPT_SIGNAL)
+    signal = value.get("first_missing_signal", _MISSING_RECEIPT_SIGNAL)
     if not (isinstance(stop, dict) and stop.get("noun") == "keyman"
             and stop.get("verb") == "newkey"
             and isinstance(value.get("ok"), bool)
@@ -633,11 +633,11 @@ _NEWKEY_SIGNALS = frozenset({
 
 
 def _write_outcome(receipt, returncode=None):
-    mutation = receipt_member(receipt, "mutation_performed")
+    mutation = receipt.get("mutation_performed")
     ok = receipt.get("ok") is True and mutation is True and returncode in (None, 0)
     if ok:
         return KeyWrite(True, "none", True)
-    signal_name = receipt_signal(receipt)
+    signal_name = nullable_signal(receipt.get("first_missing_signal"))
     if not isinstance(signal_name, str) or signal_name not in _NEWKEY_SIGNALS:
         signal_name = "keyman-newkey-staff-failed"
     return KeyWrite(False, signal_name, mutation if isinstance(mutation, bool) else None)

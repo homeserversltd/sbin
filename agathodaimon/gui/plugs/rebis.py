@@ -9,7 +9,6 @@ from agathodaimon.carapace import normalize_profile
 
 from . import _common
 from ._attendance import ATTENDANCE_REFUSALS, GATE
-from agathodaimon._nidus.receipt_fields import receipt_member
 
 
 def _is_hometv():
@@ -187,7 +186,7 @@ def build_widget():
         if ok and show_posture(_final_receipt(reply)):
             return
         signal = _common._refusal_signal(reply)
-        if receipt_member(reply, "mutation_performed") is False:
+        if reply.get("mutation_performed") is False:
             show_posture(_final_receipt(reply))
         elif signal not in ATTENDANCE_REFUSALS:
             clear_posture()
@@ -255,7 +254,7 @@ def build_widget():
             observed = show_tailscale(reply)
             if ok and observed:
                 return
-            if not observed and receipt_member(reply, "mutation_performed") is not False:
+            if not observed and reply.get("mutation_performed") is not False:
                 show_connection(None, "Unknown — tap Refresh")
             alert(heading, _common._refusal_signal(reply),
                   "Tailscale did not confirm the action. Tap Refresh to see the current connection.")

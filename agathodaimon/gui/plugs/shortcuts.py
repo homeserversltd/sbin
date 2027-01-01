@@ -12,7 +12,7 @@ from agathodaimon.lib.sway_bindings import (
 )
 
 from ._common import _DOOR_LIST, _page, _group, _settings_request, _receipt_ok
-from agathodaimon._nidus.receipt_fields import receipt_signal
+from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PLUG = {"id": "shortcuts", "title": "Shortcuts", "icon": "preferences-desktop-keyboard-shortcuts-symbolic", "order": 70, "parent": None}
 
@@ -347,7 +347,7 @@ def build_widget():
             show_binding(row, caps, members)
             show_status(status_label, "Reset to default" if to_keys is None else "Saved")
         else:
-            signal = receipt_signal(receipt)
+            signal = nullable_signal(receipt.get("first_missing_signal"))
             if isinstance(signal, str) and signal.startswith("shortcuts-key-taken:"):
                 message = "Already used by " + signal.split(":", 1)[1]
             else:
