@@ -15,7 +15,7 @@ from agathodaimon.lib.gtk_plug_registry import (
     PLUGS_DIR, PLUG_KEYS, Plug, discover_plugs, load_plug_asset, ordered_plugs,
 )
 from agathodaimon.gui.plugs._attendance import GATE
-from agathodaimon.gui.plugs._common_widgets import _children_of_type, resolve_icon_name
+from agathodaimon.gui.plugs._common_widgets import _children_of_type, install_top_toast_overlay, resolve_icon_name
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
 NOTIFICATIONS_PLUG = "notifications"
@@ -412,6 +412,8 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 "windowcontrols > button.close {"
                 " background-color: @destructive_bg_color; color: @destructive_fg_color; }"
                 """
+                .settings-save-toast { border-radius: 999px; padding: 6px 16px; font-weight: 600;
+                    background-color: @osd_bg_color; color: @osd_fg_color; }
                 .keybind-cap { padding: 3px 2px; min-height: 52px; min-width: 0;
                     border: 2px solid @borders; border-radius: 8px; box-shadow: none; }
                 .keybind-key-name { font-weight: bold; font-size: 17px; }
@@ -645,7 +647,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 self.window.set_default_size(760, 780)
                 header = Adw.HeaderBar(decoration_layout=":close", show_end_title_buttons=True)
                 _pack_header_buttons(header, widget)
-                self.set_settings_content(_toolbar(Adw, header, page), warning)
+                self.set_settings_content(_toolbar(Adw, header, install_top_toast_overlay(Gtk, GLib, page)), warning)
                 content = {"root": page}
                 _install_page_keyboard(self.window, Gtk, Gdk, Adw, lambda: content["root"])
                 return
@@ -717,7 +719,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                     content_bar = Adw.HeaderBar(show_start_title_buttons=False, decoration_layout=":close")
                     content_bar.set_title_widget(Gtk.Box())
                     _pack_header_buttons(content_bar, widget)
-                    content_view = _toolbar(Adw, content_bar, page)
+                    content_view = _toolbar(Adw, content_bar, install_top_toast_overlay(Gtk, GLib, page))
                     pages[plug.ident] = Adw.NavigationPage.new(content_view, plug.title), page
                 nav_page, page = pages[plug.ident]
                 previous = split.get_content()

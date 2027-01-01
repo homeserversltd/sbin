@@ -11,6 +11,7 @@ from agathodaimon.lib.sway_bindings import (
 )
 
 from ._common import _DOOR_LIST, _background, _page, _group, _settings_request, _receipt_ok
+from ._common_widgets import show_saved_toast
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PLUG = {"id": "shortcuts", "title": "Shortcuts", "icon": "preferences-desktop-keyboard-shortcuts-symbolic", "order": 70, "parent": None}
@@ -156,7 +157,8 @@ def build_widget():
                 chord.append(Gtk.Label(label=part, css_classes=["keycap"]))
             caps.append(chord)
 
-    def show_status(label, text):
+    def show_status(label, message, signal=""):
+        text = f"{message}\n{signal}" if signal else message
         label.set_text(text)
         label.set_tooltip_text(text)
         label.set_visible(bool(text))
@@ -188,8 +190,9 @@ def build_widget():
             caps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER,
                            margin_top=6, margin_bottom=6)
             status_label = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                                     lines=2, max_width_chars=18, ellipsize=Pango.EllipsizeMode.END,
+                                     max_width_chars=18, selectable=True,
                                      visible=False, css_classes=["caption"])
+            status_label.set_focusable(False)
             row.add_suffix(status_label)
             row.add_suffix(caps)
             show_binding(row, caps, members)
@@ -325,7 +328,7 @@ def build_widget():
                             original = ""
                         selected_activity["busy"] = True
                         writes_pending += 1
-                        show_status(selected_status, "Saving…")
+                        show_status(selected_status, "")
                         _background(GLib,
                             lambda: _settings_request(settings_set_path, {"from": original, "to": to_keys}),
                             lambda receipt, error: finish_change(selected_members, selected, selected_row,
@@ -366,7 +369,8 @@ def build_widget():
             binding["keys"] = current_keys
             binding["overridden"] = current_keys != default_keys
             show_binding(row, caps, members)
-            show_status(status_label, "Reset to default" if to_keys is None else "Saved")
+            show_status(status_label, "")
+            show_saved_toast(page, "Reset to default" if to_keys is None else "Saved")
         else:
             signal = nullable_signal(receipt.get("first_missing_signal"))
             if isinstance(signal, str) and signal.startswith("shortcuts-key-taken:"):
@@ -383,7 +387,7 @@ def build_widget():
                     "sway-reload-failed": "Sway could not apply the shortcut",
                     "sway-session-unavailable": "Sway is not available",
                 }.get(signal, "Change refused")
-            show_status(status_label, message)
+            show_status(status_label, message, signal)
         activity["busy"] = False
         writes_pending -= 1
         if not writes_pending and refresh_queued:

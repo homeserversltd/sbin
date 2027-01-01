@@ -18,6 +18,72 @@ _ICON_FALLBACKS = {
 }
 
 
+def install_top_toast_overlay(Gtk: Any, GLib: Any, child: Any) -> Any:
+    """Float save feedback on a page without measuring or picking it."""
+    overlay = Gtk.Overlay(child=child)
+    pill = Gtk.Label(css_classes=["osd", "settings-save-toast"],
+                     can_focus=False, focusable=False, can_target=False)
+    revealer = Gtk.Revealer(child=pill, transition_type=Gtk.RevealerTransitionType.CROSSFADE,
+                            halign=Gtk.Align.CENTER, valign=Gtk.Align.START, margin_top=10,
+                            can_focus=False, focusable=False, can_target=False)
+    overlay.add_overlay(revealer)
+    overlay.set_measure_overlay(revealer, False)
+    source = 0
+    generation = 0
+
+    def clear(_widget):
+        nonlocal source, generation
+        generation += 1
+        if source:
+            GLib.source_remove(source)
+            source = 0
+        revealer.set_reveal_child(False)
+
+    def show(message, timeout_ms=2400):
+        nonlocal source, generation
+        if source:
+            GLib.source_remove(source)
+        generation += 1
+        current = generation
+        pill.set_label(message)
+        revealer.set_reveal_child(True)
+
+        def dismiss():
+            nonlocal source
+            if generation == current:
+                source = 0
+                revealer.set_reveal_child(False)
+            return GLib.SOURCE_REMOVE
+
+        source = GLib.timeout_add(timeout_ms, dismiss)
+
+    overlay._show_top_toast = show
+    overlay.connect("unmap", clear)
+    overlay.connect("unrealize", clear)
+    overlay.connect("destroy", clear)
+    return overlay
+
+
+def show_saved_toast(widget: Any, message: str = "Saved") -> None:
+    """Prefer the shell's save overlay over any nested Adwaita overlay."""
+    ancestor = widget
+    while ancestor is not None:
+        show = getattr(ancestor, "_show_top_toast", None)
+        if show is not None:
+            show(message)
+            return
+        ancestor = ancestor.get_parent()
+    if widget is None or widget.get_parent() is None:
+        return
+    try:
+        from gi.repository import Adw
+    except ImportError:
+        return
+    fallback = widget.get_ancestor(Adw.ToastOverlay)
+    if fallback is not None:
+        fallback.add_toast(Adw.Toast(title=message, timeout=2))
+
+
 def resolve_icon_name(display: Any, icon_name: str) -> str:
     """Prefer the requested symbolic icon, then the theme's closest alternatives."""
     from gi.repository import Gtk

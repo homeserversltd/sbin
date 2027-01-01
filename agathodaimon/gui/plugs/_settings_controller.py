@@ -61,7 +61,6 @@ class SettingsWidgetController(SettingsControls, SettingsPresentation, SettingsI
         self.advanced_expander = self.Adw.ExpanderRow(title=self.GLib.markup_escape_text(advanced_title),
                                            subtitle=self.GLib.markup_escape_text(advanced_subtitle),
                                            expanded=False) if self.advanced_fields else None
-        self.status_generation: dict[str, int] = {}
         self.getters: dict[str, Any] = {}
         self.setters: dict[str, Any] = {}
         self.static_signals: dict[str, str] = {}

@@ -8,6 +8,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 from functools import partial
 from dataclasses import dataclass, field
+from ._common_widgets import show_saved_toast
 from ._date_time_clock import (
     _STANDING,
     _TIME_SET,
@@ -31,7 +32,7 @@ class DateTimeViewState:
     offered: dict[str, dict[str, str]] = field(default_factory=dict)
     readonly: dict[str, str] = field(default_factory=dict)
     locked: dict[str, str] = field(default_factory=dict)
-    outcomes: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
+    outcomes: dict[str, tuple[str, str]] = field(default_factory=dict)
     editable: set[str] = field(default_factory=set)
     zone: ZoneInfo | None = None
     zone_entries: tuple[tuple[str, str], ...] = ()
@@ -91,11 +92,6 @@ class DateTimeController(DateTimeView,):
         self.read_status.set_title("Couldn't read date and time settings.")
         if not self.state.available:
             self.state.offered, self.state.readonly = {}, {}
-            # A minute retry can fail while a save's failure is still being
-            # read. Keep its timer, but don't show old successes as current.
-            for field, notice in tuple(self.state.outcomes.items()):
-                if notice[2]:
-                    del self.state.outcomes[field]
             return
         options = reply.get("options")
         self.state.offered = {field: _choices(options, field) for field in ("timezone", "time_format")} if isinstance(options, dict) else {}
@@ -145,10 +141,14 @@ class DateTimeController(DateTimeView,):
         return self.GLib.SOURCE_REMOVE
 
     def outcome(self, field, message, signal="", saved=False):
-        notice = (message, signal, saved)
+        if saved:
+            self.state.outcomes.pop(field, None)
+            show_saved_toast(self.page, message)
+            return
+        notice = (message, signal)
         self.state.outcomes[field] = notice
 
-        self.GLib.timeout_add(3000 if saved else 8000, partial(self.dismiss_outcome, field, notice))
+        self.GLib.timeout_add(8000, partial(self.dismiss_outcome, field, notice))
 
     def dismiss_outcome(self, field, notice):
         if self.state.outcomes.get(field) is notice:

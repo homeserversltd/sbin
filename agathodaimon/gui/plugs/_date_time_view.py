@@ -286,9 +286,7 @@ class DateTimeView:
             enabled = field in self.state.editable
             signal = blocked.get(field, "") if self.state.available else ""
             message = _REFUSALS.get(signal, "This setting can't be changed on this device.") if signal else ""
-            message, signal, _saved = self.state.outcomes.get(field, (message, signal, False))
-            if busy_field == field:
-                message, signal = "Saving…", ""
+            message, signal = self.state.outcomes.get(field, (message, signal))
             if field == "local_time":
                 visible = manual_time or (busy_field == field and not self.state.last_read)
                 if not visible and self.has_focus(focus, self.manual):
@@ -313,8 +311,7 @@ class DateTimeView:
             if visible:
                 visible_rows[field] = row
             if field in visible_rows:
-                hide_sync = field == "ntp_enabled" and busy_field == field
-                shown_text = resting.get(field, "") if self.state.available and not hide_sync else ""
+                shown_text = resting.get(field, "") if self.state.available else ""
                 self.paint_subtitle(visible_rows[field], shown_text, message, signal)
 
         if focused_field is not None:

@@ -170,7 +170,7 @@ class SettingsIO:
         if field in self.pending and field not in self.lost_replies:
             self.reveal_row(field)
             self.set_control_sensitive(field, True)
-            self.show_status(field, "Saving…")
+            self.show_status(field)
             return
         slider = self.sliders.get(field)
         readonly_signal = self.readonly_signals.get(field)
@@ -450,11 +450,10 @@ class SettingsIO:
         if field in self.pending or field in self.readonly_signals or field in self.static_signals:
             return
         previous = self.state.values.get(field)
-        self.status_generation[field] += 1
         self.state.status.pop(field, None)
         self.pending[field] = value
         self.lock_editing(field, True)
-        self.show_status(field, "Saving…")
+        self.show_status(field)
         self.start_mutation(field, value, previous, add_request)
 
     def open_more(self, field: str) -> None:

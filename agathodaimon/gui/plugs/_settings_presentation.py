@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 from ._common_values import _SWAY_ONLY_REASON, _SWAY_ONLY_SIGNALS
-from ._common_widgets import _children_of_type, _focus, _inside
+from ._common_widgets import _children_of_type, _focus, _inside, show_saved_toast
 
 
 class SettingsPresentation:
@@ -105,13 +105,7 @@ class SettingsPresentation:
                         return True
         return False
 
-    def clear_saved(self, field: str, generation: int) -> bool:
-        if self.status_generation.get(field) == generation and self.state.status.get(field) == "Saved":
-            self.state.status.pop(field, None)
-            self.show_status(field)
-        return False
-
     def show_saved(self, field: str) -> None:
-        self.state.status[field] = "Saved"
-        self.show_status(field, "Saved")
-        self.GLib.timeout_add_seconds(3, self.clear_saved, field, self.status_generation[field])
+        self.state.status.pop(field, None)
+        self.show_status(field)
+        show_saved_toast(self.page)

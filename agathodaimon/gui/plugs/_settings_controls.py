@@ -20,7 +20,6 @@ class SettingsControls:
     def build_row(self, spec):
         field = spec["field"]
         add_row = self.advanced_expander.add_row if field in self.advanced_fields else self.field_groups[field].add
-        self.status_generation[field] = 0
         self.absent_reasons[field] = spec.get("absent", "Can't be changed from Settings yet")
         kind = spec.get("kind", "entry")
         title = spec["title"]
@@ -284,7 +283,6 @@ class SettingsControls:
             if not slider.scale.is_sensitive():
                 return
             if self.status_rows[selected].get_visible():
-                self.status_generation[selected] += 1
                 self.state.status.pop(selected, None)
                 self.show_status(selected)
             self.rows[selected].set_subtitle("")
@@ -314,12 +312,10 @@ class SettingsControls:
                 if not math.isfinite(number):
                     raise ValueError("not finite")
             except (ValueError, OverflowError):
-                self.status_generation[selected] += 1
                 self.state.status[selected] = "Not saved"
                 self.show_status(selected, "Not saved", "not a number")
                 return
             value = int(number) if number.is_integer() else number
-        self.status_generation[selected] += 1
         self.state.status.pop(selected, None)
         row = self.rows[selected]
         if isinstance(row, self.Adw.ComboRow):
@@ -330,14 +326,13 @@ class SettingsControls:
                 row.grab_focus()
         self.pending[selected] = pick
         self.lock_editing(selected, True)
-        self.show_status(selected, "Saving…")
+        self.show_status(selected)
         self.start_mutation(selected, value, previous)
 
     def on_entry_changed(self, selected, _row: Any) -> None:
         if ((self.state.hydrated or selected in self.returned_fields)
                 and not self.state.hydrating and selected not in self.pending
                 and selected not in self.readonly_signals):
-            self.status_generation[selected] += 1
             self.state.status.pop(selected, None)
             self.show_status(selected)
 

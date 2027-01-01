@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from . import _common
+from ._common_widgets import show_saved_toast
 
 
 PLUG = {"id": "energy-power", "title": "Energy & Power", "icon": "battery-symbolic", "order": 97, "parent": None}
@@ -95,7 +96,7 @@ def build_widget():
         readonly_row = {"screen_off_seconds": screen_readonly, "sleep_seconds": sleep_readonly}.get(field)
         readonly_screen = readonly_row is not None and readonly_row.get_visible()
         row = readonly_row if readonly_screen else controls[field]
-        message, signal, _ = outcomes.get(field, (base_subtitles[row], "", None))
+        message, signal = outcomes.get(field, (base_subtitles[row], ""))
         alternate, alternate_value = unavailable[field]
         present = (field not in {"charge_limit", "lid_action"} or field in values) and (field != "power_profile" or profile_present)
         needs_alternate = bool(signal) and not readonly_screen and field not in editable and present
@@ -116,18 +117,13 @@ def build_widget():
         row.set_subtitle(message + "\n" + signal if signal else message)
         style_subtitle(row, len((message + "\n").encode()) if signal else None)
 
-    def show_outcome(field, message, signal="", *, temporary=False):
-        token = object()
-        outcomes[field] = (message, signal, token)
+    def show_outcome(field, message, signal=""):
+        outcomes[field] = (message, signal)
         paint_outcome(field)
-        if temporary:
-            def dismiss():
-                if outcomes.get(field, (None, None, None))[2] is token:
-                    del outcomes[field]
-                    paint_outcome(field)
-                return False
 
-            GLib.timeout_add(3000, dismiss)
+    def clear_outcome(field):
+        if outcomes.pop(field, None) is not None:
+            paint_outcome(field)
 
     def set_choices(field, entries, current, missing="Unavailable", *, extra_label=None):
         entries = list(entries)
@@ -244,7 +240,8 @@ def build_widget():
             elif field not in editable or values.get(field) != desired:
                 show_outcome(field, "The device didn't keep this change.", "settings-readback-mismatch")
             else:
-                show_outcome(field, "Saved", temporary=True)
+                clear_outcome(field)
+                show_saved_toast(page)
         return False
 
     def refresh(field=None, desired=None):
@@ -255,7 +252,7 @@ def build_widget():
         for control in controls.values():
             control.set_sensitive(False)
         if field is not None:
-            show_outcome(field, "Saving…")
+            clear_outcome(field)
 
         def work():
             patch_reply = {}
