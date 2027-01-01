@@ -452,8 +452,9 @@ def dispatch(intent: Any, *, policy_path: Path = DEFAULT_POLICY, nft_path: Path 
                 if any(item.get("way", "allowlist") == "allowlist" for item in candidate.values()):
                     global_zones = _global_local_zones(unbound_config_path, runner)
                 candidate_unbound = _render_unbound(candidate, global_zones)
+                candidate_nft = _nft_bytes(candidate, wan_if) if candidate else None
                 transaction = _apply_transaction(action, policy_path, nft_path, parents, policy_image, nft_image,
-                                                 bound, candidate_unbound, _nft_bytes(candidate, wan_if), candidate,
+                                                 bound, candidate_unbound, candidate_nft, candidate,
                                                  global_zones, wan_if, runner, removed_mac=mac)
                 enforcement = (_enforcement(mac, bound[mac], leases or {})
                                if not transaction["ok"] and transaction.get("rollback") == "restored" else None)

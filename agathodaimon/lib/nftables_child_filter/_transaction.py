@@ -40,6 +40,10 @@ from ._files import (
 )
 
 from agathodaimon._nidus.receipt_fields import nullable_signal
+
+_DELETE_TABLE = b"delete table inet caduceus_child_filter\n"
+
+
 def _live_table(runner: Callable[[list[str]], tuple[bool, str, str]]) -> tuple[bool, str]:
     ok, output, error = runner([str(NFT), "-j", "list", "table", "inet", "caduceus_child_filter"])
     if ok:
@@ -168,7 +172,7 @@ def _read_images(policy_path: Path, nft_path: Path, parents: dict[str, int],
 
 def _stage_and_check(policy_path: Path, nft_path: Path, policy_parent: int, nft_parent: int,
                      policy_source: FileImage, nft_source: FileImage, policy_candidate: bytes | None,
-                     nft_candidate: bytes, runner: Callable[[list[str]], tuple[bool, str, str]]) -> None:
+                     nft_candidate: bytes | None, runner: Callable[[list[str]], tuple[bool, str, str]]) -> None:
     candidate_unbound = policy_candidate if policy_candidate is not None else b""
     valid, error = _stage_validate(
         policy_path, policy_parent, candidate_unbound, policy_source,
@@ -176,32 +180,34 @@ def _stage_and_check(policy_path: Path, nft_path: Path, policy_parent: int, nft_
     )
     if not valid:
         raise FirewallRefused(error if error != "none" else "firewall-unbound-validator-refused")
-    valid, error = _stage_validate(
-        nft_path, nft_parent, nft_candidate, nft_source,
-        lambda staged: _validate_nft(staged, runner),
-    )
-    if not valid:
-        raise FirewallRefused(error if error != "none" else "firewall-nft-validator-refused")
+    if nft_candidate is not None:
+        valid, error = _stage_validate(
+            nft_path, nft_parent, nft_candidate, nft_source,
+            lambda staged: _validate_nft(staged, runner),
+        )
+        if not valid:
+            raise FirewallRefused(error if error != "none" else "firewall-nft-validator-refused")
 
 
 def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: dict[str, int],
                        policy_source: FileImage, nft_source: FileImage,
                        old_policies: dict[str, dict[str, Any]], policy_candidate: bytes | None,
-                       nft_candidate: bytes, new_policies: dict[str, dict[str, Any]],
+                       nft_candidate: bytes | None, new_policies: dict[str, dict[str, Any]],
                        global_zones: Sequence[str], wan_if: str,
                        runner: Callable[[list[str]], tuple[bool, str, str]],
                        removed_mac: str | None = None) -> dict[str, Any]:
     policy_parent, nft_parent = parents[str(policy_path.parent)], parents[str(nft_path.parent)]
     expected_table = _expected_live_table(nft_source)
     old_nft_state = _parse_nft(nft_source.data, wan_if) if nft_source.exists else NftState({}, ())
-    new_nft_state = _parse_nft(nft_candidate, wan_if)
+    want_nft = nft_candidate is not None
+    new_nft_state = _parse_nft(nft_candidate, wan_if) if nft_candidate is not None else NftState({}, ())
     _stage_and_check(policy_path, nft_path, policy_parent, nft_parent, policy_source, nft_source,
                      policy_candidate, nft_candidate, runner)
     want_policy = policy_candidate is not None
     policy_same = policy_source.exists == want_policy and (not want_policy or policy_source.data == policy_candidate)
-    nft_same = nft_source.exists and nft_source.data == nft_candidate
+    nft_same = nft_source.exists == want_nft and (not want_nft or nft_source.data == nft_candidate)
     if policy_same and nft_same:
-        _live_state(new_policies, new_nft_state.doh_resolvers, expected_table,
+        _live_state(new_policies, new_nft_state.doh_resolvers, want_nft,
                     global_zones, wan_if, runner)
         return {"ok": True, "changed": False, "revision": _revision(policy_source, nft_source),
                 "rollback": "not-needed", "rollbackFiles": []}
@@ -213,8 +219,7 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
         _prove_live_nft(old_nft_state, True, runner, wan_if)
     installed: list[tuple[Path, int, FileImage, FileImage]] = []
     policy_installed = False
-    nft_installed = False
-    live_changed = False
+    nft_apply_attempted = False
     reload_attempted = False
     try:
         if not policy_same:
@@ -231,20 +236,22 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
                 image = _install(nft_path, nft_parent, nft_candidate, nft_source)
             except FileInstallFailure as exc:
                 installed.append((nft_path, nft_parent, nft_source, exc.installed))
-                nft_installed = True
                 raise
             installed.append((nft_path, nft_parent, nft_source, image))
-            nft_installed = True
-        batch = ((b"delete table inet caduceus_child_filter\n" if initial_live_exists else b"")
-                 + nft_candidate)
-        staged_name = _create_temp(nft_path, nft_parent, batch, nft_source.metadata, nft_source.xattrs)
-        try:
-            ok, _output, error = runner([str(NFT), "-f", str(_temp_path(nft_path, staged_name))])
-        finally:
-            os.unlink(staged_name, dir_fd=nft_parent)
-        if not ok:
-            raise FirewallRefused(error if error != "none" else "firewall-nft-apply-refused")
-        live_changed = True
+        batch = (_DELETE_TABLE if initial_live_exists else b"") + (nft_candidate or b"")
+        if batch:
+            staged_name = _create_temp(nft_path, nft_parent, batch, nft_source.metadata, nft_source.xattrs)
+            try:
+                nft_apply_attempted = True
+                ok, _output, error = runner([str(NFT), "-f", str(_temp_path(nft_path, staged_name))])
+            finally:
+                os.unlink(staged_name, dir_fd=nft_parent)
+            if not ok:
+                # The native runner only classifies not-found on list, not on -f.
+                already_absent = (not want_nft and error in {"not-found", "firewall-command-refused"}
+                                  and not _live_table(runner)[0])
+                if not already_absent:
+                    raise FirewallRefused(error if error != "none" else "firewall-nft-apply-refused")
         if policy_installed:
             ok, _output, error = _reload_unbound(runner)
             reload_attempted = True
@@ -253,7 +260,7 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
 
         final_policy = _snapshot(policy_path, policy_parent)
         final_nft = _snapshot(nft_path, nft_parent)
-        if (not final_nft.exists or final_nft.data != nft_candidate
+        if (final_nft.exists != want_nft or (want_nft and final_nft.data != nft_candidate)
                 or (policy_candidate is None and final_policy.exists)
                 or (policy_candidate is not None and (not final_policy.exists or final_policy.data != policy_candidate))):
             raise FirewallRefused("firewall-installed-readback-mismatch")
@@ -261,10 +268,11 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
             valid, error = _validate_unbound(policy_path, runner)
             if not valid:
                 raise FirewallRefused(error if error != "none" else "firewall-unbound-installed-validator-refused")
-        valid, error = _validate_nft(nft_path, runner)
-        if not valid:
-            raise FirewallRefused(error if error != "none" else "firewall-nft-installed-validator-refused")
-        _live_state(new_policies, new_nft_state.doh_resolvers, True,
+        if final_nft.exists:
+            valid, error = _validate_nft(nft_path, runner)
+            if not valid:
+                raise FirewallRefused(error if error != "none" else "firewall-nft-installed-validator-refused")
+        _live_state(new_policies, new_nft_state.doh_resolvers, want_nft,
                     global_zones, wan_if, runner)
         old_allowlisted = {mac for mac, policy in old_policies.items()
                            if policy.get("way", "allowlist") == "allowlist"}
@@ -281,40 +289,30 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
         file_results: list[dict[str, str]] = []
         for path, parent, source, installed_image in reversed(installed):
             file_results.append({"path": str(path), "state": _restore(path, parent, source, installed_image)})
-        live_ok = not live_changed
         try:
             current_exists, current_text = _live_table(runner)
-            current_is_candidate = False
+            current_is_candidate = not current_exists and not want_nft
             if current_exists:
                 current_state = _parse_live_nft(current_text, wan_if)
-                current_is_candidate = _nft_state_key(current_state) == _nft_state_key(new_nft_state)
+                current_is_candidate = want_nft and _nft_state_key(current_state) == _nft_state_key(new_nft_state)
                 current_is_old = initial_live_exists and _nft_state_key(current_state) == _nft_state_key(old_nft_state)
             else:
                 current_is_old = not initial_live_exists and not old_nft_state.policies and not old_nft_state.doh_resolvers
             if current_is_old:
                 live_ok = True
-            elif current_is_candidate:
+            elif current_is_candidate and nft_apply_attempted:
+                rollback_batch = (_DELETE_TABLE if current_exists else b"")
                 if initial_live_exists:
-                    rollback_batch = b"delete table inet caduceus_child_filter\n" + nft_source.data
-                    staged_name = _create_temp(nft_path, nft_parent, rollback_batch, nft_source.metadata, nft_source.xattrs)
-                    try:
-                        live_ok, _output, _error = runner([str(NFT), "-f", str(_temp_path(nft_path, staged_name))])
-                    finally:
-                        os.unlink(staged_name, dir_fd=nft_parent)
-                    if live_ok:
-                        _prove_live_nft(old_nft_state, True, runner, wan_if)
-                else:
-                    staged_name = _create_temp(nft_path, nft_parent, b"delete table inet caduceus_child_filter\n",
-                                               nft_source.metadata, nft_source.xattrs)
-                    try:
-                        live_ok, _output, error = runner([str(NFT), "-f", str(_temp_path(nft_path, staged_name))])
-                        if not live_ok and error == "not-found":
-                            live_ok = True
-                    finally:
-                        os.unlink(staged_name, dir_fd=nft_parent)
-                    if live_ok:
-                        exists_after, _ = _live_table(runner)
-                        live_ok = not exists_after
+                    rollback_batch += nft_source.data
+                staged_name = _create_temp(nft_path, nft_parent, rollback_batch, nft_source.metadata, nft_source.xattrs)
+                try:
+                    live_ok, _output, error = runner([str(NFT), "-f", str(_temp_path(nft_path, staged_name))])
+                    if not live_ok and not initial_live_exists and error == "not-found":
+                        live_ok = True
+                finally:
+                    os.unlink(staged_name, dir_fd=nft_parent)
+                if live_ok:
+                    _prove_live_nft(old_nft_state, initial_live_exists, runner, wan_if)
             else:
                 live_ok = False
         except Exception:

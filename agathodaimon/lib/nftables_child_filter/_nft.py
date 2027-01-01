@@ -277,11 +277,9 @@ def _parse_nft(data: bytes, wan_if: str) -> NftState:
             continue
         raise FirewallRefused("firewall-nft-owned-file-foreign-content")
     state = _policy_state(rules, resolvers, signal="firewall-nft-owned-file-invalid", has_set=has_set)
-    rendered = _nft_bytes(state.policies, wan_if, state.doh_resolvers)
-    if has_set:
-        canonical_line = "        elements = { " + ", ".join(state.doh_resolvers) + " }"
-        rendered = rendered.replace(canonical_line.encode("ascii"), lines[3].encode("ascii"), 1)
-    if rendered != data:
+    # Owned files must match the canonical renderer, including the DoH set.
+    # Live JSON can list the unordered set in any order.
+    if _nft_bytes(state.policies, wan_if, state.doh_resolvers) != data:
         raise FirewallRefused("firewall-nft-owned-file-foreign-content")
     return state
 
