@@ -183,6 +183,9 @@ def _read_notifications_model() -> dict[str, Any]:
             return model
         if receipt is None or not matches:
             return model
+        if receipt.get("gateway") == "unreachable":
+            model.update(state="unavailable", message="Your HomeServer could not be reached.")
+            return model
         values = receipt.get("notifications")
         if values is None:
             values = []
@@ -435,8 +438,11 @@ def _reconcile_local_update(model: dict[str, Any]) -> None:
         })
         items.sort(key=_notification_time, reverse=True)
     model.update(notifications=items, own_mac=own_mac)
-    if items or model["state"] not in ("unavailable", "refused"):
+    if model["state"] not in ("unavailable", "refused"):
         model.update(state="ready" if items else "empty", pending_count=len(items), message="")
+    elif items:
+        # A local update is useful, but does not make the household ledger reachable.
+        model["pending_count"] = len(items)
 
 
 def read_model() -> dict[str, Any]:

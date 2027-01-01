@@ -4,14 +4,13 @@ from __future__ import annotations
 import json
 import os
 import re
-import threading
 from pathlib import Path
 
 from agathodaimon.lib.sway_bindings import (
     human_keys, hypr_lua_bindings, key_parts, last_key, sway_bindings,
 )
 
-from ._common import _DOOR_LIST, _page, _group, _settings_request, _receipt_ok
+from ._common import _DOOR_LIST, _background, _page, _group, _settings_request, _receipt_ok
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
 PLUG = {"id": "shortcuts", "title": "Shortcuts", "icon": "preferences-desktop-keyboard-shortcuts-symbolic", "order": 70, "parent": None}
@@ -129,6 +128,10 @@ def build_widget():
     page = _page(Adw, PLUG)
     notice = _group(Adw, page, "")
     notice.set_description("Reading shortcuts…")
+    groups = {}
+    read_generation = writes_pending = 0
+    read_pending = False
+    refresh_queued = False
 
     settings_set_path = "/api/v1/settings/shortcuts/set"
 
@@ -158,7 +161,17 @@ def build_widget():
         label.set_tooltip_text(text)
         label.set_visible(bool(text))
 
-    def finish_read(bindings, message):
+    def finish_read(generation, result, _error):
+        nonlocal groups, read_pending, refresh_queued
+        if generation != read_generation:
+            return False
+        read_pending = False
+        if writes_pending:
+            refresh_queued = True
+            return False
+        bindings, message = result if result is not None else ([], "Settings could not read the current shortcuts.")
+        for group in groups.values():
+            page.remove(group)
         notice.set_description(message or "")
         notice.set_visible(bool(message))
         classified = {title: [] for title in _GROUP_TITLES}
@@ -298,18 +311,25 @@ def build_widget():
                     dialog.add_controller(key_controller)
 
                     def submit(to_keys):
+                        nonlocal read_generation, read_pending, refresh_queued, writes_pending
+                        if not selected_row.get_mapped() or selected_activity["busy"]:
+                            return
+                        if read_pending:
+                            # A read from before this write cannot repaint its result.
+                            read_generation += 1
+                            read_pending = False
+                            refresh_queued = True
                         selected = chosen()
                         original = selected.get("default_keys")
                         if not isinstance(original, str):
                             original = ""
                         selected_activity["busy"] = True
+                        writes_pending += 1
                         show_status(selected_status, "Saving…")
-                        threading.Thread(
-                            target=post_change,
-                            args=(selected_members, selected, selected_row, selected_keys, selected_status, selected_activity,
-                                  original, to_keys),
-                            daemon=True,
-                        ).start()
+                        _background(GLib,
+                            lambda: _settings_request(settings_set_path, {"from": original, "to": to_keys}),
+                            lambda receipt, error: finish_change(selected_members, selected, selected_row,
+                                selected_keys, selected_status, selected_activity, original, to_keys, receipt, error))
 
                     def save(_button):
                         if captured["keys"] and chosen().get("editable") is True:
@@ -338,7 +358,8 @@ def build_widget():
 
     def finish_change(members, binding, row, caps, status_label, activity, default_keys, to_keys,
                       receipt, error):
-        if error:
+        nonlocal writes_pending, refresh_queued
+        if error or receipt is None:
             show_status(status_label, "Settings could not reach the shortcut service.")
         elif _receipt_ok(receipt):
             current_keys = default_keys if to_keys is None else to_keys
@@ -364,23 +385,22 @@ def build_widget():
                 }.get(signal, "Change refused")
             show_status(status_label, message)
         activity["busy"] = False
+        writes_pending -= 1
+        if not writes_pending and refresh_queued:
+            refresh_queued = False
+            if page.get_mapped():
+                on_map(page)
         return False
 
-    def post_change(members, binding, row, caps, status_label, activity, default_keys, to_keys):
-        try:
-            receipt = _settings_request(settings_set_path, {"from": default_keys, "to": to_keys})
-            GLib.idle_add(
-                finish_change, members, binding, row, caps, status_label, activity,
-                default_keys, to_keys, receipt, None,
-            )
-        except RuntimeError:
-            GLib.idle_add(
-                finish_change, members, binding, row, caps, status_label, activity,
-                default_keys, to_keys, None, "unavailable",
-            )
+    def on_map(_page):
+        nonlocal read_generation, read_pending, refresh_queued
+        if writes_pending:
+            refresh_queued = True
+            return
+        read_generation += 1
+        generation = read_generation
+        read_pending = True
+        _background(GLib, fetch_live_bindings, lambda result, error: finish_read(generation, result, error))
 
-    def read_settings():
-        GLib.idle_add(finish_read, *fetch_live_bindings())
-
-    threading.Thread(target=read_settings, daemon=True).start()
+    page.connect("map", on_map)
     return page

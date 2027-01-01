@@ -98,5 +98,14 @@ class SettingsWidgetController(SettingsControls, SettingsPresentation, SettingsI
     def start_reading(self):
         _connect_row_navigation(self.read_error, self.Gtk, self.Adw, self.GObject)
         self.read_error.connect("activated", lambda _row: self.refresh())
+        self._mapped_once = False
+        self.page.connect("map", self._on_map)
         self.refresh()
         return self.page
+
+    def _on_map(self, _page):
+        # Build already dispatched the first read. A revisit must also retry
+        # a failed read, or supersede one started before the page was parked.
+        if self._mapped_once:
+            self.refresh()
+        self._mapped_once = True

@@ -95,6 +95,7 @@ def build_widget():
         tailscale_group.add(row)
 
     pending = 0
+    refresh_queued = False
     pending_target = None
     current = None
     tail_state = None
@@ -143,12 +144,16 @@ def build_widget():
         controls()
 
         def finished(reply, error):
-            nonlocal pending
+            nonlocal pending, refresh_queued
             pending -= 1
             try:
                 done(reply or {}, error is None and _common._receipt_ok(reply or {}))
             finally:
                 controls()
+                if not pending and refresh_queued:
+                    refresh_queued = False
+                    if page.get_mapped():
+                        reload()
             return False
 
         def work():
@@ -294,6 +299,13 @@ def build_widget():
             ask(_STATUS, posture_read)
             ask(_TAILSCALE_STATUS, tailscale_read)
 
+    def on_map(_page):
+        nonlocal refresh_queued
+        if pending:
+            refresh_queued = True
+        else:
+            reload()
+
     def change(_button, target):
         nonlocal pending_target
         if not pending and current is not None and target != current:
@@ -313,5 +325,5 @@ def build_widget():
     reauth_key.connect("clicked", set_key)
     open_url.connect("clicked", open_login)
     copy_url.connect("clicked", copy_login)
-    reload()
+    page.connect("map", on_map)
     return page

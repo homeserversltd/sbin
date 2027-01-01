@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import threading
 from pathlib import Path
 
 from . import _common
@@ -144,20 +143,23 @@ def build_widget():
     status.add(status_row)
     status_row.get_parent().set_focusable(False)
     page.add(status)
+    active = {"family": None, "size": "11"}
+    badges = []
+    loaded = reading = refresh_queued = saving = False
 
-    def finish(groups: FontGroups | None, current: tuple[str | None, str]) -> bool:
+    def sync_badges():
+        for family, badge in badges:
+            badge.set_visible(family == active["family"])
+
+    def finish(groups: FontGroups | None) -> None:
+        nonlocal loaded
         if page.get_root() is None:
-            return GLib.SOURCE_REMOVE
+            return
         if groups is None:
             status_row.set_title("This device couldn’t list its installed fonts.")
-            return GLib.SOURCE_REMOVE
+            return
         page.remove(status)
-        active = {"family": current[0], "size": current[1]}
-        badges = []
-
-        def sync_badges():
-            for family, badge in badges:
-                badge.set_visible(family == active["family"])
+        loaded = True
 
         def open_detail(family, styles, folders):
             dialog = Adw.Dialog(title=_display_family_name(family), content_width=480)
@@ -199,7 +201,20 @@ def build_widget():
                     button.add_css_class("suggested-action")
 
             def save(_button):
+                nonlocal saving
+                if reading:
+                    message.set_label("Reading the current interface font… Try again in a moment.")
+                    return
+                if saving:
+                    return
+                if active["family"] is None:
+                    message.set_label("Couldn’t read the current interface font. Reopen Fonts to try again.")
+                    return
+                if family == active["family"]:
+                    update_button()
+                    return
                 size = active["size"]
+                saving = True
                 button.set_sensitive(False)
                 message.set_label("Saving…")
 
@@ -220,6 +235,7 @@ def build_widget():
                     return True, values
 
                 def done(result, error):
+                    nonlocal saving
                     accepted, values = result if result is not None else (False, None)
                     confirmed = False
                     if values is not None:
@@ -239,6 +255,8 @@ def build_widget():
                     message.set_label("Saved" if confirmed else
                                       "Couldn’t confirm this change." if accepted or error else
                                       "This font couldn’t be saved.")
+                    saving = False
+                    resume_refresh()
                     return GLib.SOURCE_REMOVE
 
                 _common._background(GLib, work, done)
@@ -385,23 +403,47 @@ def build_widget():
 
         search.connect("search-changed", filter_fonts)
         filter_fonts(search)
-        return GLib.SOURCE_REMOVE
 
-    def read() -> None:
-        groups = _fetch_font_groups()
-        current = (None, "11")
-        try:
-            appearance = _common._read_settings("appearance")
-            values = appearance.get("values")
-            if _common._receipt_ok(appearance) and isinstance(values, dict):
-                current = _parse_interface_font(values.get("font"))
-        except (RuntimeError, TypeError, ValueError, AttributeError):
-            pass
-        GLib.idle_add(finish, groups, current)
+    def resume_refresh():
+        nonlocal refresh_queued
+        if refresh_queued:
+            refresh_queued = False
+            if page.get_mapped():
+                on_map(page)
 
-    def on_map(widget) -> None:
-        widget.disconnect(map_handler)
-        threading.Thread(target=read, daemon=True).start()
+    def on_map(_page) -> None:
+        nonlocal reading, refresh_queued
+        if reading or saving:
+            refresh_queued = True
+            return
+        reading = True
+        load_groups = not loaded
 
-    map_handler = page.connect("map", on_map)
+        def read():
+            groups = _fetch_font_groups() if load_groups else None
+            current = (None, "11")
+            try:
+                appearance = _common._read_settings("appearance")
+                values = appearance.get("values")
+                if _common._receipt_ok(appearance) and isinstance(values, dict):
+                    current = _parse_interface_font(values.get("font"))
+            except RuntimeError:
+                pass
+            return groups, current
+
+        def apply(result, _error):
+            nonlocal reading
+            groups, (family, size) = result if result is not None else (None, (None, "11"))
+            active.update(family=family, size=size)
+            if load_groups:
+                finish(groups)
+            else:
+                sync_badges()
+            reading = False
+            resume_refresh()
+            return GLib.SOURCE_REMOVE
+
+        _common._background(GLib, read, apply)
+
+    page.connect("map", on_map)
     return page

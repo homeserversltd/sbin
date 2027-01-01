@@ -73,8 +73,10 @@ def build_widget():
 
     page = _page(Adw, PLUG)
     missing = "Not available on this device"
-    local = {"wm": _wm(), "resolution": _resolution(Gdk)}
+    local = {"wm": _wm(), "resolution": "Loading…"}
     labels = {}
+    extra_graphics = []
+    generation = 0
 
     def make_row(title, value):
         row = Gtk.ListBoxRow(activatable=False, selectable=False)
@@ -107,7 +109,9 @@ def build_widget():
         line.append(rows)
         group.add(line)
 
-    def finish(reply, _error):
+    def finish(read_generation, reply, _error):
+        if read_generation != generation:
+            return GLib.SOURCE_REMOVE
         reply = reply or {}
         for field, (_, _, label) in labels.items():
             if field in local or field == "graphics":
@@ -124,6 +128,10 @@ def build_widget():
             label.set_text(value or fallback)
 
         row, key_label, value_label = labels["graphics"]
+        rows = row.get_parent()
+        for extra in extra_graphics:
+            rows.remove(extra)
+        extra_graphics.clear()
         raw = reply.get("graphics")
         graphics = []
         if isinstance(raw, (list, tuple)):
@@ -133,13 +141,22 @@ def build_widget():
             name, device = graphics[0]
             key_label.set_text(name)
             value_label.set_text(device.strip() or missing)
-            rows = row.get_parent()
             for index, (name, device) in enumerate(graphics[1:], row.get_index() + 1):
                 extra, _, _ = make_row(name, device.strip() or missing)
                 rows.insert(extra, index)
+                extra_graphics.append(extra)
         else:
+            key_label.set_text("Graphics")
             value_label.set_text(missing)
         return GLib.SOURCE_REMOVE
 
-    _common._background(GLib, _summary, finish)
+    def on_map(_page):
+        nonlocal generation
+        generation += 1
+        read_generation = generation
+        # Gdk's monitor model belongs to the GTK thread; the door read does not.
+        labels["resolution"][2].set_text(_resolution(Gdk).strip() or missing)
+        _common._background(GLib, _summary, lambda reply, error: finish(read_generation, reply, error))
+
+    page.connect("map", on_map)
     return page

@@ -1,8 +1,6 @@
 """Energy & Power renders the rows carried by the settings door."""
 from __future__ import annotations
 
-import threading
-
 from . import _common
 
 
@@ -71,6 +69,7 @@ def build_widget():
     editable = set()
     values = {}
     busy = False
+    refresh_queued = False
     last_read = None
     base_subtitles = {row: row.get_subtitle() for row in (*controls.values(), screen_readonly, sleep_readonly)}
     profile_present = False
@@ -221,14 +220,13 @@ def build_widget():
             paint_outcome(key)
 
     def complete(reply, field, desired, patch_reply):
-        nonlocal busy, last_read
+        nonlocal last_read
         read_ok = _common._receipt_ok(reply) and isinstance(reply.get("values"), dict)
         if read_ok:
             last_read = reply
         if last_read is None:
             read_status.set_title("Couldn't read Energy & Power")
             read_status.set_visible(True)
-            busy = False
             return False
         read_status.set_visible(False)
         hydrate(last_read)
@@ -247,7 +245,6 @@ def build_widget():
                 show_outcome(field, "The device didn't keep this change.", "settings-readback-mismatch")
             else:
                 show_outcome(field, "Saved", temporary=True)
-        busy = False
         return False
 
     def refresh(field=None, desired=None):
@@ -275,9 +272,21 @@ def build_widget():
                 reply = _common._settings_request(_READ_PATH, {})
             except RuntimeError:
                 reply = {}
-            GLib.idle_add(complete, reply, field, desired, patch_reply)
+            return reply, patch_reply
 
-        threading.Thread(target=work, daemon=True).start()
+        def finished(result, _error):
+            nonlocal busy, refresh_queued
+            try:
+                reply, patch_reply = result if result is not None else ({}, {})
+                return complete(reply, field, desired, patch_reply)
+            finally:
+                busy = False
+                if refresh_queued:
+                    refresh_queued = False
+                    if page.get_mapped():
+                        refresh()
+
+        _common._background(GLib, work, finished)
 
     def changed(control, _param, field):
         if busy or field not in editable:
@@ -296,5 +305,13 @@ def build_widget():
     for field, row in combos.items():
         row.connect("notify::selected", changed, field)
     charge_limit.connect("notify::active", changed, "charge_limit")
-    refresh()
+
+    def on_map(_page):
+        nonlocal refresh_queued
+        if busy:
+            refresh_queued = True
+        else:
+            refresh()
+
+    page.connect("map", on_map)
     return page
