@@ -56,9 +56,16 @@ def main(argv=None):
                 return _failure("notify-door-unavailable")
             if not isinstance(result, dict) or result.get("ok") is not False:
                 return _failure("notify-door-unavailable")
-        if not isinstance(result, dict):
+        if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
             return _failure("notify-door-unavailable")
-        return _emit(result)
+        # Carry the notification outcome, not the inner door's receipt envelope.
+        payload = {"ok": result["ok"]}
+        for field in ("id", "state", "first_missing_signal", "firstMissingSignal"):
+            if field in result:
+                payload[field] = result[field]
+        if result.get("forwarded") is True:
+            payload["forwarded"] = True
+        return _emit(payload)
     except (OSError, KeyError, TypeError, ValueError, URLError):
         return _failure("notify-post-unavailable")
 
