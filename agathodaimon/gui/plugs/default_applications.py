@@ -16,20 +16,31 @@ REFUSALS = {
 
 SPECS = [
     {"field": field, "title": title, "sheet_title": sheet, "none": none,
-     "kind": "program", "refusal_sentences": REFUSALS}
-    for field, title, sheet, none in (
-        ("browser", "Web browser", "Open web links with…", "No web browser is installed yet"),
-        ("mail", "Mail", "Open mail links with…", "No mail program is installed yet"),
-        ("calendar", "Calendar", "Open calendar files with…", "No calendar program selected"),
-        ("music", "Music", "Play music with…", "No music player is installed yet"),
-        ("video", "Video", "Play videos with…", "No video player is installed yet"),
-        ("photos", "Photos", "Open photos with…", "No photo viewer is installed yet"),
-        ("text_editor", "Text editor", "Edit text files with…", "No text editor is installed yet"),
-        ("terminal", "Terminal", "Open a terminal with…", "No terminal is installed yet"),
-        ("file_manager", "File manager", "Open folders with…", "No file manager is installed yet"),
-        ("archive_manager", "Archive manager", "Open archives with…", "No archive manager is installed yet"),
-        ("pdf_viewer", "PDF viewer", "Open PDF files with…", "No PDF viewer is installed yet"),
+     "group": group, "kind": "program", "refusal_sentences": REFUSALS}
+    for group, rows in (
+        ("Internet", (
+            ("browser", "Web browser", "Open web links with…", "No web browser is installed yet"),
+            ("mail", "Mail", "Open mail links with…", "No mail program is installed yet"),
+        )),
+        ("Photos, music & video", (
+            ("photos", "Photos", "Open photos with…", "No photo viewer is installed yet"),
+            ("music", "Music", "Play music with…", "No music player is installed yet"),
+            ("video", "Video", "Play videos with…", "No video player is installed yet"),
+        )),
+        ("Documents", (
+            ("documents", "Documents", "Open documents with…", "No document editor is installed yet"),
+            ("spreadsheets", "Spreadsheets", "Open spreadsheets with…", "No spreadsheet app is installed yet"),
+            ("presentations", "Presentations", "Open presentations with…", "No presentation app is installed yet"),
+            ("pdf_viewer", "PDFs & e-books", "Open PDFs and e-books with…", "No PDF or e-book viewer is installed yet"),
+            ("text_editor", "Text editor", "Edit text files with…", "No text editor is installed yet"),
+        )),
+        ("Files & system", (
+            ("file_manager", "File manager", "Open folders with…", "No file manager is installed yet"),
+            ("archive_manager", "Archive manager", "Open archives with…", "No archive manager is installed yet"),
+            ("terminal", "Terminal", "Open a terminal with…", "No terminal is installed yet"),
+        )),
     )
+    for field, title, sheet, none in rows
 ]
 
 
@@ -43,7 +54,7 @@ def build_widget():
         if state["manager"] is not None:
             state["manager"].set_visible(state["native_tool"])
 
-    page = build_settings_widget(PLUG, "default-apps", "", SPECS, on_read=on_read)
+    page = build_settings_widget(PLUG, "default-apps", "Internet", SPECS, on_read=on_read)
     manager = add_manager_row(
         page, "Another application", "Choose…", "kcm_componentchooser",
         resting_sentence="Use KDE's Default Applications to pick any installed app or type a command.",

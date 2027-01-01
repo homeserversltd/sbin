@@ -17,6 +17,7 @@ from agathodaimon._nidus.receipt_fields import nullable_signal
 
 
 DEFAULT_CACHE_STATE = "Different"
+_DESKTOP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.desktop")
 _SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(password|passwd|token|secret|api[_-]?key|access[_-]?key|credential|pin)\b"
     r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
@@ -36,8 +37,22 @@ def launcher_cache_directory(home: Path | None = None) -> Path:
 def launch(payload: dict[str, Any]) -> Mapping[str, Any]:
     desktop_id = payload.get("desktop_id")
     menu = payload.get("menu")
+    default = payload.get("default")
+    if default is not None:
+        if (desktop_id is not None or menu is not None or not isinstance(default, str)
+                or default not in {"file_manager", "terminal", "text_editor"}):
+            raise FaceError("face-launch-default-invalid")
+
+        from agathodaimon.settings import _programs
+
+        try:
+            desktop_id = _programs.read_programs()["rows"][default]["value"]
+        except (_programs.ProbeError, KeyError, TypeError) as exc:
+            raise FaceError("face-launch-default-unresolved") from exc
+        if not isinstance(desktop_id, str) or not _DESKTOP_ID.fullmatch(desktop_id):
+            raise FaceError("face-launch-default-unresolved")
     if desktop_id is not None:
-        if menu is not None or not isinstance(desktop_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.desktop", desktop_id):
+        if menu is not None or not isinstance(desktop_id, str) or not _DESKTOP_ID.fullmatch(desktop_id):
             raise FaceError("face-launch-desktop-id-invalid")
         home = Path(DEFAULT_OWNER_HOME)
         environment, socket_source = owner_session_environment(
@@ -101,6 +116,8 @@ def launch(payload: dict[str, Any]) -> Mapping[str, Any]:
         "early_exit": exit_code, "socket_source": socket_source,
         "presentation_keys": carried,
     }
+    if default is not None:
+        result["resolved_desktop_id"] = desktop_id
     if launcher == "wofi":
         account = _owner()
         # setpriv execs in place. Only the runuser fallback adds a supervisor

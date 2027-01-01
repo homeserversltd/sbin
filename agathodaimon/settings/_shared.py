@@ -38,7 +38,8 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "energy": ("screen_off_seconds", "sleep_seconds", "power_button_action", "power_profile",
                "charge_limit", "battery_level", "battery_state", "lid_action"),
     "notifications": ("do_not_disturb",),
-    "default-apps": ("browser", "mail", "calendar", "music", "video", "photos", "text_editor", "terminal", "file_manager", "archive_manager", "pdf_viewer"),
+    "default-apps": ("browser", "mail", "photos", "music", "video", "documents", "spreadsheets", "presentations",
+                     "pdf_viewer", "text_editor", "file_manager", "archive_manager", "terminal"),
     "datetime": ("timezone", "ntp_enabled", "automatic_timezone", "time_format", "local_time"),
 }
 

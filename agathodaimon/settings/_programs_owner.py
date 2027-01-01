@@ -39,15 +39,25 @@ def desktop(app):
     return load(app.get_id()) if app and app.get_id() else None
 
 
-def fits(app, category):
+def fits(app, category, *, allow_staff=True):
     info = desktop(app)
     if not info:
         return False
-    return not category or has_category(info, category) or info.get_string("X-Homeserver-Staff") == "default-apps"
+    return (not category or has_category(info, category)
+            or (allow_staff and info.get_string("X-Homeserver-Staff") == "default-apps"))
 
 
 def has_category(info, category):
     return category in (info.get_categories() or "").split(";")
+
+
+def has_added_association(app, kind):
+    config = GLib.KeyFile.new()
+    try:
+        config.load_from_file(str(Path(GLib.get_user_config_dir()) / "mimeapps.list"), GLib.KeyFileFlags.NONE)
+        return app.get_id() in config.get_string_list("Added Associations", kind)
+    except GLib.Error:
+        return False
 
 
 def explicitly_listed(app, kind, line):
@@ -88,10 +98,10 @@ def read_rows(rows):
         app = current(primary)
         line = spec.get("line", [])
         category = spec["category"]
-        if row == "calendar" and app:
-            if (primary not in (app.get_supported_types() or ()) and not has_category(app, category)
-                    and not explicitly_listed(app, primary, line)):
-                app = None
+        if (row == "mail" and app and primary not in (app.get_supported_types() or ())
+                and not fits(app, category) and not has_added_association(app, primary)):
+            app = None
+        allow_staff = row != "pdf_viewer"
         if row == "terminal":
             candidates = [item for item in all_apps if item.should_show() and fits(item, category)]
             if not line and not (app and explicitly_listed(app, primary, line)):
@@ -103,7 +113,7 @@ def read_rows(rows):
                     preferred.get(item.get_id(), 2), item.get_display_name().casefold(), item.get_id()))
         else:
             candidates = [item for item in Gio.AppInfo.get_recommended_for_type(primary)
-                          if fits(item, category)]
+                          if fits(item, category, allow_staff=allow_staff)]
         app_id = app.get_id() if app else None
         kinds = spec["kinds"]
         if kinds is None:
@@ -122,7 +132,7 @@ def read_rows(rows):
             if not item["value"] or not item["label"] or item["value"] in seen:
                 continue
             seen.add(item["value"])
-            item["fit"] = fits(candidate, category)
+            item["fit"] = fits(candidate, category, allow_staff=allow_staff)
             options.append(item)
         options.sort(key=lambda item: (not item["fit"], item["label"].casefold(), item["value"]))
         own = None

@@ -13,11 +13,31 @@ from agathodaimon._nidus.run import run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.settings import _shared
 
-ROWS = ("browser", "mail", "calendar", "music", "video", "photos", "text_editor", "terminal", "file_manager", "archive_manager", "pdf_viewer")
+ROWS = (
+    "browser", "mail", "photos", "music", "video", "documents", "spreadsheets", "presentations",
+    "pdf_viewer", "text_editor", "file_manager", "archive_manager", "terminal",
+)
 KINDS = {
     "browser": {"primary": "x-scheme-handler/https", "kinds": ["x-scheme-handler/http", "x-scheme-handler/https", "text/html", "application/xhtml+xml"], "family": None, "category": "WebBrowser"},
     "mail": {"primary": "x-scheme-handler/mailto", "kinds": ["x-scheme-handler/mailto"], "family": None, "category": "Email"},
-    "calendar": {"primary": "text/calendar", "kinds": ["text/calendar"], "family": None, "category": "Calendar"},
+    "documents": {
+        "primary": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "kinds": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                  "application/vnd.oasis.opendocument.text", "application/msword", "application/rtf", "text/rtf"],
+        "family": None, "category": "WordProcessor",
+    },
+    "spreadsheets": {
+        "primary": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "kinds": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                  "application/vnd.oasis.opendocument.spreadsheet", "application/vnd.ms-excel", "text/csv"],
+        "family": None, "category": "Spreadsheet",
+    },
+    "presentations": {
+        "primary": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "kinds": ["application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                  "application/vnd.oasis.opendocument.presentation", "application/vnd.ms-powerpoint"],
+        "family": None, "category": "Presentation",
+    },
     "music": {"primary": "audio/mpeg", "kinds": None, "family": "audio/", "category": "Audio"},
     "video": {"primary": "video/mp4", "kinds": None, "family": "video/", "category": "Video"},
     "photos": {"primary": "image/jpeg", "kinds": None, "family": "image/", "category": "Viewer"},
@@ -25,7 +45,7 @@ KINDS = {
     "terminal": {"primary": "application/x-terminal", "kinds": ["application/x-terminal"], "family": None, "category": "TerminalEmulator"},
     "file_manager": {"primary": "inode/directory", "kinds": ["inode/directory"], "family": None, "category": "FileManager"},
     "archive_manager": {"primary": "application/zip", "kinds": ["application/zip", "application/x-tar", "application/gzip", "application/x-compressed-tar", "application/x-xz-compressed-tar", "application/x-bzip2-compressed-tar", "application/x-zstd-compressed-tar", "application/x-7z-compressed", "application/x-xz", "application/x-bzip2", "application/zstd", "application/vnd.rar"], "family": None, "category": "Archiving"},
-    "pdf_viewer": {"primary": "application/pdf", "kinds": ["application/pdf", "application/epub+zip"], "family": None, "category": None},
+    "pdf_viewer": {"primary": "application/pdf", "kinds": ["application/pdf", "application/epub+zip"], "family": None, "category": "Viewer"},
 }
 
 

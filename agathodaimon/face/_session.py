@@ -34,7 +34,7 @@ _benchmark_boot_entry = _load_trace.benchmark_boot_entry
 
 def read_payload() -> Request:
     """Read the public envelope and select the fields used by FaceDoor verbs."""
-    return read(known_fields=("payload", "direction", "action", "desktop_id", "menu", "id", "kind", "step", "carry", "ring", "mode"))
+    return read(known_fields=("payload", "direction", "action", "desktop_id", "menu", "default", "id", "kind", "step", "carry", "ring", "mode"))
 
 
 def invoke(verb: str, operation: Callable[[dict[str, Any]], Mapping[str, Any]]) -> int:
