@@ -34,7 +34,7 @@ _ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the password change."
 _PIN_CHANGE_UNCONFIRMED = "Could not confirm the Appliance PIN change."
 _OWNER_PASSWORD_SUBTITLE = "For your owner sign-in and personal vault unlock."
 _OWNER_PASSWORD_DESCRIPTION = (
-    "Changing your Owner Password updates your owner sign-in and your personal vault unlock password (LUKS slot 2). "
+    "Changing your Owner Password updates your owner sign-in and your personal vault unlock password. "
     "It keeps your physical Appliance Skeleton Key sticker working for vault recovery if it is still enabled. "
     "Your Appliance PIN stays separate."
 )
