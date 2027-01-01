@@ -9,7 +9,8 @@ import ctypes
 import ctypes.util
 import fcntl
 from functools import lru_cache
-from ipaddress import IPv4Address
+from http.client import HTTPException
+from ipaddress import IPv4Address, ip_address
 import json
 import math
 import os
@@ -23,6 +24,7 @@ import sys
 import threading
 import time
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 
 from agathodaimon._envelope import EnvelopeError, Request, appliance_runtime_path, attach, read
@@ -42,6 +44,7 @@ FORMULA = ("blocks(model) = ceil((file_bytes + kv_bytes(ctx)) / GiB); GiB = 1073
 KV_ESTIMATE = "f16 K+V: 2 * layers * kv_heads * (key_length + value_length) bytes per ctx token; missing dimensions estimated as 32 layers, 8 KV heads, 128 key/value dimensions"
 MAX_HEADER = 128 * 1024 * 1024
 MAX_SIDECAR = 65_536
+_MAX_CONFIG_BYTES = 1024 * 1024
 SIDECAR_SCHEMA = "appliance.local_ai.model_sidecar.v1"
 _CACHE_SIXTEENTHS = {
     "f32": 64, "f16": 32, "bf16": 32,
@@ -375,21 +378,55 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _config_from_card() -> dict:
+    try:
+        base = urlsplit(os.environ.get("CADUCEUS_URL", "http://127.0.0.1:8787").rstrip("/"))
+        if (base.scheme not in ("http", "https") or base.username is not None
+                or base.query or base.fragment or not ip_address(base.hostname or "").is_loopback):
+            raise ValueError("Caduceus card requires a loopback HTTP(S) URL")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
+        with opener.open(base.geturl() + "/api/v1/local-ai/card", timeout=5) as response:
+            raw = response.read(_MAX_CONFIG_BYTES + 1)
+            if response.status != 200 or len(raw) > _MAX_CONFIG_BYTES or response.length not in (None, 0):
+                raise ValueError("invalid Caduceus card response")
+        receipt = json.loads(raw, parse_constant=_reject_json_constant)
+        if not isinstance(receipt, dict) or receipt.get("ok") is not True:
+            raise ValueError("Caduceus card read refused")
+    except (OSError, HTTPException, ValueError, RecursionError) as error:
+        raise LocalAIError("local-ai-config-unreadable") from error
+
+    slots = receipt.get("slots")
+    if isinstance(slots, dict):
+        fields = ("role", "model", "mmproj", "ctx", "port", "lan", *_seat_spec()["engine_flags"])
+        # Do not feed card observations or receipt metadata to the launcher.
+        slots = {name: {key: slot[key] for key in fields if key in slot} if isinstance(slot, dict) else slot
+                 for name, slot in slots.items()}
+    return {"schema": LOCAL_AI_SCHEMA, "shelf": receipt.get("shelf"), "slots": slots}
+
+
 def _config() -> dict:
     try:
-        with appliance_runtime_path("config").open("rb") as source:
-            raw = source.read(1024 * 1024 + 1)
-        if len(raw) > 1024 * 1024:
-            raise LocalAIError("local-ai-config-size-limit")
-        config = json.loads(raw, parse_constant=_reject_json_constant)
+        try:
+            source = appliance_runtime_path("config").open("rb")
+        except PermissionError:
+            source = None
+        if source is not None:
+            with source:
+                raw = source.read(_MAX_CONFIG_BYTES + 1)
+            if len(raw) > _MAX_CONFIG_BYTES:
+                raise LocalAIError("local-ai-config-size-limit")
+            config = json.loads(raw, parse_constant=_reject_json_constant)
+            local = config.get("local_ai") if isinstance(config, dict) else None
     except (OSError, UnicodeError, ValueError) as error:
         raise LocalAIError("local-ai-config-unreadable") from error
-    local = config.get("local_ai") if isinstance(config, dict) else None
+    if source is None:
+        # Caduceus owns the sealed file and normally never takes this path.
+        local = _config_from_card()
     if not isinstance(local, dict):
         raise LocalAIError("local-ai-config-unavailable")
     if "schema" not in local:
         raise LocalAIError("local-ai-missing-schema")
-    if local["schema"] != "appliance.local_ai.v1":
+    if local["schema"] != LOCAL_AI_SCHEMA:
         raise LocalAIError("local-ai-foreign-schema")
     shelf = local.get("shelf")
     if not isinstance(shelf, str) or not Path(shelf).is_absolute():
@@ -1685,11 +1722,14 @@ def card(local: dict, *, get_facts=None, probe_live: bool = True) -> dict:
         slot_entries[name] = (slot, save)
         slots[name] = {"role": slot["role"], "model": slot["model"], "blocks": save["blocks"] if save else 0,
                        "held_gib": (save["file_bytes"] + save["kv_bytes"]) / GIB if save is not None else None,
-                       "ctx": slot["ctx"], "kv_bytes_per_ctx": save["kv_bytes_per_ctx"] if save else 0,
+                       "ctx": slot["ctx"], "port": slot["port"], "lan": slot["lan"],
+                       "kv_bytes_per_ctx": save["kv_bytes_per_ctx"] if save else 0,
                        "kv_k_bytes_per_ctx": save["kv_k_bytes_per_ctx"] if save else 0,
                        "kv_v_bytes_per_ctx": save["kv_v_bytes_per_ctx"] if save else 0,
                        "embedding_length": save["sheet"].get("embedding_length") if save else None,
                        **{key: slot[key] for key in seat["engine_flags"] if slot[key] is not None}}
+        if slot["mmproj"] is not None:
+            slots[name]["mmproj"] = slot["mmproj"]
     if probe_live:
         try:
             effective_map = _probe_live_slots(slot_entries)
@@ -1703,7 +1743,7 @@ def card(local: dict, *, get_facts=None, probe_live: bool = True) -> dict:
             slots[name]["effective"] = effective
     total = gpu["bytes"] // GIB
     used = sum(slot["blocks"] for slot in slots.values())
-    return {"ok": True, "gpu": gpu, "total_blocks": total, "slots": slots,
+    return {"ok": True, "shelf": local["shelf"], "gpu": gpu, "total_blocks": total, "slots": slots,
             "free_blocks": max(0, total - used), "overcommitted_blocks": max(0, used - total),
             "formula": FORMULA, "kv_estimate": KV_ESTIMATE, "mutation_performed": False}
 
