@@ -187,6 +187,9 @@ def _teardown_stale_role(receipt: dict[str, Any], role: str, mapper: str, mountp
             verify_mapper()
             if role_mount() != before or not _xfs_is_shutdown(mountpoint, identity):
                 raise Refusal("agathodaimon-nas-mount-busy", "stale-mount-stop", unmount.returncode, receipt)
+            verify_mapper()
+            if role_mount() != before:
+                _fail(receipt, "agathodaimon-nas-mounted-state-mismatch", "stale-mount-preflight")
             lazy = True
             unmount = _run(["/usr/bin/umount", "-l", mountpoint], step="stale-mount-stop-lazy", timeout=180)
             _record(receipt, "stale-mount-stop-lazy", unmount.returncode == 0, rc=unmount.returncode)

@@ -219,10 +219,18 @@ def _stale_mapper_identity(mapper: str, live_partition_id: str | None) -> tuple[
         uuid = _safe_resolve(device / "dm/uuid", "mapper-backing-readback").read_text(encoding="ascii").strip()
         if name != mapper or not re.fullmatch(r"CRYPT-LUKS[12]-[0-9a-fA-F]{32}-" + re.escape(mapper), uuid):
             return None
+
+        def missing_backing() -> tuple[str, str] | None:
+            # Without a readable slave ID, corroborate sysfs ENOENT with the DM table.
+            status = _run([CRYPTSETUP, "status", mapper], step="stale-backing-readback")
+            if status.returncode == 0 and _parse_status_backing(status.stdout) == "(null)":
+                return identity, uuid
+            return None
+
         slaves = _safe_resolve(device / "slaves", "mapper-backing-readback")
         entries = list(slaves.iterdir())
         if not entries:
-            return identity, uuid
+            return missing_backing()
         if len(entries) != 1 or not entries[0].is_symlink():
             return None
         root = _scratch_root()
@@ -231,14 +239,14 @@ def _stale_mapper_identity(mapper: str, live_partition_id: str | None) -> tuple[
         try:
             target = entries[0].resolve(strict=True)
         except FileNotFoundError:
-            return identity, uuid
+            return missing_backing()
         # Read the dev attribute without conflating missing with denial or malformed bytes.
         try:
             if root is not None:
                 _assert_inside_scratch(target / "dev", root)
             slave_id = (target / "dev").read_text(encoding="ascii").strip()
         except FileNotFoundError:
-            return identity, uuid
+            return missing_backing()
         if not _IDENTITY.fullmatch(slave_id) or slave_id == live_partition_id:
             return None
         try:
