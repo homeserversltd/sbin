@@ -93,6 +93,33 @@ def _local_bindings(message):
     return [], "Sway did not report any shortcuts." if sway else "No keyboard shortcuts were found on this machine."
 
 
+def fetch_live_bindings(*, fallback_on_empty=False):
+    """Read the settings door, falling back to the local read-only inventory."""
+    message = None
+    try:
+        doors = _settings_request(_DOOR_LIST, {})
+        routes = doors.get("routes")
+        path = "/api/v1/settings/shortcuts/read"
+        if not isinstance(routes, list) or path not in routes:
+            message = "Shortcut editing is not available on this machine."
+        else:
+            receipt = _settings_request(path, {})
+            values = receipt.get("values")
+            bindings = values.get("bindings") if isinstance(values, dict) else None
+            if _receipt_ok(receipt) and isinstance(bindings, list) and all(
+                isinstance(binding, dict) for binding in bindings
+            ):
+                if bindings:
+                    return bindings, None
+                if fallback_on_empty:
+                    message = "Showing shortcuts from the local configuration."
+            else:
+                message = "Settings could not read the current shortcuts."
+    except RuntimeError:
+        message = "Settings could not reach the shortcut service."
+    return _local_bindings(message)
+
+
 def build_widget():
     import gi
     gi.require_version("Gtk", "4.0")
@@ -103,7 +130,6 @@ def build_widget():
     notice = _group(Adw, page, "")
     notice.set_description("Reading shortcuts…")
 
-    settings_read_path = "/api/v1/settings/shortcuts/read"
     settings_set_path = "/api/v1/settings/shortcuts/set"
 
     def show_binding(row, caps, members):
@@ -353,29 +379,8 @@ def build_widget():
                 default_keys, to_keys, None, "unavailable",
             )
 
-    def deliver(bindings, message=None):
-        if not bindings:
-            bindings, message = _local_bindings(message)
-        GLib.idle_add(finish_read, bindings, message)
-
     def read_settings():
-        try:
-            doors = _settings_request(_DOOR_LIST, {})
-            routes = doors.get("routes")
-            if not isinstance(routes, list) or settings_read_path not in routes:
-                deliver(None, "Shortcut editing is not available on this machine.")
-                return
-            receipt = _settings_request(settings_read_path, {})
-            values = receipt.get("values")
-            bindings = values.get("bindings") if isinstance(values, dict) else None
-            if not _receipt_ok(receipt) or not isinstance(bindings, list) or not all(
-                isinstance(binding, dict) for binding in bindings
-            ):
-                deliver(None, "Settings could not read the current shortcuts.")
-                return
-            deliver(bindings)
-        except RuntimeError:
-            deliver(None, "Settings could not reach the shortcut service.")
+        GLib.idle_add(finish_read, *fetch_live_bindings())
 
     threading.Thread(target=read_settings, daemon=True).start()
     return page

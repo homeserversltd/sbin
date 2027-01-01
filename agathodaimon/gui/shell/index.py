@@ -411,6 +411,21 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             css = (
                 "windowcontrols > button.close {"
                 " background-color: @destructive_bg_color; color: @destructive_fg_color; }"
+                """
+                .keybind-cap { padding: 4px; min-height: 34px; min-width: 0;
+                    border: 1px solid @borders; border-radius: 7px; box-shadow: none; }
+                .keybind-key-name { font-weight: bold; }
+                .keybind-unbound { color: @window_fg_color; opacity: 0.58;
+                    background: @window_bg_color; }
+                .keybind-lit, .keybind-layer:checked { background: @accent_bg_color;
+                    color: @accent_fg_color; }
+                .keybind-cap:hover { border-color: @window_fg_color; }
+                .keybind-layer, .keybind-chip { border-radius: 999px;
+                    border: 1px solid @borders; padding: 3px 10px; min-height: 22px; }
+                .keybind-chip, .keybind-inspector { color: @window_fg_color;
+                    background: @card_bg_color; }
+                .keybind-inspector { border: 1px solid @borders; border-radius: 10px; padding: 10px; }
+                """
             )
             if hasattr(provider, "load_from_string"):
                 provider.load_from_string(css)
@@ -647,6 +662,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
             first_row = None
             target_ident = self.initial_plug or START_PLUG
             notifications_row = None
+            shortcuts_row = None
             notification_model_changed = None
             active = {"row": None, "content": None}
             pages: dict[str, tuple[Any, Any]] = {}
@@ -678,6 +694,8 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
 
                 if plug.ident == NOTIFICATIONS_PLUG:
                     notifications_row = row
+                elif plug.ident == "shortcuts":
+                    shortcuts_row = row
                 if first_row is None or plug.ident == target_ident:
                     first_row = row
 
@@ -715,12 +733,26 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                     open_notifications,
                 )
                 sidebar_bar.pack_end(indicator)
-            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator(
-                self.show_header_failure))
-            if _profile() == "homesi":
+            homesi = _profile() == "homesi"
+            if homesi:
                 sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{NOESIS_MODULE}.py").build_indicator(
                     self.show_header_failure))
+            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / f"{MANUAL_MODULE}.py").build_indicator(
+                self.show_header_failure))
+
+            def open_shortcuts() -> None:
+                if shortcuts_row is not None:
+                    listing.select_row(shortcuts_row)
+                    activate_row(listing, shortcuts_row)
+                    if not shortcuts_row.get_mapped() or not shortcuts_row.grab_focus():
+                        _focus_page(active["content"], Gtk)
+
+            sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "keybinds.py").build_indicator(open_shortcuts))
             sidebar_bar.pack_end(load_plug_asset(PLUGS_DIR / "power.py").build_indicator())
+            # The HomeSI header has one extra labeled control. Keep room for
+            # all controls while leaving most of the default window to the page.
+            split.set_max_sidebar_width(460)
+            split.set_min_sidebar_width(415 if homesi else 340)
 
             # Keep the declared names so switching themes can restore their preferred icons.
             header_icons = {image: (image.get_icon_name(), image.get_icon_name())
