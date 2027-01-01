@@ -26,13 +26,20 @@ _LIST = "/api/v1/storage/keyman-vault/list-the-user-managed-keys-in-the-secrets-
 _PUT = "/api/v1/storage/keyman-vault/set-a-named-value-into-the-keyman-vault-with-an-optional-about-note"
 _DELETE = "/api/v1/storage/keyman-vault/delete-a-user-managed-key-from-the-keyman-vault-and-secrets-register"
 ADMIN_PASSWORD_DOOR = "/api/v1/storage/keyman-vault/set-the-keyman-admin-password-from-an-old-password-to-a-new-password"
+FLIP_BREAKER_DOOR = "/api/v1/storage/keyman-vault/evict-the-factory-skeleton-key-and-flip-the-ownership-breaker"
 _CHANGE_APPLIANCE_PIN = "/api/v1/appliance/exousia-attendance/change-the-household-pin-under-the-current-exousia-attendance"
 VAULT_AUTO_UNLOCK_DOOR = "/api/v1/storage/vault-unlock/set-vault-auto-unlock-posture-on-or-off"
 _REBIS_STATUS = "/api/v1/network/rebis/status"
 _ADMIN_PASSWORD_TIMEOUT = 310  # The door has a 300-second deadline.
+_FLIP_BREAKER_TIMEOUT = 310  # The door has a 300-second deadline.
 _ADMIN_PASSWORD_UNCONFIRMED = "Could not confirm the password change."
+_FLIP_BREAKER_UNCONFIRMED = "Could not confirm that the ownership breaker was flipped."
 _PIN_CHANGE_UNCONFIRMED = "Could not confirm the Appliance PIN change."
-_OWNER_PASSWORD_DESCRIPTION = "Signs you in as the owner and unlocks the encrypted vault."
+_OWNER_PASSWORD_DESCRIPTION = (
+    "Changing your Owner Password updates your owner sign-in and sets or updates your personal vault unlock password. "
+    "It keeps your physical Appliance Skeleton Key sticker working for vault recovery if it is still enabled. "
+    "Your Appliance PIN stays separate."
+)
 _PIN_DESCRIPTION = "Confirms sensitive settings changes."
 _AUTO_UNLOCK_DESCRIPTION = ("On: the vault opens automatically at startup. Off: after shutdown or restart, "
                             "it stays locked until you unlock it with your password.")
@@ -248,10 +255,7 @@ def _add_admin_password_row(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any
             return
 
         dialog, content = _form_dialog(Adw, Gtk, "Change Owner Password")
-        fields = Adw.PreferencesGroup(title="Your new password", description=(
-            "Your new Owner Password replaces the password you use to sign in and unlock the encrypted vault. "
-            "It does not change your Appliance PIN. Keep your Appliance Skeleton Key sticker somewhere safe."
-        ))
+        fields = Adw.PreferencesGroup(title="Your new password", description=_OWNER_PASSWORD_DESCRIPTION)
         current, new, confirm = entries = tuple(_password_row(Adw, Gtk, title) for title in (
             "Current Password", "New Password", "Confirm New Password",
         ))
@@ -335,15 +339,138 @@ def _form_dialog(Adw: Any, Gtk: Any, title: str) -> tuple[Any, Any]:
     return dialog, content
 
 
-def _form_actions(Gtk: Any, dialog: Any, content: Any, label: str) -> Any:
+def _form_actions(Gtk: Any, dialog: Any, content: Any, label: str, *, destructive: bool = False) -> Any:
     buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
     cancel, save = Gtk.Button(label="Cancel"), Gtk.Button(label=label)
-    save.add_css_class("suggested-action")
+    save.add_css_class("destructive-action" if destructive else "suggested-action")
     cancel.connect("clicked", lambda _button: dialog.close())
     buttons.append(cancel)
     buttons.append(save)
     content.append(buttons)
     return save
+
+
+def _breaker_ready(owner_password: str, confirmed: bool) -> bool:
+    return confirmed is True and bool(owner_password.strip()) and "\0" not in owner_password
+
+
+def _breaker_warning(profile: str | None) -> str:
+    warning = (
+        "Your physical Appliance Skeleton Key sticker will permanently stop working. "
+        "HOMESERVER LLC cannot recover your device if you forget your Owner Password.\n\n"
+        "If you use Backblaze disaster recovery, you must update your offline recovery credentials."
+    )
+    if profile == "homeserver":
+        warning += (
+            "\n\nIf web apps such as Forgejo, FileBrowser, or Calibre-Web still use the initial sticker password, "
+            "change the password inside each app. This action does not change those app accounts."
+        )
+    return warning
+
+
+def _submit_flip_breaker(owner_password: str, confirmed: bool, parent: Any) -> str:
+    if not _breaker_ready(owner_password, confirmed):
+        return "Enter your current Owner Password and confirm that the sticker will stop working."
+    payload = {"owner_password": owner_password, "confirm_evict_factory_skeleton_key": True}
+    try:
+        ok, receipt = _post_attended(FLIP_BREAKER_DOOR, payload, _FLIP_BREAKER_TIMEOUT, parent)
+        signal = _common._refusal_signal(receipt)
+        if signal in ATTENDANCE_REFUSALS:
+            return _ATTENDANCE_NEEDED
+        if ok and _common._receipt_ok(receipt) and not signal and receipt.get("converged") is not False:
+            return "Ownership breaker flipped on this device."
+        return {
+            "keyman-breaker-owner-password-matches-skeleton": (
+                "Change your Owner Password to one different from the Appliance Skeleton Key sticker first."
+            ),
+            "keyman-breaker-slot2-not-verified": (
+                "Change your Owner Password first to set a personal vault unlock password, then try again."
+            ),
+            "keyman-owner-password-invalid": "The current Owner Password was not accepted.",
+            "keyman-breaker-vault-required": "Unlock your encrypted vault before flipping the breaker.",
+        }.get(signal, _FLIP_BREAKER_UNCONFIRMED)
+    finally:
+        payload.clear()
+        owner_password = ""
+
+
+def _add_flip_breaker_group(Adw: Any, GLib: Any, Gtk: Any, page: Any) -> None:
+    group = _common._group(Adw, page, "Full Ownership")
+    description = "Permanently remove the physical Appliance Skeleton Key sticker as a recovery option."
+    row = Adw.ActionRow(title="Remove Factory Sticker Recovery", subtitle=description,
+                        use_markup=False, selectable=False)
+    launch = Gtk.Button(label="Flip the Breaker…", valign=Gtk.Align.CENTER)
+    launch.add_css_class("destructive-action")
+    row.add_suffix(launch)
+    row.set_activatable_widget(launch)
+    group.add(row)
+    active_dialog = None
+
+    def finished(message: str | None, _error: str | None) -> bool:
+        row.set_subtitle(f"{description}\n{message or _FLIP_BREAKER_UNCONFIRMED}")
+        launch.set_sensitive(True)
+        return False
+
+    def open_dialog(_button: Any) -> None:
+        nonlocal active_dialog
+        if active_dialog is not None or not launch.is_sensitive() or not page.get_mapped():
+            return
+        dialog, content = _form_dialog(Adw, Gtk, "Flip the Breaker")
+        fields = Adw.PreferencesGroup(description=_breaker_warning(_read_profile()))
+        password = _password_row(Adw, Gtk, "Current Owner Password")
+        confirmation = Adw.SwitchRow(
+            title="I understand my physical Appliance Skeleton Key sticker will permanently stop working",
+            use_markup=False,
+        )
+        fields.add(password)
+        fields.add(confirmation)
+        content.append(fields)
+        apply = _form_actions(Gtk, dialog, content, "Flip the Breaker", destructive=True)
+
+        def validate(*_args: Any) -> None:
+            apply.set_sensitive(_breaker_ready(password.get_text(), confirmation.get_active()))
+
+        def clear_fields(_widget: Any = None) -> None:
+            password.set_text("")
+            confirmation.set_active(False)
+
+        def closed(_dialog: Any) -> None:
+            nonlocal active_dialog
+            clear_fields()
+            active_dialog = None
+
+        def submit(_button: Any) -> None:
+            if active_dialog is not dialog or not launch.is_sensitive() or not page.get_mapped():
+                return
+            owner_password, confirmed = password.get_text(), confirmation.get_active()
+            try:
+                if not _breaker_ready(owner_password, confirmed):
+                    return
+                clear_fields()
+                launch.set_sensitive(False)
+                row.set_subtitle(f"{description}\nFlipping the ownership breaker…")
+                dialog.close()
+                _common._background(GLib, partial(_submit_flip_breaker, owner_password, confirmed, page), finished)
+            finally:
+                owner_password = ""
+                clear_fields()
+
+        password.connect("changed", validate)
+        confirmation.connect("notify::active", validate)
+        apply.connect("clicked", submit)
+        dialog.connect("unmap", clear_fields)
+        dialog.connect("closed", closed)
+        validate()
+        active_dialog = dialog
+        dialog.present(page)
+        password.get_delegate().grab_focus()
+
+    def page_unmapped(_page: Any) -> None:
+        if active_dialog is not None:
+            active_dialog.force_close()
+
+    launch.connect("clicked", open_dialog)
+    page.connect("unmap", page_unmapped)
 
 
 def _submit_pin_change(payload: dict[str, Any], page: Any) -> str:
@@ -458,14 +585,18 @@ def _boot_recommendation(profile: str | None, posture: str | None) -> str:
     return ""
 
 
-def _read_boot_context() -> tuple[str | None, str | None]:
+def _read_profile() -> str | None:
     try:
         data = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
-        return None, None
-    profile = normalize_profile(data.get("profile")) if isinstance(data, dict) else None
+        return None
+    return normalize_profile(data.get("profile")) if isinstance(data, dict) else None
+
+
+def _read_boot_context() -> tuple[str | None, str | None]:
+    profile = _read_profile()
     if profile != "hometv":
-        return profile if isinstance(profile, str) else None, None
+        return profile, None
 
     ok, receipt = _post(_REBIS_STATUS, {}, 3)
     final = receipt.get("final_receipt", receipt.get("final"))
@@ -1003,5 +1134,6 @@ def build_widget() -> Any:
     _add_admin_password_row(Adw, GLib, Gtk, page, vault)
     _add_appliance_pin_group(Adw, GLib, Gtk, page)
     _add_access_security(Adw, GLib, Gtk, page)
+    _add_flip_breaker_group(Adw, GLib, Gtk, page)
     page.connect("map", refresh)
     return page
