@@ -9,7 +9,7 @@ _sync = import_module("agathodaimon.storage.backup.nas-sync._sync")
 
 def run(request, planned):
     started = time.monotonic()
-    metadata = {"action": "sync", "dryRun": planned,
+    metadata = {"action": "sync", "dry-run": planned,
                 "acceptShrink": request.payload.get("accept-shrink", False),
                 "baseline": request.payload.get("baseline")}
     try:

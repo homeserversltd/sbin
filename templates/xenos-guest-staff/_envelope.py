@@ -84,8 +84,8 @@ def read(*, known_fields: Sequence[str] = (), declared_flags: Sequence[str] = ()
     return Request(value, True, payload, raw, value["intent_id"], value["transition"],
                    value["version"], value["timestamp"], secret_fields=secret)
 def _outcome(receipt: Mapping[str, Any]) -> str:
-    first_missing_signal = receipt.get("firstMissingSignal")
-    return "failed" if receipt.get("ok") is False or receipt.get("verified") is False or (first_missing_signal and first_missing_signal != "none") else "ok"
+    first_missing_signal = receipt.get("first_missing_signal")
+    return "failed" if receipt.get("ok") is False or receipt.get("verified") is False or first_missing_signal else "ok"
 def attach(receipt: dict[str, Any], request: Request) -> dict[str, Any]:
     result = redact_echo(receipt, request.secret_fields)
     if not request.envelope: return result

@@ -38,16 +38,16 @@ def _help(path: Path) -> None:
                       "description":"Navigate the guest staff commands; help makes no changes.",
                       "ok":True, "verbs":children,
                       "next_commands":[f"{command} {shlex.quote(child)} --help" for child in children] or [f"{command} --help"],
-                      "mutationPerformed":False}))
+                      "mutation_performed":False}))
 
 def _refuse(signal: str, path: Path = ROOT, token: str | None = None) -> int:
     prefix = " ".join(shlex.quote(part) for part in path.relative_to(ROOT).parts)
     command = f"{shlex.quote(sys.executable)} {shlex.quote(str(ROOT / 'cli.py'))}"
     if prefix:
         command += f" {prefix}"
-    print(json.dumps({"ok": False, "firstMissingSignal": signal, "token": token,
+    print(json.dumps({"ok": False, "first_missing_signal": signal, "token": token,
                       "valid_verbs": _children(path), "next_commands": [f"{command} --help"],
-                      "mutationPerformed": False}))
+                      "mutation_performed": False}))
     return 2
 
 def _slash_target(raw_path: str) -> Path | None:
@@ -85,7 +85,7 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
     mod = _load(path)
     fn = getattr(mod, "main", None)
     if fn is None:
-        print(json.dumps({"schema":"agathodaimon.cli.read.v1","path":str(path.parent.relative_to(ROOT)),"ok":True,"envelope":echo_undeclared(envelope),"mutationPerformed":False}))
+        print(json.dumps({"schema":"agathodaimon.cli.read.v1","path":str(path.parent.relative_to(ROOT)),"ok":True,"envelope":echo_undeclared(envelope),"mutation_performed":False}))
         return 0
     original_stdin = sys.stdin
     try:
@@ -99,7 +99,7 @@ def _invoke_envelope(path: Path, envelope: dict, raw_envelope: str | None = None
             command = transition.rstrip("/").rsplit("/", 1)[-1]
             return int(fn([command]) or 0)
         except Exception as exc:
-            print(json.dumps({"schema": "agathodaimon.cli.envelope.v1", "ok": False, "error": str(exc), "mutationPerformed": False}))
+            print(json.dumps({"schema": "agathodaimon.cli.envelope.v1", "ok": False, "error": str(exc), "mutation_performed": False}))
             return 1
     finally:
         sys.stdin = original_stdin
@@ -164,7 +164,7 @@ def main(argv=None):
     if "--help" in remainder: _help(path); return 0
     mod=_load(path/"index.py"); fn=getattr(mod,"main",None)
     if fn is None:
-        print(json.dumps({"schema":"agathodaimon.read.v1","path":str(path.relative_to(ROOT)),"ok":True,"mutationPerformed":False})); return 0
+        print(json.dumps({"schema":"agathodaimon.read.v1","path":str(path.relative_to(ROOT)),"ok":True,"mutation_performed":False})); return 0
     try: return int(fn(remainder) or 0)
     except TypeError as exc:
         if "positional argument" not in str(exc) and "positional arguments" not in str(exc): raise

@@ -1,7 +1,6 @@
 """Run one memory-maintenance pass as the account that owns the store."""
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import pwd
@@ -89,16 +88,7 @@ def dispatch(request=None, *, dry_run=False, user_id=None):
 
 
 def main(args=None):
-    parser = argparse.ArgumentParser(prog="local-ai nap")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--user-id")
-    try:
-        options = parser.parse_args(args or [])
-    except SystemExit as exc:
-        if exc.code == 0:
-            return 0
-        if exc.code != 2:
-            raise
+    if args:
         print(json.dumps({"ok": False, "first_missing_signal": "agathodaimon-local-ai-nap-arguments-invalid",
                           "mutation_performed": False}))
         return 2
@@ -109,6 +99,6 @@ def main(args=None):
     except ValueError:
         print(json.dumps({"ok": False, "first_missing_signal": "nap-envelope-invalid"}))
         return 2
-    value = dispatch(request, dry_run=options.dry_run, user_id=options.user_id)
+    value = dispatch(request)
     print(json.dumps(value, separators=(",", ":")))
     return 0 if value.get("ok") else 1

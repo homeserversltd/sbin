@@ -42,7 +42,7 @@ With nothing to propose, it restores the original checkout and removes the
 newly created branch if it exists.
 
 An absent or null branch generates `thyrsus/<UTC yyyymmdd-hhmmss>`. Read `ok`,
-`branch`, `pr_url` and `firstMissingSignal`; show the human the pull request URL.
+`branch`, `pr_url` and `first_missing_signal`; show the human the pull request URL.
 A failed push or pull request never reports success. Earlier local commits,
 branches and any successful push remain in place; `attempt` reports the
 completed steps. There is no automatic rollback or hidden retry.
@@ -50,7 +50,7 @@ completed steps. There is no automatic rollback or hidden retry.
 Send the `admit` envelope only with the customer's approval for the pull request
 or their standing permission. A non-administrative route does not grant permission to merge.
 This merges through Forgejo and reads its merged state back; read `ok`,
-`merged_sha` and `firstMissingSignal`.
+`merged_sha` and `first_missing_signal`.
 
 The Forgejo token rests encrypted in Keyman at `/vault/.keys/forgejo_token.key`.
 Thyrsus uses a regular, nonempty vault entry first. When that entry is missing,
@@ -67,7 +67,7 @@ does not establish authentication or readiness to merge.
 repository and pushes its initial `main` branch. The directory must already
 exist and belong to its custodian. The remote is created under the token's
 authenticated login. The id is a lowercase slug of 2–40
-letters, digits and hyphens. Read `repo_url`, `path`, `next`, `firstMissingSignal`
+letters, digits and hyphens. Read `repo_url`, `path`, `next`, `first_missing_signal`
 and `attempt`. This command does not add the tab to HomeServer. If a later step
 fails, the created repository and any local work remain; inspect `attempt`
 before trying again.

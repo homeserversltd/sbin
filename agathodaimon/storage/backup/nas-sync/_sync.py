@@ -72,7 +72,7 @@ def dispatch(x):
  if actuator!="nas-sync": raise Refusal("agathodaimon-nas-request-invalid")
  metadata=x["metadata"] if "metadata" in x else body.get("metadata") if isinstance(body,dict) else None
  if not isinstance(metadata,dict): raise Refusal("agathodaimon-nas-request-invalid")
- p=metadata; action=p.get("action"); planned=p.get("dryRun",False); override=p.get("acceptShrink",False); baseline=p.get("baseline")
+ p=metadata; action=p.get("action"); planned=p.get("dry-run",False); override=p.get("acceptShrink",False); baseline=p.get("baseline")
  if action!="sync": raise Refusal("agathodaimon-nas-action-invalid")
  if type(planned) is not bool or type(override) is not bool: raise Refusal("agathodaimon-nas-planned-invalid")
  if baseline is not None:
@@ -128,7 +128,7 @@ def main(argv=None):
   body=request.value.get("payload")
   metadata=request.value.get("metadata")
   if metadata is None and isinstance(body,dict): metadata=body.get("metadata")
-  if isinstance(metadata,dict) and metadata.get("action")=="sync" and metadata.get("dryRun") is not True:
+  if isinstance(metadata,dict) and metadata.get("action")=="sync" and metadata.get("dry-run") is not True:
    record_deed(v,started)
   v=_envelope.attach(v,request)
  print(json.dumps(v,sort_keys=True)); return 0 if v["outcome"]=="ok" else int(v.get("exitCode",1)) or 1

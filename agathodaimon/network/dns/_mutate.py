@@ -27,7 +27,7 @@ def stop_apply(manager, target, drop_in, dry_run):
     target = manager.TARGET_NAME
     if not isinstance(dry_run, bool):
         raise DnsError("dns-dry-run-invalid")
-    metadata = {"target": target, "dropIn": drop_in, "dryRun": dry_run}
+    metadata = {"target": target, "dropIn": drop_in, "dry-run": dry_run}
     if not dry_run:
         return apply(manager, metadata)
     # A stop's dry-run is a read-only plan, not the legacy staged validation.

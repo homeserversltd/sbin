@@ -968,7 +968,7 @@ class DnsManager:
             raise DnsError("dns-metadata-invalid")
         target = self._safe_target(metadata.get("target"))
         candidate = self._validate_payload(metadata.get("dropIn"))
-        dry_run = metadata.get("dryRun", False)
+        dry_run = metadata.get("dry-run", False)
         if not isinstance(dry_run, bool):
             raise DnsError("dns-dry-run-invalid")
         previous = target.read_bytes() if target.exists() else None

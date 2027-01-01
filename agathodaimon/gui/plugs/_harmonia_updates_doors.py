@@ -22,7 +22,8 @@ CHECK_DOOR = "/api/v1/appliance/harmonia-update-engine/verify-whether-a-harmonia
 UPDATE_DOOR = "/api/v1/appliance/harmonia-update-engine/converge-this-appliance-to-the-latest-harmonia-sources-now"
 MODULES_DOOR = "/api/v1/appliance/harmonia-module-profile/list-all-modules-with-enabled-state-and-metadata"
 MODULE_TOGGLE_DOOR = "/api/v1/appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id"
-MODULE_MODE_DOOR = "/api/v1/update/module-mode"
+MODULE_MODE_READ_DOOR = "/api/v1/update/module-mode/read"
+MODULE_MODE_SET_DOOR = "/api/v1/update/module-mode/set"
 HISTORY_DOOR = "/api/v1/appliance/harmonia-update-engine/list-every-harmonia-update-history-entry"
 HEADLINE_DOOR = "/api/v1/appliance/harmonia-update-engine/read-the-update-headline-from-the-pending-interactable-files-and-the-last-run"
 INTERACTABLES_DOOR = "/api/v1/appliance/harmonia-pending-interactables/list-every-pending-harmonia-interactable"
@@ -88,7 +89,7 @@ def _toggle_timer(payload: dict[str, Any] | None, prompt: Callable[[], str | Non
 
 
 def _read_safe_modules() -> set[str]:
-    receipt = _settings_request(MODULE_MODE_DOOR, {})
+    receipt = _settings_request(MODULE_MODE_READ_DOOR, {})
     if not _receipt_ok(receipt):
         raise RuntimeError(_receipt_error(receipt, "Safe mode status read refused."))
     safe_modules = receipt.get("safe_modules")
@@ -99,7 +100,7 @@ def _read_safe_modules() -> set[str]:
 
 def _set_safe_mode(identifier: str, safe: bool, prompt: Callable[[], str | None]) -> dict[str, Any]:
     payload = {"module": identifier, "mode": "safe" if safe else "developer"}
-    return _attended_request(MODULE_MODE_DOOR, payload, prompt)
+    return _attended_request(MODULE_MODE_SET_DOOR, payload, prompt)
 
 
 def _is_core_module(item: dict[str, Any], safe_modules: set[str] | None) -> bool:
