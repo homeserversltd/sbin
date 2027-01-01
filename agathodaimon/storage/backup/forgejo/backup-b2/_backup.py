@@ -22,6 +22,8 @@ from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
 from agathodaimon._nidus.run import popen as nidus_popen, run as nidus_run
 from agathodaimon._nidus.unit import systemctl
 from agathodaimon.storage.backup.backblaze import shared as backblaze
+from agathodaimon.storage.backup.backblaze._keyman import restic_password
+from agathodaimon.storage.backup.backblaze._restic import restic_command
 
 ACTUATOR = "backblaze-forgejo-b2-push"
 APP_INI = Path("/opt/forgejo/custom/conf/app.ini")
@@ -313,7 +315,15 @@ def backup_child(args, **kwargs):
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-def prepare_repository(row, env):
+@contextmanager
+def restic_backup_child(args, env, password):
+    with restic_command(args, password=password) as (argv, fds), \
+            backup_child(argv, pass_fds=fds, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        yield child
+
+
+def prepare_repository(row, env, *, password=None):
     # Repository preparation may launch restic too: supervise its whole group.
     watched = {signal.SIGALRM, signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, watched)
@@ -327,7 +337,7 @@ def prepare_repository(row, env):
                 os.setpgid(0, 0)
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous)
                 try:
-                    backblaze.ensure_repository(row, env)
+                    backblaze.ensure_repository(row, env, password=password)
                     result = ["ok"]
                 except backblaze.Refusal as error:
                     result = ["refused", error.step, error.reason]
@@ -367,10 +377,10 @@ def prepare_repository(row, env):
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-def capture_restic_error(stream, env, application_key, result):
+def capture_restic_error(stream, env, application_key, password, result):
     """Drain stderr concurrently, redact before retaining a bounded line tail."""
-    values = [bytes(application_key)]
-    for key in ("B2_ACCOUNT_ID", "B2_ACCOUNT_KEY", "RESTIC_PASSWORD", "RESTIC_REPOSITORY"):
+    values = [bytes(application_key), password.encode()]
+    for key in ("B2_ACCOUNT_ID", "B2_ACCOUNT_KEY", "RESTIC_REPOSITORY"):
         if env.get(key):
             values.append(env[key].encode())
     repo = env.get("RESTIC_REPOSITORY", "")
@@ -493,12 +503,13 @@ def backup(bucket):
                 source_paths.append(paths['lfs'])
             sources = list(dict.fromkeys(str(p) for p in source_paths))
             try:
-                with backup_child(["/usr/bin/restic", "--no-cache", "backup", "--json", "--tag", "forgejo",
-                                          "--exclude-file", str(exclude_file), "--", *sources], env=env,
-                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                password = restic_password(record_deed=False)
+                with restic_backup_child(["backup", "--json", "--tag", "forgejo", "--exclude-file",
+                                          str(exclude_file), "--", *sources], env, password) as child:
                     assert child.stdout is not None and child.stderr is not None
                     captured = []
-                    reader = threading.Thread(target=capture_restic_error, args=(child.stderr, env, application_key, captured), daemon=True)
+                    reader = threading.Thread(target=capture_restic_error,
+                                              args=(child.stderr, env, application_key, password, captured), daemon=True)
                     reader.start()
                     for line in child.stdout:
                         try:
@@ -517,6 +528,8 @@ def backup(bucket):
                         refuse("restic-backup", "restic-backup-failed")
             except OSError:
                 refuse("restic-backup", "restic-unavailable")
+            except backblaze.Refusal as error:
+                refuse(error.step, error.reason)
             outcome = "ok"
     except Refusal as error:
         failure = error.reason

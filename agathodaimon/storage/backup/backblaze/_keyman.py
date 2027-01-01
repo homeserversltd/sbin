@@ -1,12 +1,17 @@
 from __future__ import annotations
-from ._store import base64, hashlib, subprocess, json, urllib, KEYMAN, KeymanExportError, export_credential, Refusal, fail, skeleton_path, keyman_service
+from ._store import base64, hashlib, subprocess, json, urllib, KEYMAN, KeymanExportError, export_credential, Refusal, fail, skeleton_path, keyman_service, scratch_root, atomic_replace
 from agathodaimon.lib.keyman_custody import call as custody_call, keyman_receipt_ok
+from agathodaimon.lib.keyman_export.index import BACKBLAZE_RESTIC_KEY as RESTIC_KEYMAN_SERVICE, MISSING_KEY
 from agathodaimon._nidus.run import run as nidus_run
 
 SEED_ATTEMPTED = False
+RESTIC_SALT = b'homeserver_backblaze_restic_v2'
 
 def derivation(raw, salt):
     return base64.b64encode(hashlib.pbkdf2_hmac('sha256', raw, salt, 100000, 32)).decode('ascii')
+
+def owner_restic_password(owner_password: bytes) -> str:
+    return derivation(owner_password, RESTIC_SALT)
 
 def skeleton_password():
     try:
@@ -18,13 +23,70 @@ def skeleton_password():
             del secret[-1:]
         if not secret:
             fail('skeleton', 'skeleton-key-empty')
-        return derivation(secret, b'homeserver_backblaze_restic_v2')
+        return derivation(secret, RESTIC_SALT)
     finally:
         secret[:] = b'\0' * len(secret)
 
-def credentials(bucket):
+def stored_restic_password(*, record_deed=True) -> str | None:
+    root = scratch_root()
+    if root is not None:
+        try:
+            value = (root / RESTIC_KEYMAN_SERVICE).read_text(encoding='ascii')
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeError):
+            fail('keyman', 'restic-key-unavailable')
+    else:
+        try:
+            username, password = export_credential(RESTIC_KEYMAN_SERVICE, record_deed=record_deed)
+        except KeymanExportError as error:
+            if error.signal == MISSING_KEY:
+                return None
+            fail('keyman', 'keyman-' + error.signal)
+        try:
+            if username != RESTIC_KEYMAN_SERVICE.encode('ascii'):
+                fail('keyman', 'restic-key-invalid')
+            value = password.decode('ascii')
+        except UnicodeError:
+            fail('keyman', 'restic-key-invalid')
+        finally:
+            username[:] = b'\0' * len(username)
+            password[:] = b'\0' * len(password)
+    if not value or any(ch in value for ch in '\0\r\n'):
+        fail('keyman', 'restic-key-invalid')
+    return value
+
+def restic_password(*, record_deed=True) -> str:
+    value = stored_restic_password(record_deed=record_deed)
+    return skeleton_password() if value is None else value
+
+def seed_restic_key(derived_password: str) -> None:
+    # A Stage 3 retry should not replace an already verified record.
+    if stored_restic_password() == derived_password:
+        return
+    root = scratch_root()
+    service = RESTIC_KEYMAN_SERVICE
+    material = bytearray()
     try:
-        return export_credential(keyman_service(bucket))
+        if root is not None:
+            atomic_replace(root / service, derived_password.encode('ascii'), 0o600, fsync_dir=True)
+        else:
+            material.extend(f'username="{service}"\npassword="{derived_password}"\n'.encode('ascii'))
+            proc = custody_call('newkey', nidus_run, [KEYMAN, 'newkey', '--stdin', '--replace', service],
+                                input=material, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=12, check=False, text=False, deed_target=service)
+            if proc.returncode != 0 or not keyman_receipt_ok(proc.stdout, 'newkey', service):
+                fail('keyman', 'restic-key-seed-refused')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        fail('keyman', 'restic-key-seed-unavailable')
+    finally:
+        material[:] = b'\0' * len(material)
+    if stored_restic_password() != derived_password:
+        fail('keyman', 'restic-key-readback-mismatch')
+
+def credentials(bucket, *, record_deed=True):
+    try:
+        return export_credential(keyman_service(bucket), record_deed=record_deed)
     except KeymanExportError as error:
         fail('keyman', 'keyman-' + error.signal)
 

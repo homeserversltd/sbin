@@ -1,0 +1,16 @@
+{
+  "hand": "envelope",
+  "envelope": {"stdin": "required", "stdin_required_signal": "backblaze-rekey-stdin-required"},
+  "children": [],
+  "sclerite": {
+    "name": "gateway",
+    "features": {
+      "gateway": {
+        "band": true,
+        "verbs": [],
+        "routes": [],
+        "administrative": {"band": true, "verbs": [], "routes": []}
+      }
+    }
+  }
+}

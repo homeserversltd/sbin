@@ -14,8 +14,10 @@ from agathodaimon._nidus.run import run as nidus_run
 
 KEYMAN = "/vault/keyman/keyman"
 SERVICE_NAMES = frozenset({"nas", "nas_backup", "service_suite"})
-# Credential exports (username and password) take any plain Keyman service name.
+# Keep the ordinary credential namespace lowercase. The product Restic seat
+# is deliberately outside the bucket-derived namespace.
 CREDENTIAL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+BACKBLAZE_RESTIC_KEY = "BACKBLAZE_RESTIC_KEY"
 MAX_KEY_FILE_BYTES = 1024 * 1024
 MAX_EXCHANGE_BYTES = 64 * 1024
 EXPORT_TIMEOUT_SECONDS = 10
@@ -290,13 +292,15 @@ def export_key(service_name: str, *,
 
 def export_credential(service_name: str, *,
                       scratch_root: str | os.PathLike[str] | None = None,
-                      exporter: str | os.PathLike[str] | None = None) -> tuple[ExportedKey, ExportedKey]:
+                      exporter: str | os.PathLike[str] | None = None,
+                      record_deed: bool = True) -> tuple[ExportedKey, ExportedKey]:
     """Export one service's username and password through the same per-call exchange."""
-    if not isinstance(service_name, str) or not CREDENTIAL_NAME.fullmatch(service_name):
+    if not isinstance(service_name, str) or (
+            service_name != BACKBLAZE_RESTIC_KEY and not CREDENTIAL_NAME.fullmatch(service_name)):
         _refuse(SERVICE_NAME_INVALID)
     username = ExportedKey()
     try:
-        password = _export(service_name, scratch_root, exporter, username)
+        password = _export(service_name, scratch_root, exporter, username, record_deed=record_deed)
     except BaseException:
         for index in range(len(username)):
             username[index] = 0
@@ -306,8 +310,8 @@ def export_credential(service_name: str, *,
 
 
 def _export(service_name: str, scratch_root: str | os.PathLike[str] | None,
-            exporter: str | os.PathLike[str] | None,
-            username_out: bytearray | None) -> ExportedKey:
+            exporter: str | os.PathLike[str] | None, username_out: bytearray | None,
+            *, record_deed: bool = True) -> ExportedKey:
     scratch_mode = scratch_root is not None or exporter is not None
     if not scratch_mode and os.geteuid() != 0:
         _refuse(NON_ROOT)
@@ -356,11 +360,16 @@ def _export(service_name: str, scratch_root: str | os.PathLike[str] | None,
             child_environment["KEYMAN_ROOT"] = layout.child_root
         try:
             from agathodaimon.lib.keyman_custody import call as custody_call
-            result = custody_call("export", nidus_run, [layout.keyman, "export", service_name],
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, env=child_environment,
-                                  timeout=EXPORT_TIMEOUT_SECONDS, check=False, text=False,
-                                  deed_target=service_name)
+            argv = [layout.keyman, "export", service_name]
+            options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, env=child_environment,
+                           timeout=EXPORT_TIMEOUT_SECONDS, check=False, text=False)
+            # A query may read through the same Keyman command without
+            # recording a staff deed; Keyman still owns the entire exchange.
+            if record_deed:
+                result = custody_call("export", nidus_run, argv, deed_target=service_name, **options)
+            else:
+                result = nidus_run(argv, **options)
         except subprocess.TimeoutExpired:
             _refuse(EXPORT_TIMEOUT)
         except OSError:
