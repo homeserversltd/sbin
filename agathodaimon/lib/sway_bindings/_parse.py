@@ -161,11 +161,11 @@ def sway_bindings(paths: list[Path], *, detailed: bool = False):
             tokens, spans, line_end = tokens_with_spans(line)
             if not tokens:
                 continue
-            bind_name, name = name, ""
             command = tokens[0]
             if command == "set" and len(tokens) >= 3 and tokens[1].startswith("$"):
                 variables[tokens[1][1:]] = " ".join(tokens[2:])
                 continue
+            bind_name, name = name, ""
             if command == "mode" and len(tokens) > 1 and "{" in line[:line_end]:
                 modes.append(expand_variables(tokens[1], variables))
                 continue

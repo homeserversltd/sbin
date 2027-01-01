@@ -412,16 +412,22 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 "windowcontrols > button.close {"
                 " background-color: @destructive_bg_color; color: @destructive_fg_color; }"
                 """
-                .keybind-cap { padding: 4px; min-height: 34px; min-width: 0;
-                    border: 1px solid @borders; border-radius: 7px; box-shadow: none; }
-                .keybind-key-name { font-weight: bold; }
+                .keybind-cap { padding: 3px 2px; min-height: 52px; min-width: 0;
+                    border: 2px solid @borders; border-radius: 8px; box-shadow: none; }
+                .keybind-key-name { font-weight: bold; font-size: 17px; }
+                .keybind-action { font-size: 12px; font-weight: 600; }
+                .keybind-custom .keybind-key-name { text-decoration-line: underline; }
                 .keybind-unbound { color: @window_fg_color; opacity: 0.58;
                     background: @window_bg_color; }
-                .keybind-lit, .keybind-layer:checked { background: @accent_bg_color;
+                .keybind-lit { color: @window_fg_color; background-color: @card_bg_color;
+                    background-image: linear-gradient(alpha(@accent_bg_color, 0.16),
+                                                      alpha(@accent_bg_color, 0.16));
+                    border-color: @accent_bg_color; box-shadow: 0 2px 2px alpha(@window_fg_color, 0.15); }
+                .keybind-mod-active, .keybind-layer:checked { background: @accent_bg_color;
                     color: @accent_fg_color; }
-                .keybind-cap:hover { border-color: @window_fg_color; }
+                .keybind-lit:hover { box-shadow: 0 0 0 1px @accent_bg_color; }
                 .keybind-layer, .keybind-chip { border-radius: 999px;
-                    border: 1px solid @borders; padding: 3px 10px; min-height: 22px; }
+                    border: 1px solid @borders; padding: 4px 12px; min-height: 24px; }
                 .keybind-chip, .keybind-inspector { color: @window_fg_color;
                     background: @card_bg_color; }
                 .keybind-inspector { border: 1px solid @borders; border-radius: 10px; padding: 10px; }

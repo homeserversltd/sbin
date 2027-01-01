@@ -1,6 +1,7 @@
 """Read-only visual key map for the Settings header."""
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass
 
@@ -17,7 +18,8 @@ _KEY_ROWS = (
     tuple((key, 2) for key in ("Esc", *"1234567890", "minus", "equal")) + (("BackSpace", 4),),
     (("Tab", 3),) + tuple((key, 2) for key in (*"QWERTYUIOP", "bracketleft", "bracketright")) + (("backslash", 3),),
     (("Caps_Lock", 4),) + tuple((key, 2) for key in (*"ASDFGHJKL", "semicolon", "apostrophe")) + (("Enter", 4),),
-    (("Shift", 4),) + tuple((key, 2) for key in (*"ZXCVBNM", "comma", "period", "slash")) + (("", 4), ("Up", 2)),
+    (("Shift", 3),) + tuple((key, 2) for key in (*"ZXCVBNM", "comma", "period", "slash"))
+    + (("Shift_R", 3), ("Up", 2), ("Delete", 2)),
     (("Ctrl", 3), ("Super", 3), ("Alt", 3), ("Space", 12), ("AltGr", 3),
      ("Left", 2), ("Down", 2), ("Right", 2)),
 )
@@ -29,10 +31,13 @@ _MODIFIER_KEYSYMS = {
 _KEY_LABELS = {
     "minus": "−", "equal": "=", "BackSpace": "⌫", "bracketleft": "[", "bracketright": "]", "backslash": "\\",
     "Caps_Lock": "Caps", "semicolon": ";", "apostrophe": "’", "comma": ",", "period": ".", "slash": "/",
-    "Left": "←", "Right": "→", "Up": "↑", "Down": "↓",
+    "Left": "←", "Right": "→", "Up": "↑", "Down": "↓", "Shift_R": "Shift", "Delete": "Del",
 }
-_GRID_KEYS = {key.casefold(): key for row in _KEY_ROWS for key, _ in row if key}
+_GRID_KEYS = {key.casefold(): key for row in _KEY_ROWS for key, _ in row}
+_GRID_KEYS["shift_l"] = "Shift"
 _SPECIAL = "Media & Special"
+_PRIMARY_LAYERS = ("Super", "Super+Shift", "Super+Ctrl", "Alt", _SPECIAL)
+_MORE = "More"
 
 
 def dismisses_on_key(name: str | None) -> bool:
@@ -54,7 +59,11 @@ def _action_name(members):
         value = members[0].get(field)
         if isinstance(value, str) and value.strip():
             return value.strip()
-    return "Unnamed shortcut"
+    return "Unnamed Shortcut"
+
+
+def _title_action(action):
+    return " ".join(word if word.isupper() else word.capitalize() for word in action.split())
 
 
 def _chord_label(binding):
@@ -68,7 +77,9 @@ def project_bindings(bindings):
     for members in fold_bindings(bindings):
         action = _action_name(members)
         labels = tuple(dict.fromkeys(_chord_label(row) for row in members))
-        legend[_binding_kind(members)].append((action, labels))
+        name = members[0].get("name")
+        title = _title_action(action) if isinstance(name, str) and name.strip() else _short_action(action)
+        legend[_binding_kind(members)].append((title, labels))
         for row in members:
             keys = _binding_keys(row)
             parts = key_parts(keys)
@@ -77,8 +88,6 @@ def project_bindings(bindings):
             cap = _GRID_KEYS.get(parts[-1].casefold()) if parts and row.get("type") != "bindcode" else None
             if row.get("type") != "bindcode" and (raw.startswith("xf86") or raw == "print"):
                 layer, cap = _SPECIAL, parts[-1]
-            elif raw.startswith(("button", "mouse:", "btn_")):
-                layer, cap = _SPECIAL, None
             elif mods <= set(_MODIFIERS):
                 layer = "+".join(mod for mod in _MODIFIERS if mod in mods) or "No modifiers"
             else:
@@ -88,14 +97,57 @@ def project_bindings(bindings):
                 label, cap, layer, row.get("overridden") is True, action,
                 tuple(other for other in labels if other != label),
             ))
-    return layers, {group: rows for group, rows in legend.items() if rows}
+    tabs = {name: layers[name] for name in _PRIMARY_LAYERS if name in layers}
+    more = [chord for name, chords in layers.items() if name not in tabs for chord in chords]
+    if more:
+        tabs[_MORE] = more
+    return tabs, {group: rows for group, rows in legend.items() if rows}
 
 
 def _short_action(action):
-    words = action.split()
-    if len(words) > 1 and words[0].casefold() in {"open", "launch", "start"}:
-        words = words[1:]
-    return " ".join(words[:2])
+    """Compact a human action, never a chord or a shell command."""
+    name = " ".join(action.casefold().split())
+    if name == "play/pause":
+        return "Play/Pause"
+    if not re.fullmatch(r"[\w +−↑↓←→-]+", name) or "exec" in name.split() or name.startswith("unnamed "):
+        return "Shortcut"
+    if match := re.fullmatch(r"(move window to )?workspace (\d+)", name):
+        return f"{'To' if match[1] else 'WS'} {match[2]}"
+    if match := re.fullmatch(r"(focus|move)(?: window)? (left|right|up|down|above|below)", name):
+        arrow = {"left": "←", "right": "→", "up": "↑", "down": "↓", "above": "↑", "below": "↓"}[match[2]]
+        return f"{match[1].title()} {arrow}"
+    if match := re.fullmatch(r"make window (narrower|wider|shorter|taller)", name):
+        return "Narrow" if match[1] == "narrower" else match[1].title()
+    if match := re.fullmatch(r"(next|previous) (window|workspace)", name):
+        return f"{'Next' if match[1] == 'next' else 'Prev'} {'Win' if match[2] == 'window' else 'WS'}"
+    if match := re.fullmatch(r"move window to (next|previous) workspace", name):
+        return "To Next" if match[1] == "next" else "To Prev"
+    if "screenshot" in name or "screen capture" in name:
+        return "Win Shot" if "window" in name else "Full Shot" if "full" in name else "Shot"
+    if re.search(r"\b(?:full screen|fullscreen)\b", name):
+        return "Full"
+    if re.fullmatch(r"(?:show or hide|toggle) (?:the )?bar", name):
+        return "Toggle Bar"
+    for term, short in (("volume", "Vol"), ("brightness", "Bright")):
+        if term in name:
+            if re.search(r"\b(up|raise|increase)\b", name):
+                return f"{short} +"
+            if re.search(r"\b(down|lower|decrease)\b", name):
+                return f"{short} −"
+    if re.search(r"\bmute\b", name):
+        return "Mic Mute" if "microphone" in name else "Mute"
+    name = re.sub(r"^(?:open|launch|start) (?:the )?", "", name)
+    short = {"close window": "Close", "kill": "Close", "file manager": "Files",
+             "text editor": "Editor", "terminal": "Term", "app launcher": "Launcher",
+             "calculator": "Calc", "clipboard": "Clip", "clipboard history": "Clip",
+             "lock screen": "Lock", "push to talk": "Talk", "previous track": "Prev Track",
+             "resize window with the mouse": "Resize", "move window with the mouse": "Move"}.get(name)
+    if short:
+        return short
+    words = name.split()
+    if not words or len(words[0]) > 9:
+        return "Shortcut"
+    return _title_action(" ".join(words[:2] if len(words) > 1 and len(words[1]) <= 9 else words[:1]))
 
 
 class _Overlay:
@@ -103,16 +155,21 @@ class _Overlay:
         from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
         self.Gtk, self.Pango = Gtk, Pango
-        # A modal bottom sheet gives both wide and narrow windows Adwaita's
-        # native click-to-dismiss scrim (the floating mode doesn't on Adw 1.7).
-        self.dialog = Adw.Dialog(title="Keybinds", content_width=920, content_height=640,
-                                 presentation_mode=Adw.DialogPresentationMode.BOTTOM_SHEET)
+        window = opener.get_root()
+        self.dialog = Adw.Dialog(title="Keybinds",
+                                 content_width=min(1140, window.get_width() - 48),
+                                 content_height=min(760, window.get_height() - 48),
+                                 presentation_mode=Adw.DialogPresentationMode.FLOATING)
         self.layout = Adw.ToolbarView()
         header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
         close = Gtk.Button(label="Close")
         close.connect("clicked", lambda _button: self.dialog.close())
         header.pack_end(close)
         self.layout.add_top_bar(header)
+        hint = self.label("Press any key to close · click a key for details", "dim-label", "caption")
+        hint.set_halign(Gtk.Align.CENTER)
+        hint.set_margin_bottom(8)
+        self.layout.add_bottom_bar(hint)
         self.dialog.set_child(self.layout)
         self.dialog.set_focus(close)
 
@@ -134,11 +191,27 @@ class _Overlay:
         keys.connect("key-pressed", key_pressed)
         self.dialog.add_controller(keys)
 
+        # Adwaita 1.7's floating scrim blocks input but does not close the dialog.
+        # Capture within the overlay, without relying on Adwaita's private tree.
+        def outside_pressed(gesture, _count, x, y):
+            if window.get_visible_dialog() != self.dialog or not self.layout.get_mapped():
+                return
+            target = self.dialog.pick(x, y, Gtk.PickFlags.DEFAULT)
+            if target is None or (target != self.layout and not target.is_ancestor(self.layout)):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self.dialog.close()
+
+        outside = Gtk.GestureClick(button=1, propagation_phase=Gtk.PropagationPhase.CAPTURE,
+                                   propagation_limit=Gtk.PropagationLimit.NONE)
+        outside.connect("pressed", outside_pressed)
+        self.dialog.add_controller(outside)
+
         self.edit_requested = False
         self.closed = False
 
         def closed(_dialog):
             self.closed = True
+            opener.remove_css_class("suggested-action")
             if not opener.get_mapped():
                 return
             if self.edit_requested:
@@ -147,6 +220,7 @@ class _Overlay:
                 opener.grab_focus()
 
         self.dialog.connect("closed", closed)
+        opener.add_css_class("suggested-action")
         opener.grab_focus()
         self.dialog.present(opener)
 
@@ -182,7 +256,7 @@ class _Overlay:
         layers, legend = project_bindings(bindings)
         if message:
             self.body.append(self.label(message, "dim-label"))
-        tabs = self.flow()
+        tabs = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
         self.body.append(tabs)
         self.keyboard = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.body.append(self.keyboard)
@@ -208,7 +282,7 @@ class _Overlay:
 
         initial = "Super" if "Super" in layers else max(layers, key=lambda name: len(layers[name]))
         first = None
-        for name in sorted(layers, key=lambda name: (name != "Super", name == _SPECIAL, name)):
+        for name in layers:
             tab = Gtk.ToggleButton(label=name, css_classes=["keybind-layer"])
             if first is None:
                 first = tab
@@ -254,23 +328,26 @@ class _Overlay:
 
     def keycap(self, key, chords, active_modifier=False):
         Gtk = self.Gtk
-        cap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.FILL)
-        top = self.label(_KEY_LABELS.get(key, key), "keybind-key-name")
+        cap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=2)
+        glyph = _KEY_LABELS.get(key, key)
+        top = Gtk.Label(label=glyph, justify=Gtk.Justification.CENTER, wrap=True,
+                        css_classes=["keybind-key-name"])
         if any(chord.custom for chord in chords):
-            top.set_text(top.get_text() + " •")
+            cap.add_css_class("keybind-custom")
         cap.append(top)
-        action = self.label(_short_action(chords[0].action) if chords else "", "caption")
-        action.set_wrap(False)
-        action.set_ellipsize(self.Pango.EllipsizeMode.END)
-        action.set_max_width_chars(6)
-        cap.append(action)
         if chords:
-            widget = Gtk.Button(child=cap, css_classes=["keybind-cap", "keybind-lit"])
+            action = Gtk.Label(label=_short_action(chords[0].action), wrap=True,
+                               wrap_mode=self.Pango.WrapMode.WORD_CHAR,
+                               justify=Gtk.Justification.CENTER, css_classes=["keybind-action"])
+            cap.append(action)
+            style = "keybind-mod-active" if active_modifier else "keybind-lit"
+            widget = Gtk.Button(child=cap, css_classes=["keybind-cap", style])
             self.interactive(widget, chords)
         else:
-            widget = cap
-            widget.add_css_class("keybind-cap")
-            widget.add_css_class("keybind-lit" if active_modifier else "keybind-unbound")
+            style = "keybind-mod-active" if active_modifier else "keybind-unbound"
+            widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["keybind-cap", style])
+            cap.set_vexpand(True)
+            widget.append(cap)
         return widget
 
     def show_layer(self, layer, chords):
@@ -278,7 +355,7 @@ class _Overlay:
         self.clear(self.keyboard)
         mapped, unmapped = {}, []
         for chord in chords:
-            if chord.cap is None:
+            if chord.cap is None or layer == _MORE:
                 unmapped.append(chord)
             else:
                 mapped.setdefault(chord.cap, []).append(chord)
@@ -288,23 +365,30 @@ class _Overlay:
                 media.append(self.keycap(key, members))
             self.keyboard.append(media)
 
-        grid = Gtk.Grid(column_homogeneous=True, column_spacing=2, row_spacing=3)
+        grid = Gtk.Grid(column_homogeneous=True, column_spacing=3, row_spacing=4)
+        active_modifiers = set(layer.split("+"))
         for row, entries in enumerate(_KEY_ROWS):
             column = 0
             for key, span in entries:
-                if key:
-                    members = mapped.get(key, []) if layer != _SPECIAL else []
-                    grid.attach(self.keycap(key, members, key in layer.split("+")), column, row, span, 1)
+                members = mapped.get(key, []) if layer != _SPECIAL else []
+                held = ("Shift" if key == "Shift_R" else key) in active_modifiers
+                grid.attach(self.keycap(key, members, held), column, row, span, 1)
                 column += span
         self.keyboard.append(grid)
         if unmapped:
+            overflow = Gtk.Box(spacing=8)
+            caption = Gtk.Label(label="Other keys:", valign=Gtk.Align.START, margin_top=6,
+                                css_classes=["dim-label", "caption"])
+            overflow.append(caption)
             chips = self.flow()
+            chips.set_hexpand(True)
             for chord in unmapped:
                 button = Gtk.Button(label=chord.label + (" •" if chord.custom else ""),
                                     css_classes=["keybind-chip"])
                 self.interactive(button, [chord])
                 chips.append(button)
-            self.keyboard.append(chips)
+            overflow.append(chips)
+            self.keyboard.append(overflow)
         self.inspect([chords[0]])
 
 
@@ -312,7 +396,7 @@ def build_indicator(open_shortcuts):
     from gi.repository import Adw, Gtk
 
     button = Gtk.Button(child=Adw.ButtonContent(icon_name="input-keyboard-symbolic", label="Keybinds"),
-                        tooltip_text="Show Keybinds", css_classes=["suggested-action"])
+                        tooltip_text="Show Keybinds")
 
     def clicked(opener):
         window = opener.get_root()
