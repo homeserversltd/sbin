@@ -25,26 +25,13 @@ def _has_dot_segments(raw: str) -> bool:
 
 def runtime_root() -> Path:
     """Return the one absolute appliance root, or refuse an invalid selection."""
-    primary = os.environ.get("CADUCEUS_ROOT")
-    legacy = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-    if primary is not None:
-        if not primary.startswith("/") or "\x00" in primary or _has_dot_segments(primary):
-            raise ValueError("invalid CADUCEUS_ROOT")
-        # Linux treats repeated leading slashes as a single root separator.
-        root = _PRODUCTION_ROOT / primary.lstrip("/")
-        if legacy is not None and (
-            not legacy.startswith("/")
-            or _has_dot_segments(legacy)
-            or _PRODUCTION_ROOT / legacy.lstrip("/") != root
-        ):
-            raise ValueError("conflicting CADUCEUS_ROOT and AGATHODAIMON_SCRATCH_ROOT")
-        return root
-    if legacy is None:
+    raw = os.environ.get("CADUCEUS_ROOT")
+    if raw is None:
         return _PRODUCTION_ROOT
-    root = Path(legacy)
-    if not root.is_absolute() or root == _PRODUCTION_ROOT or _has_dot_segments(legacy):
-        raise ValueError("invalid AGATHODAIMON_SCRATCH_ROOT")
-    return root
+    if not raw.startswith("/") or "\x00" in raw or _has_dot_segments(raw):
+        raise ValueError("invalid CADUCEUS_ROOT")
+    # Linux treats repeated leading slashes as a single root separator.
+    return _PRODUCTION_ROOT / raw.lstrip("/")
 
 
 def appliance_runtime_path(coordinate: str) -> Path:
@@ -59,31 +46,16 @@ def appliance_runtime_path(coordinate: str) -> Path:
 
 
 def rooted_path(path: str) -> Path:
-    """Resolve an absolute service path, retaining the legacy scratch containment guard."""
+    """Resolve an absolute service path within the selected appliance root."""
     root = runtime_root()
     target = root / path.lstrip("/")
-    scratch = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-    if scratch is not None:
-        requested = Path(scratch)
-        if (not requested.is_absolute() or requested != requested.resolve()
-                or requested == Path("/") or root != requested
-                or not target.parent.resolve().is_relative_to(requested)):
-            raise OSError("scratch-path-outside-root")
+    if root != _PRODUCTION_ROOT and (
+        root != root.resolve()
+        or not target.parent.resolve().is_relative_to(root)
+        or not target.resolve().is_relative_to(root)
+    ):
+        raise OSError("scratch-path-outside-root")
     return target
-
-
-def bridge_legacy_scratch_root() -> None:
-    """Export the legacy alias at the front door for unconverted readers."""
-    primary = os.environ.get("CADUCEUS_ROOT")
-    if primary is None or "AGATHODAIMON_SCRATCH_ROOT" in os.environ:
-        return
-    try:
-        root = runtime_root()
-    except ValueError:
-        # Let the front door report invalid roots through its seat-read refusal.
-        return
-    if root != _PRODUCTION_ROOT:
-        os.environ["AGATHODAIMON_SCRATCH_ROOT"] = primary
 
 
 def shelf_version(root: Path | None = None) -> str:

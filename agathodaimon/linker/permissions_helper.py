@@ -8,7 +8,7 @@ import os
 import pwd
 import grp
 import pathlib
-from agathodaimon._envelope import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.linker.logger_utils import get_logger
 
 logger = get_logger("linker.permissions")
@@ -18,7 +18,7 @@ _config_cache = None
 
 def get_homeserver_config_path():
     """Use the staff's appliance config; isolated observations do not alter ownership."""
-    if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
+    if runtime_root() != pathlib.Path("/"):
         return None
     path = appliance_runtime_path("config")
     return str(path) if path.is_file() else None

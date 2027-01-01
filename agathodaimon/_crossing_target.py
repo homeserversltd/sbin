@@ -24,26 +24,14 @@ def children(path: Path) -> list[str]:
 def walk_target(root: Path, words: Sequence[str]) -> tuple[Path, list[str], bool]:
     """Return the walked directory, unconsumed words, and whether its prefix exists.
 
-    A slash token is already an address; only space-form words use aliases
-    and can continue walking through later words.
+    A slash token is already an address; space-form words can continue
+    walking through later declared children.
     """
     if not words:
         return root, [], True
     first, *tail = words
     slash = "/" in first
-    if slash:
-        prefix = first.split("/")
-    else:
-        declaration = read_index(root)
-        aliases = declaration.get("aliases", {})
-        service_aliases = declaration.get("service_aliases", {})
-        if first == "service" and tail and tail[0] in service_aliases:
-            prefix = service_aliases[tail.pop(0)]
-        else:
-            prefix = aliases.get(first, [first])
-
-    if not isinstance(prefix, list) or not prefix:
-        raise ValueError("invalid alias declaration")
+    prefix = first.split("/") if slash else [first]
     path = root
     for i, part in enumerate(prefix):
         if not isinstance(part, str) or not PART.fullmatch(part) or part not in children(path):
@@ -59,7 +47,7 @@ def walk_target(root: Path, words: Sequence[str]) -> tuple[Path, list[str], bool
 
 
 def resolve_verb_target(root: Path, pair: Sequence[str]) -> str | None:
-    """Resolve exactly two words through aliases and declared children."""
+    """Resolve exactly two words through declared children."""
     if len(pair) != 2 or not all(PART.fullmatch(part) for part in pair):
         return None
     try:

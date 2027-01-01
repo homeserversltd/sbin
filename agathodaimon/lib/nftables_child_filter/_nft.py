@@ -111,19 +111,17 @@ def _canonical_resolvers(values: Sequence[str]) -> tuple[str, ...]:
 
 
 def _nft_bytes(policies: dict[str, dict[str, Any]], wan_if: str,
-               doh_resolvers: Sequence[str] | None = None, *, preserve_legacy: bool = False) -> bytes:
+               doh_resolvers: Sequence[str] | None = None) -> bytes:
     allowlisted = {mac: policy for mac, policy in policies.items()
                    if policy.get("way", "allowlist") == "allowlist"}
-    modern = {mac: policy for mac, policy in allowlisted.items()
-              if not (preserve_legacy and policy.get("legacy_nft", False))}
-    if modern:
+    if allowlisted:
         resolvers = _canonical_resolvers(doh_resolvers) if doh_resolvers is not None else _resolver_addresses()
         if doh_resolvers is None and not resolvers:
             raise FirewallRefused("firewall-nft-resolver-presets-invalid")
     else:
         resolvers = ()
     lines = ["table inet caduceus_child_filter {"]
-    if modern:
+    if allowlisted:
         lines.extend(("    set doh_resolvers {", "        type ipv4_addr",
                       "        elements = { " + ", ".join(resolvers) + " }", "    }"))
     lines.extend(("    chain forward {", "        type filter hook forward priority -5; policy accept;"))
@@ -137,8 +135,6 @@ def _nft_bytes(policies: dict[str, dict[str, Any]], wan_if: str,
         ip, router = policy["ip"], policy["router"]
         lines.append(f"        ether saddr {mac} ip saddr {ip} udp dport 53 ip daddr != {router} drop")
         lines.append(f"        ether saddr {mac} ip saddr {ip} tcp dport 53 ip daddr != {router} drop")
-        if preserve_legacy and policy.get("legacy_nft", False):
-            continue
         lines.append(f'        ether saddr {mac} oifname "{wan_if}" udp dport 853 drop')
         lines.append(f'        ether saddr {mac} oifname "{wan_if}" tcp dport 853 drop')
         lines.append(f'        ether saddr {mac} oifname "{wan_if}" ip daddr @doh_resolvers tcp dport 443 drop')
@@ -213,12 +209,9 @@ def _policy_state(rules: list[dict[str, Any]], doh_resolvers: tuple[str, ...],
                 raise FirewallRefused(signal)
             continue
         expected = {"dns": {"tcp", "udp"}, "dot": {"tcp", "udp"}, "doh": {"tcp", "udp"}}
-        legacy = counts.get(mac) == {"dns": {"tcp", "udp"}}
-        if (not legacy and counts.get(mac) != expected) or policy["ip"] is None or policy["router"] is None:
+        if counts.get(mac) != expected or policy["ip"] is None or policy["router"] is None:
             raise FirewallRefused(signal)
-        policy["legacy_nft"] = legacy
-    modern = any(policy["way"] == "allowlist" and not policy.get("legacy_nft") for policy in grouped.values())
-    if modern != has_set:
+    if any(policy["way"] == "allowlist" for policy in grouped.values()) != has_set:
         raise FirewallRefused(signal)
     return NftState(grouped, doh_resolvers, has_set)
 
@@ -284,7 +277,7 @@ def _parse_nft(data: bytes, wan_if: str) -> NftState:
             continue
         raise FirewallRefused("firewall-nft-owned-file-foreign-content")
     state = _policy_state(rules, resolvers, signal="firewall-nft-owned-file-invalid", has_set=has_set)
-    rendered = _nft_bytes(state.policies, wan_if, state.doh_resolvers, preserve_legacy=True)
+    rendered = _nft_bytes(state.policies, wan_if, state.doh_resolvers)
     if has_set:
         canonical_line = "        elements = { " + ", ".join(state.doh_resolvers) + " }"
         rendered = rendered.replace(canonical_line.encode("ascii"), lines[3].encode("ascii"), 1)
@@ -457,7 +450,7 @@ def _nft_policy_key(policies: dict[str, dict[str, Any]]) -> tuple[tuple[Any, ...
         if way == "blocked":
             values.append((mac, way, None, None))
         else:
-            values.append((mac, way, policy.get("ip"), policy.get("router"), bool(policy.get("legacy_nft"))))
+            values.append((mac, way, policy.get("ip"), policy.get("router")))
     return tuple(sorted(values))
 
 

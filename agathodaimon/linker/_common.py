@@ -11,6 +11,7 @@ import time
 from typing import Any, Mapping
 
 from agathodaimon import _envelope
+from agathodaimon._nidus.path import runtime_root
 from agathodaimon.linker import core, link_index
 from agathodaimon.linker.logger_utils import MUTATIONS, quiet_mutations, record_deed
 from agathodaimon._nidus.receipt_fields import nullable_signal
@@ -119,7 +120,7 @@ def _read_request() -> _envelope.Request:
     except (TypeError, RecursionError):
         raise RequestError("linker-request-json-invalid") from None
     except ValueError as error:
-        if str(error) != "invalid AGATHODAIMON_SCRATCH_ROOT":
+        if str(error) != "invalid CADUCEUS_ROOT":
             raise
         raise StaffError("linker-scratch-root-invalid") from None
     if request.envelope:
@@ -176,17 +177,16 @@ def _unknown_mutation(operation: str, signal: str, operation_path: Path,
 
 
 def _roots() -> tuple[Path, Path]:
-    scratch = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-    isolated = scratch is not None
-    if isolated:
-        if (not scratch or not Path(scratch).is_absolute() or Path(scratch) == Path("/")
-                or any(part in {".", ".."} for part in scratch.split("/") if part)):
-            raise StaffError("linker-scratch-root-invalid")
-        base = Path(scratch)
-        nas = base / "mnt" / "nas"
-    else:
-        nas = Path("/mnt/nas")
     try:
+        base = runtime_root()
+    except ValueError:
+        raise StaffError("linker-scratch-root-invalid") from None
+    nas = base / "mnt" / "nas"
+    try:
+        if base != Path("/") and (
+            base.resolve() != base or not nas.parent.resolve().is_relative_to(base)
+        ):
+            raise StaffError("linker-path-outside-root")
         nas_info = nas.lstat()
         if not stat.S_ISDIR(nas_info.st_mode) or stat.S_ISLNK(nas_info.st_mode):
             raise StaffError("linker-nas-root-unavailable")

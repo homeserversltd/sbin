@@ -12,7 +12,7 @@ import unicodedata
 from agathodaimon._envelope import wipe_bytes
 from agathodaimon._nidus.json_splice import load, object_members
 from agathodaimon._nidus.lock import held, household_config_held
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, rooted_path, runtime_root
 from agathodaimon._nidus.write import atomic_replace_at
 from agathodaimon.lib.identity_lock import identity_lock_path
 from .common import _scrub
@@ -128,11 +128,13 @@ def edit_register(raw, section, entries):
 
 
 def _vault_dir():
-    scratch = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-    keyman_root = os.environ.get("KEYMAN_ROOT")
-    if scratch != keyman_root:
-        raise Refusal("vault-scratch-context-invalid")
-    return Path(scratch or "/") / "vault" / ".keys"
+    try:
+        scratch = os.environ.get("CADUCEUS_ROOT") if runtime_root() != Path("/") else None
+        if scratch != os.environ.get("KEYMAN_ROOT"):
+            raise ValueError("mismatched roots")
+        return rooted_path("/vault/.keys")
+    except (ValueError, OSError, RuntimeError):
+        raise Refusal("vault-scratch-context-invalid") from None
 
 
 def existing_key(name, owner):

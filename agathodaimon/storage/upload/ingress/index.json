@@ -6,12 +6,7 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [
-          [
-            "upload",
-            "ingress"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/file/ingress",
           "/api/v1/file/ingress/:upload_id/complete"

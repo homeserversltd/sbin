@@ -1,7 +1,7 @@
 """Shared fixed-NAS runtime for the open, attach, and detach staff bands.
 
 Production identity comes from the kernel, sysfs, cryptsetup, mountinfo,
-and findmnt.  An explicitly selected AGATHODAIMON_SCRATCH_ROOT projects
+and findmnt.  An explicitly selected CADUCEUS_ROOT projects
 those same coordinates into an isolated tree.  Scratch fixtures may provide
 /dev/.agathodaimon-stat.json with ``devices`` and ``paths`` mappings from
 logical absolute paths to ``major:minor`` identities; the stand-in at each

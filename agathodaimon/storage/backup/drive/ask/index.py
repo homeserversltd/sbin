@@ -34,7 +34,9 @@ def wipe(value):
 
 def proof():
     # Proof only: all overrides require a named scratch root and local stand-ins.
-    root = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
+    root = os.environ.get("CADUCEUS_ROOT")
+    if root is not None and not root.strip("/") and root.startswith("/"):
+        root = None
     keyman = os.environ.get("BACKUP_DRIVE_PROOF_KEYMAN")
     target = os.environ.get("BACKUP_DRIVE_PROOF_SEAT")
     if not any((root, keyman, target)):

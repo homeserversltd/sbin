@@ -191,7 +191,7 @@ def validate_source(mount: str) -> None:
 PREFIX = "forgejo-nas-restore-"
 # Values are read only after the scratch root is present and validated.
 PROOF_KEYS = ("MOUNT", "WORK", "LOCK", "UNIT", "PG_PORT", "PG_SOCKET", "OS_USER", "SKELETON")
-# Optional paths remain confined under AGATHODAIMON_SCRATCH_ROOT.
+# Optional paths remain confined under CADUCEUS_ROOT.
 PROOF_POST_KEYS = ("FORGEJO", "WOODPECKER_ENV", "WOODPECKER_SETUP", "SYSTEMCTL")
 # Optional, scratch-only rendezvous: worker creates <PAUSE>.ready and waits for
 # <PAUSE>.continue, before removing the staged objects.
@@ -242,7 +242,9 @@ def _checkout_fault():
 def settings():
     if os.geteuid() != 0:
         raise Failure("launch-failed")
-    root = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
+    root = os.environ.get("CADUCEUS_ROOT")
+    if root is not None and not root.strip("/") and root.startswith("/"):
+        root = None
     if root is None:
         if any(k.startswith("FORGEJO_NAS_RESTORE_PROOF_") for k in os.environ):
             raise Failure("launch-failed")
@@ -693,7 +695,9 @@ def _scratch_deed_listener(base):
 
 
 def _deed_once(reason, stage=None, kept=(), *, token_left=False, cleanup_left=()):
-    root = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
+    root = os.environ.get("CADUCEUS_ROOT")
+    if root is not None and not root.strip("/") and root.startswith("/"):
+        root = None
     if root:
         try:
             base = Path(root).resolve(strict=True)
@@ -745,7 +749,7 @@ def launch():
                 "--property=TimeoutStopSec=1h",
                 "--working-directory=" + str(Path(__file__).resolve().parents[5])]
         if cfg["proof"]:
-            for name in ("AGATHODAIMON_SCRATCH_ROOT", *("FORGEJO_NAS_RESTORE_PROOF_" + key for key in PROOF_KEYS)):
+            for name in ("CADUCEUS_ROOT", *("FORGEJO_NAS_RESTORE_PROOF_" + key for key in PROOF_KEYS)):
                 args.append("--setenv=" + name + "=" + os.environ[name])
             if PROOF_PAUSE in os.environ:
                 args.append("--setenv=" + PROOF_PAUSE + "=" + os.environ[PROOF_PAUSE])

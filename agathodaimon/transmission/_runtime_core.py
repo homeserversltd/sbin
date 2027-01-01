@@ -141,16 +141,16 @@ def now_utc() -> str:
 
 
 def _scratch_root() -> Path | None:
-    raw = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-    if raw is None:
+    try:
+        root = nidus_runtime_root()
+    except ValueError:
+        raise TransmissionError("transmission-scratch-root-invalid", "scratch-root") from None
+    if root == Path("/"):
         return None
-    if (not raw or not os.path.isabs(raw) or raw == "/" or "\x00" in raw
-            or any(part in {".", ".."} for part in raw.split("/") if part)):
-        raise TransmissionError("transmission-scratch-root-invalid", "scratch-root")
-    root = Path(raw)
     try:
         resolved = root.resolve(strict=False)
-        resolved.relative_to(root.resolve(strict=False))
+        if resolved == Path("/"):
+            raise ValueError("scratch root resolves to the live root")
         info = os.stat(root)
     except FileNotFoundError:
         return root

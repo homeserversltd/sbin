@@ -21,7 +21,9 @@ class KernelRefusal(Refusal):
  def __init__(self,reason,attach_scopes): super().__init__(reason); self.attach_scopes=attach_scopes
 
 def lock_file():
- root=os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
+ root=os.environ.get("CADUCEUS_ROOT")
+ if root is not None and not root.strip("/") and root.startswith("/"):
+  root=None
  if root is None: return Path("/run/homeserver-nas-sync.lock")
  try:
   base=Path(root)

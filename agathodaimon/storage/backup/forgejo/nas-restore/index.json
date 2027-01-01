@@ -3,8 +3,8 @@
   "hand": "envelope",
   "mutation_allowed": "seat",
   "sclerite": {"name": "nas", "features": {"nas": {
-    "band": true, "verbs": [["forgejo", "nas-restore"]],
+    "band": true, "verbs": [],
     "routes": ["/api/v1/storage/backup/forgejo/nas-restore"],
-    "administrative": {"band": true, "verbs": [["forgejo", "nas-restore"]], "routes": ["/api/v1/storage/backup/forgejo/nas-restore"]}
+    "administrative": {"band": true, "verbs": [], "routes": ["/api/v1/storage/backup/forgejo/nas-restore"]}
   }}}
 }

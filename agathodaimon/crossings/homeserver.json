@@ -262,10 +262,6 @@
   ],
   "verbs": [
     [
-      "backup",
-      "ledger"
-    ],
-    [
       "exousia",
       "bind"
     ],
@@ -280,14 +276,6 @@
     [
       "exousia",
       "verify"
-    ],
-    [
-      "forgejo",
-      "nas-restore"
-    ],
-    [
-      "forgejo",
-      "skip-check"
     ],
     [
       "keyman",
@@ -316,38 +304,6 @@
     [
       "linker",
       "rename"
-    ],
-    [
-      "nas",
-      "attach"
-    ],
-    [
-      "nas",
-      "detach"
-    ],
-    [
-      "nas",
-      "drives"
-    ],
-    [
-      "nas",
-      "folders"
-    ],
-    [
-      "nas",
-      "list"
-    ],
-    [
-      "nas",
-      "list-the-public-nas-folders-under-one-path-with-whether-each-holds-more-and-without-the-blacklisted"
-    ],
-    [
-      "nas",
-      "seat"
-    ],
-    [
-      "nas",
-      "setup"
     ],
     [
       "network",
@@ -424,10 +380,6 @@
     [
       "update",
       "sources-reseed"
-    ],
-    [
-      "upload",
-      "ingress"
     ],
     [
       "woodpecker",
@@ -734,14 +686,6 @@
         "reset-default"
       ],
       [
-        "forgejo",
-        "nas-restore"
-      ],
-      [
-        "forgejo",
-        "skip-check"
-      ],
-      [
         "keyman",
         "newkey"
       ],
@@ -760,10 +704,6 @@
       [
         "linker",
         "rename"
-      ],
-      [
-        "nas",
-        "list"
       ],
       [
         "thyrsus",

@@ -65,7 +65,6 @@ class DhcpManager:
     def __init__(
         self,
         config_path: str | Path | None = None,
-        update_script: str | Path | None = None,
         *,
         command_runner: CommandRunner | None = None,
         now: Callable[[], float] = time.time,
@@ -73,7 +72,6 @@ class DhcpManager:
         self.config_path = Path(config_path or os.environ.get("CADUCEUS_DHCP_CONFIG", self.CONFIG_PATH))
         override = os.environ.get("CADUCEUS_APPLIANCE_CONFIG")
         self.appliance_config_path = Path(override) if override is not None else appliance_runtime_path("config")
-        # Kept as a constructor compatibility argument; updates no longer invoke a script.
         self._command_runner = command_runner or self._run
         self._now = now
         self.changed = False

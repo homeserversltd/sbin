@@ -6,12 +6,7 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [
-          [
-            "nas",
-            "setup"
-          ]
-        ],
+        "verbs": [],
         "routes": [
           "/api/v1/storage/nas/setup"
         ],

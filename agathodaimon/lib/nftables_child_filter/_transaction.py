@@ -66,7 +66,7 @@ def _prove_live_nft(expected: NftState, expected_exists: bool,
 
 
 def _prove_live_dns(mac: str, hostnames: list[str], global_zones: Sequence[str],
-                    runner: Callable[[list[str]], tuple[bool, str, str]], *, legacy: bool = False) -> None:
+                    runner: Callable[[list[str]], tuple[bool, str, str]]) -> None:
     requested_view = view_name(mac)
     ok, output, error = runner([str(UNBOUND_CONTROL), "view_list_local_zones", requested_view])
     if _unbound_view_missing(output, requested_view):
@@ -95,8 +95,7 @@ def _prove_live_dns(mac: str, hostnames: list[str], global_zones: Sequence[str],
             raise FirewallRefused("firewall-unbound-live-readback-invalid")
         zones.add(pair)
     expected = {(".", "refuse")}
-    if not legacy:
-        expected.update((name, "transparent") for name in global_zones)
+    expected.update((name, "transparent") for name in global_zones)
     expected.update((name, "transparent") for name in hostnames)
     if zones != expected:
         raise FirewallRefused("firewall-unbound-live-zone-mismatch")
@@ -126,7 +125,7 @@ def _revision(policy: FileImage, nft: FileImage) -> str:
 def _live_state(policies: dict[str, dict[str, Any]], doh_resolvers: Sequence[str], expected_table: bool,
                 global_zones: Sequence[str], wan_if: str,
                 runner: Callable[[list[str]], tuple[bool, str, str]]) -> None:
-    has_set = any(policy.get("way", "allowlist") == "allowlist" and not policy.get("legacy_nft", False)
+    has_set = any(policy.get("way", "allowlist") == "allowlist"
                   for policy in policies.values())
     expected = NftState(policies, tuple(doh_resolvers), has_set)
     _prove_live_nft(expected, expected_table, runner, wan_if)
@@ -135,8 +134,7 @@ def _live_state(policies: dict[str, dict[str, Any]], doh_resolvers: Sequence[str
         if way == "blocked":
             _prove_live_dns_absent(mac, runner)
         elif way == "allowlist":
-            _prove_live_dns(mac, policy["hostnames"], policy.get("legacy_global_zones", global_zones),
-                            runner, legacy=policy.get("legacy_dns", False))
+            _prove_live_dns(mac, policy["hostnames"], global_zones, runner)
         else:
             raise FirewallRefused("firewall-way-invalid")
 
@@ -163,9 +161,7 @@ def _read_images(policy_path: Path, nft_path: Path, parents: dict[str, int],
         unbound = unbound_policies[mac]
         if unbound["ip"] != item["ip"]:
             raise FirewallRefused("firewall-owned-policy-mismatch")
-        policies[mac] = {**item, "hostnames": list(unbound["hostnames"]), "legacy_dns": unbound["legacy_dns"]}
-        if "legacy_global_zones" in unbound:
-            policies[mac]["legacy_global_zones"] = unbound["legacy_global_zones"]
+        policies[mac] = {**item, "hostnames": list(unbound["hostnames"])}
     return (policy_image, nft_image, policies, nft_state.doh_resolvers, global_zones,
             _revision(policy_image, nft_image))
 
@@ -195,8 +191,6 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
                        global_zones: Sequence[str], wan_if: str,
                        runner: Callable[[list[str]], tuple[bool, str, str]],
                        removed_mac: str | None = None) -> dict[str, Any]:
-    new_policies = {mac: {key: value for key, value in policy.items() if key not in {"legacy_dns", "legacy_nft", "legacy_global_zones"}}
-                    for mac, policy in new_policies.items()}
     policy_parent, nft_parent = parents[str(policy_path.parent)], parents[str(nft_path.parent)]
     expected_table = _expected_live_table(nft_source)
     old_nft_state = _parse_nft(nft_source.data, wan_if) if nft_source.exists else NftState({}, ())
@@ -340,8 +334,7 @@ def _apply_transaction(action: str, policy_path: Path, nft_path: Path, parents: 
                     if old_policy.get("way", "allowlist") == "blocked":
                         _prove_live_dns_absent(old_mac, runner)
                     else:
-                        _prove_live_dns(old_mac, old_policy["hostnames"], old_policy.get("legacy_global_zones", global_zones), runner,
-                                        legacy=old_policy.get("legacy_dns", False))
+                        _prove_live_dns(old_mac, old_policy["hostnames"], global_zones, runner)
                 for added_mac in sorted(set(new_policies) - set(old_policies)):
                     _prove_live_dns_absent(added_mac, runner)
             except Exception:

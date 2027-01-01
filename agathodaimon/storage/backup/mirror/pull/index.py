@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 
 from agathodaimon import _envelope
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.lib.keyman_export.index import export_credential
 from agathodaimon.storage.backup import _nas_sync_guard as nas
 from agathodaimon.storage.nas import deed
@@ -103,7 +103,7 @@ def run_rsync(host, port, username, password, dest, cap, dry_run):
                    CADUCEUS_MIRROR_PORT=str(port))
         remote_shell = shlex.join([sys.executable, str(HERE.parents[1] / "tunnel.py")])
         idle = 600
-        if os.environ.get("AGATHODAIMON_SCRATCH_ROOT"):
+        if runtime_root() != Path("/"):
             idle = int(os.environ.get("CADUCEUS_MIRROR_PROOF_IDLE_SECONDS", "600"))
             if not 0 < idle <= 600:
                 raise nas.Refusal("mirror-scratch-invalid")
@@ -175,9 +175,11 @@ def source_measure(stats):
 
 
 def proof():
-    names = ("AGATHODAIMON_SCRATCH_ROOT", "BACKUP_DRIVE_PROOF_KEYMAN",
+    names = ("CADUCEUS_ROOT", "BACKUP_DRIVE_PROOF_KEYMAN",
              "BACKUP_DRIVE_PROOF_SEAT", "CADUCEUS_MIRROR_SCRATCH_DESTINATION")
     values = [os.environ.get(name) for name in names]
+    if runtime_root() == Path("/"):
+        values[0] = None
     if all(value is None for value in values):
         return None
     if not all(values):

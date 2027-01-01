@@ -1,10 +1,9 @@
 """Owner-controlled HDMI EDID firmware, applied at the next boot."""
 import hashlib
-import os
 import re
 from pathlib import Path
 
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.run import run
 from agathodaimon._nidus.write import WriteError, write
 from agathodaimon._nidus.receipt_fields import nullable_signal
@@ -137,7 +136,7 @@ def execute(verb, payload):
               'changed': False, 'mutation_performed': False, 'effective': 'next-boot'}
     if dry or not edits:
         return result
-    if os.environ.get('AGATHODAIMON_SCRATCH_ROOT'):
+    if runtime_root() != Path("/"):
         raise ValueError('hdmi-hold-scratch-mutation-refused')
     for p, data, mode in edits:
         if data is not None:

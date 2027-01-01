@@ -7,7 +7,7 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [["nas", "folders"]],
+        "verbs": [],
         "routes": [],
         "administrative": {"band": true, "verbs": [], "routes": []}
       }

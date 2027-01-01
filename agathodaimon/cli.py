@@ -42,14 +42,12 @@ from agathodaimon._crossing_target import PART as _CROSSING_PART
 from agathodaimon._crossing_target import children as _children, read_index as _index, resolve_verb_target, walk_target
 sys.modules["_envelope"] = _envelope
 from agathodaimon._envelope import appliance_runtime_path
-from agathodaimon._nidus.path import bridge_legacy_scratch_root, shelf_version
+from agathodaimon._nidus.path import shelf_version
 from agathodaimon._nidus.receipt import stamp_receipt, stream_receipt_seat
 from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 from agathodaimon.carapace import _load_feature_tree, _resolve_profile, normalize_profile
 from agathodaimon import _load_trace
 from agathodaimon._seat import InvalidIntentSeat, dump_intent_projection, read_intent_seat, read_intent_seats, read_seats
-
-bridge_legacy_scratch_root()
 
 class _RequestState(NamedTuple):
     args: tuple[str, ...] = ()
@@ -818,7 +816,7 @@ def _crossing_request(args: list[str]) -> tuple[str, str | tuple[str, str] | Non
 
 
 def _crossing_resolved_target(args: list[str]) -> str | None:
-    """Resolve a legacy noun-verb pair through the same declared aliases as main."""
+    """Resolve a noun-verb pair through declared children."""
     return resolve_verb_target(ROOT, args)
 
 
@@ -868,16 +866,6 @@ def _target_children(path: Path, targets: set[tuple[str, ...]]) -> list[str]:
 
 def _lit_children(path: Path, *, include_local_cli: bool = True) -> list[str]:
     return _target_children(path, _lit_targets(include_local_cli=include_local_cli))
-
-
-def _lit_aliases(targets: set[tuple[str, ...]]) -> tuple[dict, dict]:
-    def filtered(aliases: dict) -> dict:
-        return {name: parts for name, parts in aliases.items() if parts and any(
-            target[:len(parts)] == tuple(parts) for target in targets
-        )}
-
-    declaration = _index(ROOT)
-    return filtered(declaration.get("aliases", {})), filtered(declaration.get("service_aliases", {}))
 
 
 def _refuse_crossing(profile: str, requested: str) -> int:
@@ -1019,7 +1007,7 @@ def _capture_piped_envelope(*, strict=False, parse=True) -> tuple[dict | None, b
 
 
 def _cli_target(args: list[str]) -> tuple[str | None, list[str]]:
-    """Resolve slash, noun/verb, and declared service aliases to one band path."""
+    """Resolve slash or space-form words to one declared band path."""
     if not args:
         return None, []
     slash = "/" in args[0]
@@ -1277,7 +1265,6 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
     walked = []
     cursor = ROOT
     stopped = word
-    aliases = {}
     try:
         if path is not None:
             cursor = path.parent if path.is_file() else path
@@ -1290,8 +1277,6 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
         include_local_cli = step != "crossing" and _crossing_peer.get() is None
         targets = _lit_targets(include_local_cli=include_local_cli)
         children = _target_children(cursor, targets)
-        if not walked:
-            aliases, _ = _lit_aliases(targets)
         resolved = (cursor / "index.py").is_file() or _is_chord(cursor)
         help_result = _help_result(cursor) if resolved else {}
         fields = help_result.get("payload_fields")
@@ -1324,7 +1309,7 @@ def _front_answer(signal: str, step: str, path: Path | None = None,
         option_value = False
     nearest = None
     if isinstance(stopped, str):
-        matches = difflib.get_close_matches(stopped, [*children, *aliases], n=1)
+        matches = difflib.get_close_matches(stopped, children, n=1)
         nearest = matches[0] if matches else None
     noun = "/".join(walked[:-1] if resolved and len(walked) > 1 else walked)
     verb = walked[-1] if resolved and len(walked) > 1 else ""
@@ -1772,10 +1757,8 @@ def _main(argv, folder, seats, intents, *, warm_crossing=False):
                 if entry["id"] == "caduceus.chord.v1":
                     entry["drift"] = drift
         targets = _lit_targets(include_local_cli=True)
-        aliases, service_aliases = _lit_aliases(targets)
         result = {"schema": "agathodaimon.cli.spine.v1", "front_door": "caduceus",
-                  "nouns": _target_children(ROOT, targets), "aliases": aliases,
-                  "service_aliases": service_aliases, "seats": census}
+                  "nouns": _target_children(ROOT, targets), "seats": census}
         loaded = intents[0] if intents is not None else {}
         result["intents"] = {"loaded_count": len(loaded)}
         if intents is not None and intents[1]:

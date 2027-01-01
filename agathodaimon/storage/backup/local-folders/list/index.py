@@ -60,13 +60,6 @@ def full_path(path):
     return f"{HOME}/{path}" if path else HOME
 
 
-def checked_runtime_root():
-    root = runtime_root()
-    if "AGATHODAIMON_SCRATCH_ROOT" in os.environ and not str(root).strip("/"):
-        raise ValueError("scratch root cannot be the live root")
-    return root
-
-
 def _open_child(parent, name):
     try:
         return os.open(name, _DIR_FLAGS, dir_fd=parent)
@@ -169,7 +162,7 @@ def _list(path, *, house):
     try:
         parts = [] if house else requested_parts(path)
         path = "/".join(parts)
-        with open_directory(checked_runtime_root() / HOME.lstrip("/")) as root_fd:
+        with open_directory(runtime_root() / HOME.lstrip("/")) as root_fd:
             try:
                 root_dev = os.fstat(root_fd).st_dev
                 if house:

@@ -143,7 +143,7 @@ def _vault():
     vault = _rooted("/vault")
     if not (vault / ".keys").is_dir():
         raise Refusal("thyrsus-vault-locked")
-    if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is None and not os.path.ismount(vault):
+    if runtime_root() == Path("/") and not os.path.ismount(vault):
         raise Refusal("thyrsus-vault-locked")
     return vault
 
@@ -210,7 +210,7 @@ def _credential_bytes(profile, *, keyman_only=False):
         if seat is None or (keyman_only and seat != VAULT_TOKEN):
             raise Refusal("thyrsus-token-absent")
         if seat == VAULT_TOKEN:
-            if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
+            if runtime_root() != Path("/"):
                 raise Refusal("thyrsus-token-absent")
             try:
                 exported_username, exported_password = export_credential(SERVICE)
@@ -1165,7 +1165,7 @@ def _set_token(token: bytearray | None, profile, receipt):
     if not text.isprintable():
         raise Refusal("thyrsus-token-invalid", detail="token-not-printable", hint=hint)
     _vault()
-    if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
+    if runtime_root() != Path("/"):
         raise Refusal("thyrsus-token-absent", detail="token-storage-unavailable")
     outcome = store_key(SERVICE, token, username="owner", replace=True)
     receipt["mutation_performed"] = outcome.mutation

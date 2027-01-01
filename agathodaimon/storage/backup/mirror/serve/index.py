@@ -21,7 +21,9 @@ class Refusal(Exception):
 
 
 def _paths():
-    root = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
+    root = os.environ.get("CADUCEUS_ROOT")
+    if root is not None and not root.strip("/") and root.startswith("/"):
+        root = None
     if root is None:
         return Path("/mnt/nas/"), Path("/run/homeserver-nas-sync.lock")
     # Proof only: the scratch root and AGATHODAIMON_MIRROR_SOURCE isolate source and lock.

@@ -16,7 +16,8 @@ DOOR_SIGNALS = ("backup-mirror-busy", "mirror-serve-lock-busy",
 
 def idle_seconds():
     bound = 600.0
-    if os.environ.get("AGATHODAIMON_SCRATCH_ROOT"):
+    root = os.environ.get("CADUCEUS_ROOT")
+    if root and root.strip("/"):
         value = float(os.environ.get("CADUCEUS_MIRROR_PROOF_IDLE_SECONDS", bound))
         if 0 < value < bound:
             bound = value

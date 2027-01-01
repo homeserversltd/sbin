@@ -11,7 +11,6 @@ from typing import Any, Sequence
 from agathodaimon import _envelope
 from agathodaimon._nidus import run as nidus_run, write as nidus_write
 from agathodaimon.lib.vault_policy import (
-    LEGACY_POLICY_SCHEMA as _LEGACY_POLICY_SCHEMA,
     POLICY_MODE as _POLICY_MODE,
     POLICY_NAME as _POLICY_NAME,
     POLICY_SCHEMA as _POLICY_SCHEMA,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import grp
 import os
+from pathlib import Path
 import stat
 import time
 import uuid
@@ -10,7 +11,7 @@ import uuid
 from agathodaimon._nidus.receipt import emit
 from agathodaimon._nidus.write import rename_at
 from agathodaimon import _envelope
-from agathodaimon._nidus.path import rooted_path
+from agathodaimon._nidus.path import rooted_path, runtime_root
 from agathodaimon._nidus.unit import control
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
@@ -51,7 +52,7 @@ def _token():
 
 def _store(token, receipt):
     path = rooted_path(TOKEN)
-    scratch = os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None
+    scratch = runtime_root() != Path("/")
     # Only the named directory is created; its parent belongs to the system.
     try:
         path.parent.mkdir(mode=0o750)
@@ -124,7 +125,7 @@ def main_for(verb, arguments=None):
                 _store(token.decode("utf-8"), receipt)
             finally:
                 _envelope.wipe_bytes(token)
-            if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
+            if runtime_root() != Path("/"):
                 receipt["restart"] = "skipped"
             else:
                 result = control("restart", UNIT, "system")
@@ -137,7 +138,7 @@ def main_for(verb, arguments=None):
             if arguments:
                 raise Refusal("woodpecker-arguments-invalid")
             present = _present()
-            if os.environ.get("AGATHODAIMON_SCRATCH_ROOT") is not None:
+            if runtime_root() != Path("/"):
                 active = False
             else:
                 result = control("status", UNIT, "system")

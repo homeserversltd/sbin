@@ -12,6 +12,7 @@ import subprocess
 
 from agathodaimon._envelope import EnvelopeError, read, wipe_bytes
 from agathodaimon._nidus.lock import held
+from agathodaimon._nidus.path import rooted_path, runtime_root
 from agathodaimon.lib.identity_lock import identity_lock_path
 from agathodaimon.lib.keyman_custody import call as custody_call, keyman_receipt_ok, store_key
 from agathodaimon._nidus.run import run as nidus_run
@@ -25,10 +26,13 @@ MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}\Z")
 
 
 def context():
-    root = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-    keyroot = os.environ.get("KEYMAN_ROOT")
-    if root != keyroot or (root is not None and (not os.path.isabs(root) or os.path.realpath(root) == "/")):
-        raise ValueError("scratch context")
+    try:
+        root = os.environ.get("CADUCEUS_ROOT") if runtime_root() != Path("/") else None
+        if root != os.environ.get("KEYMAN_ROOT"):
+            raise ValueError("mismatched roots")
+        rooted_path("/vault/.keys")
+    except (ValueError, OSError, RuntimeError):
+        raise ValueError("scratch context") from None
     return root
 
 

@@ -36,7 +36,8 @@ class Failure(Exception):
 
 def deed(outcome, reason, files, size):
     # An incomplete proof selection must never fall through to the live ledger.
-    if not os.environ.get("AGATHODAIMON_SCRATCH_ROOT") and any(
+    root = os.environ.get("CADUCEUS_ROOT")
+    if (not root or not root.strip("/")) and any(
         k.startswith("FORGEJO_NAS_EXPORT_PROOF_") or k == "CADUCEUS_NAS_LOCK" for k in os.environ
     ):
         return False
@@ -45,7 +46,9 @@ def deed(outcome, reason, files, size):
 
 
 def settings():
-    root = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
+    root = os.environ.get("CADUCEUS_ROOT")
+    if root is not None and not root.strip("/") and root.startswith("/"):
+        root = None
     values = {k: os.environ.get("FORGEJO_NAS_EXPORT_PROOF_" + k) for k in PROOF}
     lock = os.environ.get("CADUCEUS_NAS_LOCK")
     if root is None and not any(v is not None for v in values.values()) and lock is None:
@@ -136,7 +139,7 @@ def launch(wait=False):
             cmd.remove("--quiet")
             cmd += ["--wait", "--collect"]
         if cfg["proof"]:
-            for key in ("AGATHODAIMON_SCRATCH_ROOT", "CADUCEUS_NAS_LOCK", *("FORGEJO_NAS_EXPORT_PROOF_" + k for k in PROOF)):
+            for key in ("CADUCEUS_ROOT", "CADUCEUS_NAS_LOCK", *("FORGEJO_NAS_EXPORT_PROOF_" + k for k in PROOF)):
                 cmd.append("--setenv=" + key + "=" + os.environ[key])
         cmd += ["--", sys.executable, "-E", "-s", "-B", "-m",
                 "agathodaimon.storage.backup.forgejo.nas-export._worker", "--worker"]

@@ -1,18 +1,4 @@
 {
-  "aliases": {
-    "cert": ["network", "cert"],
-    "vault": ["storage", "vault"],
-    "upload": ["storage", "upload"],
-    "nas": ["storage", "nas"],
-    "backup": ["storage", "backup"],
-    "forgejo": ["storage", "backup", "forgejo"],
-    "time": ["settings", "datetime"]
-  },
-  "service_aliases": {
-    "staff-daemon": ["python", "staff-daemon"],
-    "ssh-exposure": ["settings", "ssh"],
-    "desktop-cache": ["settings", "default-apps", "desktop-cache"]
-  },
   "children": [
     "appliance",
     "local-ai",

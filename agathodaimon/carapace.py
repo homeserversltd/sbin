@@ -26,8 +26,6 @@ def normalize_profile(profile: Any) -> Any:
     if not isinstance(profile, str):
         return profile
     base = profile.split("-", 1)[0]
-    if base == "tv":
-        return "hometv"
     if base in ("homeserver", "homesi", "homeconsole", "hometv", "specula"):
         return base
     return profile
@@ -288,7 +286,7 @@ def _validate_claim(claim: Any, locus: str) -> dict[str, Any]:
     }
 
 
-ROOT_INDEX_KEYS = {"children", "aliases", "service_aliases"}
+ROOT_INDEX_KEYS = {"children"}
 INDEX_KEYS = {"children", "sclerite", "hand", "mutation_allowed", "dry-run", "seat"}
 STOP_INDEX_KEYS = {"deed", "exousia_gate", "help_extra", "envelope"}
 DECLARATIVE_INDEX_KEYS = {"description", "serve", "rescue", "finally", "ouroboros"}
@@ -304,14 +302,6 @@ def _allow_keys(value: dict[str, Any], allowed: set[str], locus: str) -> None:
 
 def _nonempty_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
-
-
-def _validate_aliases(value: Any, locus: str) -> None:
-    for name, parts in _object(value, locus).items():
-        if not PART.fullmatch(name) or not isinstance(parts, list) or not parts or any(
-            not isinstance(part, str) or not PART.fullmatch(part) for part in parts
-        ):
-            raise CarapaceError(f"{locus}.{name}: expected a PART alias and a non-empty PART path list")
 
 
 def _validate_envelope(value: Any, locus: str) -> None:
@@ -360,9 +350,6 @@ def _validate_index(path: Path, metadata: dict[str, Any], extra_keys: set[str]) 
             target = path.parent / child
             if not ((target / "index.json").is_file() or (target / "index.py").is_file()):
                 raise CarapaceError(f"{locus}.children: {child!r} has no adjacent child index.json or index.py")
-    for key in ("aliases", "service_aliases"):
-        if key in metadata:
-            _validate_aliases(metadata[key], f"{locus}.{key}")
     for key in ("mutation_allowed", "dry-run"):
         if key in metadata and type(metadata[key]) is not bool and metadata[key] != "seat":
             raise CarapaceError(f"{locus}.{key}: expected a boolean or 'seat'")

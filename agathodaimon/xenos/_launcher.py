@@ -22,7 +22,6 @@ if not __package__:
 if __name__ == "__main__" and not _SOURCE.is_relative_to(Path("/var/lib/work")):
     # The installed root door does not accept alternate register/config roots.
     os.environ.pop("CADUCEUS_ROOT", None)
-    os.environ.pop("AGATHODAIMON_SCRATCH_ROOT", None)
 
 from agathodaimon.lib.xenos_register import REGISTER_PATH
 from agathodaimon._nidus.run import run as nidus_run

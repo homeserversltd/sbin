@@ -75,7 +75,7 @@ def _global_local_zones(path: Path, runner: Callable[[list[str]], tuple[bool, st
     return HOME_ZONES
 
 
-def _render_unbound(policies: dict[str, dict[str, Any]], global_zones: Sequence[str], *, preserve_legacy: bool = False) -> bytes | None:
+def _render_unbound(policies: dict[str, dict[str, Any]], global_zones: Sequence[str]) -> bytes | None:
     allowlisted = {mac: policy for mac, policy in policies.items()
                    if policy.get("way", "allowlist") == "allowlist"}
     if not allowlisted:
@@ -94,15 +94,9 @@ def _render_unbound(policies: dict[str, dict[str, Any]], global_zones: Sequence[
     for mac, policy in sorted(allowlisted.items()):
         lines.append(f'    access-control-view: {policy["ip"]}/32 "{view_name(mac)}"')
     for mac, policy in sorted(allowlisted.items()):
-        legacy = preserve_legacy and policy.get("legacy_dns", False)
-        lines.extend(("view:", f'    name: "{view_name(mac)}"'))
-        if not legacy:
-            lines.append("    view-first: yes")
-        lines.append('    local-zone: "." refuse')
-        hostnames = canonical_fqdns(policy.get("hostnames", []))
-        view_global = (set(policy.get("legacy_global_zones", normalized_global))
-                       if preserve_legacy else normalized_global)
-        zones = set(hostnames) if legacy else view_global | set(hostnames)
+        lines.extend(("view:", f'    name: "{view_name(mac)}"',
+                      "    view-first: yes", '    local-zone: "." refuse'))
+        zones = normalized_global | set(canonical_fqdns(policy.get("hostnames", [])))
         lines.extend(f'    local-zone: "{name}" transparent' for name in sorted(zones))
     return ("\n".join(lines) + "\n").encode("ascii")
 
@@ -138,12 +132,12 @@ def _parse_unbound(data: bytes, global_zones: Sequence[str]) -> dict[str, dict[s
     parsed: dict[str, dict[str, Any]] = {}
     expected_global = set(global_zones)
     while cursor < len(lines):
-        if lines[cursor] != "view:" or cursor + 2 >= len(lines):
+        if (lines[cursor] != "view:" or cursor + 3 >= len(lines)
+                or lines[cursor + 2] != "    view-first: yes"):
             raise FirewallRefused("firewall-unbound-owned-file-foreign-content")
         name_match = VIEW_NAME.fullmatch(lines[cursor + 1])
-        legacy = lines[cursor + 2] != "    view-first: yes"
-        root_index = cursor + (2 if legacy else 3)
-        root_match = ZONE.fullmatch(lines[root_index]) if root_index < len(lines) else None
+        root_index = cursor + 3
+        root_match = ZONE.fullmatch(lines[root_index])
         if name_match is None or root_match is None or root_match.groups() != (".", "refuse"):
             raise FirewallRefused("firewall-unbound-owned-file-foreign-content")
         name = name_match.group(1)
@@ -164,24 +158,18 @@ def _parse_unbound(data: bytes, global_zones: Sequence[str]) -> dict[str, dict[s
                 raise FirewallRefused("firewall-unbound-owned-file-invalid")
             transparent.append(zone_name)
             cursor += 1
-        view_global = expected_global
-        if not legacy and not expected_global.issubset(set(transparent)):
-            prior_global = set(HOME_ZONES[:2])
-            if not prior_global.issubset(set(transparent)):
-                raise FirewallRefused("firewall-unbound-policy-mismatch")
-            view_global = prior_global
-        names = transparent if legacy else [zone for zone in transparent if zone not in view_global]
+        if not expected_global.issubset(transparent):
+            raise FirewallRefused("firewall-unbound-policy-mismatch")
+        names = [zone for zone in transparent if zone not in expected_global]
         if len(names) > MAX_FQDNS:
             raise FirewallRefused("firewall-unbound-owned-file-invalid")
         canonical = canonical_fqdns(names)
         if canonical != sorted(names):
             raise FirewallRefused("firewall-unbound-owned-file-invalid")
-        parsed[mac] = {"mac": mac, "ip": access[mac], "way": "allowlist", "hostnames": canonical, "legacy_dns": legacy}
-        if not legacy and view_global != expected_global:
-            parsed[mac]["legacy_global_zones"] = tuple(sorted(view_global))
+        parsed[mac] = {"mac": mac, "ip": access[mac], "way": "allowlist", "hostnames": canonical}
     if set(parsed) != set(access):
         raise FirewallRefused("firewall-unbound-policy-mismatch")
-    if _render_unbound(parsed, global_zones, preserve_legacy=True) != data:
+    if _render_unbound(parsed, global_zones) != data:
         raise FirewallRefused("firewall-unbound-owned-file-foreign-content")
     return parsed
 

@@ -6,7 +6,7 @@
     "features": {
       "gateway": {
         "band": true,
-        "verbs": [["backup", "ledger"]],
+        "verbs": [],
         "routes": ["/api/v1/storage/backup/ledger"],
         "administrative": {"band": false, "verbs": [], "routes": []}
       }

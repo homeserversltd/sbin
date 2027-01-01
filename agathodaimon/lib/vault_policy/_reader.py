@@ -9,7 +9,6 @@ from typing import Any
 
 
 POLICY_SCHEMA = "caduceus.vault_policy.v1"
-LEGACY_POLICY_SCHEMA = "fulcrum.keyman.vault_policy.v1"
 POLICY_MODE = "separate_luks_vault"
 POLICY_NAME = ".keyman-vault-policy.json"
 POLICY_UNLOCKS = {"crypttab_keyfile", "manual_passphrase"}
@@ -72,8 +71,7 @@ def read_policy(
     schema = document.get("schema")
     observed_unlock = document.get("unlock")
     if (
-        not isinstance(schema, str)
-        or schema not in {POLICY_SCHEMA, LEGACY_POLICY_SCHEMA}
+        schema != POLICY_SCHEMA
         or document.get("mode") != POLICY_MODE
         or not isinstance(observed_unlock, str)
         or observed_unlock not in POLICY_UNLOCKS

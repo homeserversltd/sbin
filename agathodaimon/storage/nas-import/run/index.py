@@ -70,7 +70,7 @@ def dispatch(request):
                 "--working-directory=" + str(Path(__file__).resolve().parents[4])]
         scratch = runtime._scratch_root()
         if scratch is not None:
-            args.append("--setenv=AGATHODAIMON_SCRATCH_ROOT=" + str(scratch))
+            args.append("--setenv=CADUCEUS_ROOT=" + str(scratch))
         args.extend(["--", sys.executable, "-E", "-s", "-B", "-m", "agathodaimon.storage.nas-import.run.index",
                      "--worker", device, unit])
         result = runtime._run(args, step="import-launch", timeout=30)

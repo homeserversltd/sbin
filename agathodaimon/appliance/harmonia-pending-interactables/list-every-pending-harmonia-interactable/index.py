@@ -8,7 +8,7 @@ from agathodaimon.lib.harmonia_band import _HARMONIA, _IDENTIFIER, _PROFILE_INDE
 
 
 def _allowed_argv(command: list[str]) -> bool:
-    return (command == [_HARMONIA, "interactable", "list", "--json"])
+    return (command == [_HARMONIA, "interactable", "list"])
 
 
 def main(argv: Sequence[str] | None = None) -> int:

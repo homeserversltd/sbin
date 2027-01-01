@@ -59,7 +59,7 @@ def _allowed_update_options(args: list[str]) -> bool:
             if index == len(args) or _INTENT_ID.fullmatch(args[index]) is None:
                 return False
             index += 1
-        elif flag != "--json":
+        else:
             return False
     return True
 
@@ -128,7 +128,7 @@ def _envelope_command(envelope: Any, allowed_argv: Callable[[list[str]], bool]) 
     elif transition == "interactable/list":
         if applying:
             raise Refusal("harmonia-press-envelope-transition-refused")
-        authority_argv = [_HARMONIA, "interactable", "list", "--json"]
+        authority_argv = [_HARMONIA, "interactable", "list"]
     elif transition in ("interactable/run", "interactable/silence", "interactable/unsilence"):
         identifier = target.get("id")
         if not isinstance(identifier, str):

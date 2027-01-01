@@ -337,10 +337,6 @@
   ],
   "verbs": [
     [
-      "backup",
-      "ledger"
-    ],
-    [
       "console",
       "restart"
     ],
@@ -409,14 +405,6 @@
       "workspace"
     ],
     [
-      "forgejo",
-      "nas-restore"
-    ],
-    [
-      "forgejo",
-      "skip-check"
-    ],
-    [
       "keyman",
       "newkey"
     ],
@@ -467,38 +455,6 @@
     [
       "local-ai",
       "slot"
-    ],
-    [
-      "nas",
-      "attach"
-    ],
-    [
-      "nas",
-      "detach"
-    ],
-    [
-      "nas",
-      "drives"
-    ],
-    [
-      "nas",
-      "folders"
-    ],
-    [
-      "nas",
-      "list"
-    ],
-    [
-      "nas",
-      "list-the-public-nas-folders-under-one-path-with-whether-each-holds-more-and-without-the-blacklisted"
-    ],
-    [
-      "nas",
-      "seat"
-    ],
-    [
-      "nas",
-      "setup"
     ],
     [
       "network",
@@ -575,10 +531,6 @@
     [
       "update",
       "sources-reseed"
-    ],
-    [
-      "upload",
-      "ingress"
     ],
     [
       "woodpecker",
@@ -969,14 +921,6 @@
         "reset-default"
       ],
       [
-        "forgejo",
-        "nas-restore"
-      ],
-      [
-        "forgejo",
-        "skip-check"
-      ],
-      [
         "keyman",
         "newkey"
       ],
@@ -999,10 +943,6 @@
       [
         "local-ai",
         "slot"
-      ],
-      [
-        "nas",
-        "list"
       ],
       [
         "thyrsus",

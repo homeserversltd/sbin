@@ -179,7 +179,7 @@ def wipe_disk(payload: dict[str, Any], planned: bool) -> dict[str, Any]:
     if os.geteuid() != 0:
         raise Refusal("agathodaimon-disk-wipe-refused", "root-preflight")
     try:
-        if "AGATHODAIMON_SCRATCH_ROOT" in os.environ:
+        if runtime._scratch_root() is not None:
             _preflight(device)
             raise Refusal("agathodaimon-disk-wipe-refused", "scratch-wipe-refused")
         with runtime.drive_guard():

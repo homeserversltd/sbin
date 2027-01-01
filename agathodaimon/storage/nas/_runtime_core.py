@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, cast, NoReturn, Sequence
 
 from agathodaimon._nidus.lock import acquire_fd, acquire_range_fd, LockUnavailable
+from agathodaimon._nidus.path import runtime_root as nidus_runtime_root
 from agathodaimon._nidus.run import popen as nidus_popen
 from agathodaimon._nidus.unit import systemctl as nidus_systemctl
 
@@ -35,15 +36,12 @@ class Refusal(Exception):
 
 
 def _scratch_root() -> Path | None:
-    if "AGATHODAIMON_SCRATCH_ROOT" not in os.environ:
-        return None
-    raw = os.environ["AGATHODAIMON_SCRATCH_ROOT"]
-    if (not raw or not os.path.isabs(raw) or "\x00" in raw
-            or any(part in {".", ".."} for part in raw.split("/") if part)):
-        raise Refusal("agathodaimon-nas-scratch-root-invalid", "scratch-root")
     try:
-        root = Path(raw).resolve(strict=False)
-    except (OSError, RuntimeError):
+        selected = nidus_runtime_root()
+        if selected == Path("/"):
+            return None
+        root = selected.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
         raise Refusal("agathodaimon-nas-scratch-root-invalid", "scratch-root") from None
     if root == Path("/") or not root.is_absolute():
         raise Refusal("agathodaimon-nas-scratch-root-invalid", "scratch-root")

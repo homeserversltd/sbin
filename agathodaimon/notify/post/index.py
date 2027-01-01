@@ -1,14 +1,11 @@
 """Post one complete notification through the local Caduceus door."""
 import json
-import os
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from agathodaimon import _envelope
 from agathodaimon._load_trace import _caduceus_base_url
 from agathodaimon._nidus.receipt_fields import nullable_signal
-
 
 
 def _emit(value, band):
@@ -48,19 +45,7 @@ def main(argv=None, *, band: str | None = None):
     except ValueError:
         return _failure("notify-row-invalid", band)
     try:
-        root = Path(os.environ.get("CADUCEUS_ROOT", "/"))
-        previous = os.environ.get("AGATHODAIMON_SCRATCH_ROOT")
-        try:
-            if root != Path("/"):
-                os.environ["AGATHODAIMON_SCRATCH_ROOT"] = str(root)
-            else:
-                os.environ.pop("AGATHODAIMON_SCRATCH_ROOT", None)
-            base = _caduceus_base_url()
-        finally:
-            if previous is None:
-                os.environ.pop("AGATHODAIMON_SCRATCH_ROOT", None)
-            else:
-                os.environ["AGATHODAIMON_SCRATCH_ROOT"] = previous
+        base = _caduceus_base_url()
         try:
             result = _post(base + "/api/v1/notifications", {"schema": "caduceus.notifications.v1", "notification": row})
         except HTTPError as error:

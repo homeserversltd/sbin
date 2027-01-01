@@ -7,7 +7,7 @@
     "features": {
       "nas": {
         "band": true,
-        "verbs": [["nas", "list-the-public-nas-folders-under-one-path-with-whether-each-holds-more-and-without-the-blacklisted"]],
+        "verbs": [],
         "routes": ["/api/v1/storage/nas/list-the-public-nas-folders-under-one-path-with-whether-each-holds-more-and-without-the-blacklisted"],
         "administrative": {"band": false, "verbs": [], "routes": []}
       }
