@@ -5,6 +5,7 @@ import base64
 import ipaddress
 import json
 import socket
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -349,13 +350,22 @@ def _export_bundle_file(source: Path, platform: str) -> str:
 
 
 def bundle_export(platform: str = "linux", *, dry_run: bool = False) -> dict[str, Any]:
-    _bundle_metadata(platform)
+    metadata = _bundle_metadata(platform)
     root = ensure_root(dry_run=dry_run)
     out = _bundle_path(platform)
     if dry_run:
         return _receipt("bundle_export", changed=False, dry_run=True, platform=platform, ca_fingerprint=root.get("ca_fingerprint"), plan=["verify-root-ca", "export-ca-only"])
     source = cert_dir() / "ca.pem"
-    fingerprint = _export_bundle_file(source, platform)
+    content, fingerprint = _bundle_bytes(source, metadata["encoding"])
+    try:
+        mode = out.lstat().st_mode
+        current = stat.S_ISREG(mode) and stat.S_IMODE(mode) == 0o644 and out.read_bytes() == content
+    except OSError:
+        current = False
+    if current:
+        return _receipt("bundle_export", changed=bool(root.get("changed", False)), platform=platform, path=str(out), ca_fingerprint=fingerprint, bundle_fingerprint=fingerprint, ca_only=True, proof="bundle-already-current")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    nidus_write.atomic_replace(out, content, 0o644)
     return _receipt("bundle_export", changed=True, platform=platform, path=str(out), ca_fingerprint=fingerprint, bundle_fingerprint=fingerprint, ca_only=True, proof="openssl-ca-readback")
 
 

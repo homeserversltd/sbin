@@ -430,23 +430,33 @@ def _nearest_leaf_expiry(directory: Path, portals: Any) -> dict[str, Any]:
     if isinstance(portals, list):
         identities.extend(row["fqdn"] for row in portals
                           if isinstance(row, dict) and isinstance(row.get("fqdn"), str) and row["fqdn"])
+    missing_leaves: list[str] = []
+    unreadable_leaves: list[str] = []
     nearest: tuple[datetime, str, str] | None = None
     for identity in dict.fromkeys(identities):
         leaf = directory / f"{_leaf_stem(identity)}.pem"
         try:
-            if not leaf.is_file():
+            try:
+                mode = leaf.stat().st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                missing_leaves.append(identity)
+                continue
+            if not stat.S_ISREG(mode):
+                missing_leaves.append(identity)
                 continue
             not_after = _not_after(leaf)
             expiry = _expiry_time(not_after)
         except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            unreadable_leaves.append(identity)
             continue
         if nearest is None or expiry < nearest[0]:
             nearest = expiry, identity, not_after
-    if nearest is None:
-        return {}
-    expiry, identity, not_after = nearest
-    return dict(nearest_leaf_identity=identity, nearest_leaf_not_after=not_after,
-                nearest_leaf_days_remaining=_days_remaining(expiry))
+    result: dict[str, Any] = dict(missing_leaves=sorted(missing_leaves), unreadable_leaves=sorted(unreadable_leaves))
+    if nearest is not None:
+        expiry, identity, not_after = nearest
+        result.update(nearest_leaf_identity=identity, nearest_leaf_not_after=not_after,
+                      nearest_leaf_days_remaining=_days_remaining(expiry))
+    return result
 
 
 def _read_optional_text(path: Path) -> str:
