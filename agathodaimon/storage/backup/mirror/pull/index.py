@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from agathodaimon import _envelope
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
+from agathodaimon._nidus.ruyi import read_perspective
 from agathodaimon.lib.keyman_export.index import export_credential
 from agathodaimon.storage.backup import _nas_sync_guard as nas
 from agathodaimon.storage.nas import deed
@@ -49,9 +50,8 @@ def seat():
         raise nas.Refusal("default-gateway-unavailable")
     port = None
     try:
-        info = json.loads(appliance_runtime_path("ruyi").read_text())
-        gateway = info.get("gateway_seat", {})
-        if gateway.get("ipv4") == host:
+        info = read_perspective(require_gateway=True)
+        if info is not None and (gateway := info["gateway_seat"]).get("ipv4") == host:
             port = gateway.get("caduceus_port")
     except (OSError, ValueError, AttributeError):
         pass
@@ -204,19 +204,11 @@ def proof():
 
 
 def own_box(context):
-    path = context[0] / "ruyi.json" if context else appliance_runtime_path("ruyi")
     try:
-        if context:
-            # Never follow a scratch identity link into the live appliance.
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-            with os.fdopen(fd, "r", encoding="utf-8") as stream:
-                info = json.load(stream)
-        else:
-            info = json.loads(path.read_text())
-        mac = info.get("self", {}).get("mac")
-        if not isinstance(mac, str) or not re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", mac):
+        info = read_perspective(path=context[0] / "ruyi.json" if context else None)
+        if info is None:
             raise ValueError("invalid mac")
-        return {"mac": mac.lower(), "hostname": socket.gethostname()}
+        return {"mac": info["self"]["mac"].lower(), "hostname": socket.gethostname()}
     except (OSError, ValueError, AttributeError, TypeError):
         raise nas.Refusal("backup-drive-mac-unavailable") from None
 

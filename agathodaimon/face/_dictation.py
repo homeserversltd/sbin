@@ -15,9 +15,10 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.lock import LockUnavailable, acquire_fd
+from agathodaimon._nidus.path import runtime_root
 from agathodaimon._nidus.run import run as nidus_run
+from agathodaimon._nidus.ruyi import read_perspective
 
 from agathodaimon.face._session import (
     FaceError, OWNER_USER, _owner, _runtime_dir, owner_run, owner_session_environment,
@@ -41,14 +42,8 @@ _DICTATE_PROMPT = "transcribe the speech with proper punctuation and capitalizat
 
 def _dictate_roster_seat() -> str:
     """Use the default-route gateway and only trust a port for that address."""
-    perspective_path = appliance_runtime_path("ruyi")
-    root = perspective_path.parents[2]
-    try:
-        perspective = json.loads(perspective_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        perspective = {}
-    if not isinstance(perspective, dict):
-        perspective = {}
+    root = runtime_root()
+    perspective = read_perspective() or {}
     row = perspective.get("self")
     seat = perspective.get("gateway_seat")
     local = False

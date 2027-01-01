@@ -4,13 +4,13 @@ from importlib import import_module
 import json
 import os
 from pathlib import Path
-import re
 import stat
 import time
 
 from agathodaimon._nidus import json_splice
 from agathodaimon._nidus.lock import HouseholdConfigLockUnavailable, acquire_fd, household_config_held
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
+from agathodaimon._nidus.ruyi import read_perspective
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
@@ -20,12 +20,11 @@ _LOCK = "/run/lock/box-sync-config.lock"
 
 def _destination():
     try:
-        info = json.loads(appliance_runtime_path("ruyi").read_text(encoding="utf-8"))
-        mac = info.get("self", {}).get("mac")
-        if isinstance(mac, str) and re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", mac):
-            return f"/mnt/nas/boxes/{mac.lower().replace(':', '-')}"
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
+        info = read_perspective()
+    except ValueError:
+        return None
+    if info is not None:
+        return f"/mnt/nas/boxes/{info['self']['mac'].lower().replace(':', '-')}"
     return None
 
 

@@ -9,7 +9,7 @@ import socket
 import time
 
 from agathodaimon import _envelope
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.ruyi import read_perspective
 from agathodaimon.storage.nas import runtime
 
 LSBLK = "/usr/bin/lsblk"
@@ -22,13 +22,13 @@ HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-
 
 def own_box():
     try:
-        info = json.loads(appliance_runtime_path("ruyi").read_text(encoding="utf-8"))
-        mac = info.get("self", {}).get("mac")
-        host = socket.gethostname()
-        if (not isinstance(mac, str) or not re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", mac)
-                or not isinstance(host, str) or len(host) > 253 or not HOSTNAME.fullmatch(host)):
+        info = read_perspective()
+        if info is None:
             return None
-        return {"mac": mac.lower(), "hostname": host}
+        host = socket.gethostname()
+        if not isinstance(host, str) or len(host) > 253 or not HOSTNAME.fullmatch(host):
+            return None
+        return {"mac": info["self"]["mac"].lower(), "hostname": host}
     except (OSError, ValueError, UnicodeError, AttributeError, TypeError):
         return None
 
