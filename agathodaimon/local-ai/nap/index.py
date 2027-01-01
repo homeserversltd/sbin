@@ -15,6 +15,7 @@ from agathodaimon.lib.local_ai import _optional_request
 from agathodaimon._nidus.run import run as nidus_run
 
 HERE = Path(__file__).resolve().parent
+_PAYLOAD_FIELDS = ("dry-run", "user_id", "filter")
 
 
 def resolve_paths(settings, profile, home):
@@ -24,11 +25,14 @@ def resolve_paths(settings, profile, home):
 
 def dispatch(request=None, *, dry_run=False, user_id=None):
     if request is not None:
+        # Refuse unknown payload fields rather than dropping a caller's dry-run
+        # request and silently performing a write.
+        source = request.value.get("payload") if request.envelope else request.value
         canonical_dry = request.payload.get("dry-run", False)
-        legacy_dry = request.payload.get("dry_run", False)
-        if not isinstance(canonical_dry, bool) or not isinstance(legacy_dry, bool):
+        if (not isinstance(source, dict) or set(source).difference(_PAYLOAD_FIELDS, {"flags"})
+                or not isinstance(canonical_dry, bool)):
             return {"ok": False, "first_missing_signal": "nap-arguments-invalid"}
-        dry_run = dry_run or canonical_dry is True or legacy_dry is True
+        dry_run = dry_run or canonical_dry
         user_id = request.payload.get("user_id", user_id)
     filter_spec = request.payload.get("filter") if request is not None else None
     filter_arg = ""
@@ -99,7 +103,7 @@ def main(args=None):
                           "mutation_performed": False}))
         return 2
     try:
-        request = _optional_request("dry-run", "dry_run", "user_id", "filter")
+        request = _optional_request(*_PAYLOAD_FIELDS)
     except UnicodeDecodeError:
         raise  # transport failure, as with the former read before parsing
     except ValueError:

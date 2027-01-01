@@ -347,7 +347,6 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
     directory = _path("CADUCEUS_NGINX_DIR", "/etc/nginx/conf.d")
     snippets = _path("CADUCEUS_NGINX_SNIPPETS_DIR", "/etc/nginx/snippets/hestia")
     target = directory / f"agathodaimon-{portal.replace('.', '-')}.conf"
-    legacy = directory / f"caduceus-{portal.replace('.', '-')}.conf"
     route_row = {**(row or {}), "fqdn": portal, "aliases": list(aliases), "upstream": upstream,
                  "tailnet_port": tailnet_port, "locations": locations, **policy}
     seat, files = _hestia_inputs(route_row)
@@ -358,7 +357,6 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
     skipped_fields = sorted(set(route_row) - known_fields) if seat else []
     body_bytes = body.encode("utf-8")
     same = target.is_file() and target.read_bytes() == body_bytes
-    legacy_present = legacy.is_file()
     if dry_run:
         return _receipt(
             "apply_nginx",
@@ -369,10 +367,6 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
             server_names=names,
             validated=False,
             reloaded=False,
-            legacy_path=str(legacy),
-            legacy_present=legacy_present,
-            legacy_retired=False,
-            legacy_remaining=legacy_present,
             replacement_written=False,
             plan=["stage-nginx", "validate-nginx", "activate-nginx"],
             commands=[["nginx", "-t"], ["systemctl", "reload-or-restart", "nginx"]],
@@ -383,9 +377,7 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
     central = [(directory / "00-hestia-http.conf", HESTIA_HTTP.encode()),
                (snippets / "tls.conf", _render_hestia_tls().encode()),
                (snippets / "proxy.conf", HESTIA_PROXY.encode())]
-    desired: list[tuple[Path, bytes | None]] = [*central, (target, body_bytes)]
-    if legacy_present:
-        desired.append((legacy, None))
+    desired = [*central, (target, body_bytes)]
     before = {path: path.read_bytes() if path.is_file() else None for path, _ in desired}
     directory.mkdir(parents=True, exist_ok=True)
     snippets.mkdir(parents=True, exist_ok=True)
@@ -457,17 +449,14 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
             failed_step=stage, command_output=output,
             validation_output=state["validation_output"] if state["validated"] else output,
             first_missing_signal=f"agathodaimon-nginx-{stage}-{'timeout' if isinstance(cause, subprocess.TimeoutExpired) else 'failed'}",
-            legacy_path=str(legacy), legacy_present=legacy_present,
-            legacy_retired=legacy_present and not legacy.is_file(),
-            legacy_remaining=legacy.is_file(), replacement_written=replacement_written,
+            replacement_written=replacement_written,
             central_written=central_written,
             hestia_seat="present" if seat else "absent", skipped_fields=skipped_fields,
             proof="nginx-activation-refused",
         )
-    legacy_remaining = legacy.is_file()
     return _receipt(
         "apply_nginx",
-        changed=replacement_written or legacy_present or bool(central_written),
+        changed=replacement_written or bool(central_written),
         portal=portal,
         aliases=names[1:],
         server_names=names,
@@ -475,10 +464,6 @@ def apply_nginx(portal: str, upstream: str | None, certificate: str, key_path: s
         reloaded=True,
         validation_output=state["validation_output"],
         reload_output=state["reload_output"],
-        legacy_path=str(legacy),
-        legacy_present=legacy_present,
-        legacy_retired=legacy_present and not legacy_remaining,
-        legacy_remaining=legacy_remaining,
         replacement_written=replacement_written,
         central_written=central_written,
         hestia_seat="present" if seat else "absent",

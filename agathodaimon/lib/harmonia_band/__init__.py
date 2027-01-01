@@ -31,14 +31,14 @@ def _refuse(signal: str) -> int:
 
 def _request_object() -> tuple[dict[str, Any], Any, Any]:
     try:
-        value = _envelope.read(max_input_bytes=_MAX_INPUT_BYTES).value
+        request = _envelope.read(max_input_bytes=_MAX_INPUT_BYTES)
     except (_envelope.EnvelopeError, UnicodeError, RecursionError) as error:
         if str(error) == "agathodaimon-envelope-input-too-large":
             raise Refusal("harmonia-press-request-too-large") from error
         raise Refusal("harmonia-press-request-invalid") from error
-    # A payload wrapper also takes precedence on the legacy schema-less form.
-    payload = value.get("payload", value)
-    if not isinstance(payload, dict):
+    value = request.value
+    payload = value.get("payload")
+    if not request.envelope or not isinstance(payload, dict):
         raise Refusal("harmonia-press-request-invalid")
     payload_intent_id = payload.get("intent_id")
     outer_intent_id = value.get("intent_id")

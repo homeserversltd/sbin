@@ -1,20 +1,14 @@
 from __future__ import annotations
-from ._store import os, subprocess, json, time, tempfile, Path, re, fail, repository, scratch_root, restic_bin, deed
-from ._keyman import skeleton_password, credentials, derivation
+from ._store import os, subprocess, json, time, re, fail, repository, scratch_root, restic_bin, deed
+from ._keyman import skeleton_password, credentials
 
 def restic_environment(row):
     env = {key:value for key, value in os.environ.items()
            if not key.startswith('RESTIC_') and key not in ('B2_ACCOUNT_ID', 'B2_ACCOUNT_KEY')}
     env['RESTIC_REPOSITORY'] = repository(row)
     env['RESTIC_PASSWORD'] = skeleton_password()
-    root = scratch_root()
-    key = None
-    if root:
-        try:
-            key = bytearray((root / 'application.key').read_bytes())
-        except OSError:
-            key = bytearray()
-    else:
+    key = bytearray()
+    if not scratch_root():
         username, key = credentials(row['bucket'])
         try:
             env['B2_ACCOUNT_ID'] = username.decode('utf-8')
@@ -79,7 +73,7 @@ def backup_files(paths, env, counts):
         fail('restic', 'restic-unavailable')
 
 
-def _ensure_repository(row, env, application_key, init_missing=True):
+def _ensure_repository(env, init_missing=True):
     probe = invoke_restic(['--no-lock', 'snapshots', '--json'], env)
     if probe.returncode == 0:
         return
@@ -90,27 +84,11 @@ def _ensure_repository(row, env, application_key, init_missing=True):
         if init_missing and invoke_restic(['init'], env, capture=False).returncode:
             fail('restic-init', 'restic-init-failed')
         return
-    if 'wrong password' not in error and 'no key found' not in error:
-        fail('restic', 'restic-repository-unavailable')
-    if not application_key:
-        fail('rekey', 'legacy-key-unavailable')
-    legacy = env.copy()
-    legacy['RESTIC_PASSWORD'] = derivation(application_key, b'coronatio_backblaze_restic_v1')
-    if invoke_restic(['--no-lock', 'snapshots', '--json'], legacy).returncode:
-        fail('rekey', 'legacy-password-refused')
-    started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix='backblaze-rekey-') as tmp:
-        path = Path(tmp) / 'new-password'
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w', encoding='ascii') as stream:
-            stream.write(env['RESTIC_PASSWORD'])
-        if invoke_restic(['key', 'add', '--new-password-file', str(path)], legacy, capture=False).returncode:
-            fail('rekey', 'restic-rekey-failed')
-    deed('backblaze-restic-rekey', row['bucket'], 'ok', started)
+    fail('restic', 'restic-repository-unavailable')
 
 
-def ensure_repository(row, env, application_key, init_missing=True):
-    _ensure_repository(row, env, application_key, init_missing)
+def ensure_repository(row, env, init_missing=True):
+    _ensure_repository(env, init_missing)
     started = time.monotonic()
     result = invoke_restic(['unlock', '--verbose'], env)
     if result.returncode:
@@ -120,14 +98,8 @@ def ensure_repository(row, env, application_key, init_missing=True):
         deed('backblaze-restic-unlock', row['bucket'], 'ok', started)
 
 
-def snapshot_list(row, env, application_key):
+def snapshot_list(row, env):
     response = invoke_restic(['--no-lock', 'snapshots', '--json'], env, timeout=220)
-    if response.returncode and application_key:
-        error = response.stderr.decode('utf-8', 'replace').lower()
-        if 'wrong password' in error or 'no key found' in error:
-            legacy = env.copy()
-            legacy['RESTIC_PASSWORD'] = derivation(application_key, b'coronatio_backblaze_restic_v1')
-            response = invoke_restic(['--no-lock', 'snapshots', '--json'], legacy, timeout=220)
     if response.returncode:
         fail('snapshots', 'snapshots-unavailable')
     try:

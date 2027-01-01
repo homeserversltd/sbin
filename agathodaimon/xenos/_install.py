@@ -137,7 +137,7 @@ def github_fetch(url, maximum=MAX_ASSET):
 
 def credential() -> str | None:
     vault_present = False
-    if not (PROOF and 'XENIA_FORGE_CREDENTIAL' in os.environ) and os.geteuid() == 0:
+    if os.geteuid() == 0:
         try:
             Path('/vault/.keys/forgejo_token.key').lstat()
             vault_present = True
@@ -159,7 +159,7 @@ def credential() -> str | None:
             for value in (username, password):
                 if value is not None:
                     value[:] = b'\0' * len(value)
-    path = Path(setting('XENIA_FORGE_CREDENTIAL', '/etc/default/forgejo'))
+    path = Path('/etc/default/forgejo')
     try:
         lines = path.read_text().splitlines()
     except FileNotFoundError:
@@ -564,9 +564,7 @@ def run(verb: str, ident: str, dry: bool):
                 except Failure:
                     pass
             unit_changed = old_unit != text
-            # The quiet enablement probe also succeeds for static units without a boot link.
-            legacy_boot_link = (unit_root / 'multi-user.target.wants' / unit).is_symlink()
-            changed = (old_binary != data or unit_changed or legacy_boot_link
+            changed = (old_binary != data or unit_changed
                        or not ownership_ok or not active or current_health is None)
             if changed and not dry:
                 launcher.SEAT_ROOT = root
@@ -581,10 +579,7 @@ def run(verb: str, ident: str, dry: bool):
                     fd = os.open(unit_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
                     with os.fdopen(fd, 'wb') as stream:
                         stream.write(text)
-                enabled = legacy_boot_link and systemctl('is-enabled', '--quiet', unit, check=False, absent_unit=unit)
-                if enabled:
-                    systemctl('disable', unit)
-                if unit_changed or enabled:
+                if unit_changed:
                     systemctl('daemon-reload')
                 if active:
                     systemctl('restart', unit)

@@ -1,8 +1,4 @@
-"""Root-only Caduceus household PIN seat and non-PIN Keyman services.
-
-The live PIN is the bounded ``global.admin.pin`` value in appliance config.
-Keyman remains only for the unrelated homeconsole-vault service record.
-"""
+"""Root-only Caduceus household PIN seat in appliance config (`global.admin.pin`)."""
 from __future__ import annotations
 
 from contextlib import ExitStack
@@ -11,11 +7,7 @@ import hashlib
 import hmac
 import json
 import os
-import re
-import shutil
 import stat
-import subprocess
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,9 +16,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agathodaimon._envelope import appliance_runtime_path
 from agathodaimon._nidus.lock import household_config_held
-from agathodaimon._nidus import run as nidus_run, write as nidus_write
+from agathodaimon._nidus import write as nidus_write
 
-_RECORD = re.compile(rb'^username="([^"\r\n]+)"\r?\npassword="([^"\r\n]*)"\r?\n?$', re.DOTALL)
 _MAX_CONFIG_BYTES = 1024 * 1024
 _MAX_FACTORY_BYTES = 1024 * 1024
 _MAX_SKELETON_BYTES = 64 * 1024
@@ -340,143 +331,6 @@ def _update_config_pin(
             if expected is not None:
                 _wipe(expected)
             _wipe(new)
-
-
-def _keyman_binary() -> Path:
-    return Path(os.environ.get("CADUCEUS_KEYMAN_CRYPTO", "/vault/keyman/keyman"))
-
-
-def _keyman_temp_dir() -> Path:
-    return Path(os.environ.get("CADUCEUS_KEYMAN_TEMP_DIR", "/dev/shm"))
-
-
-def _vault_directory(vault_dir: Path | None) -> Path:
-    return vault_dir or Path(os.environ.get("CADUCEUS_KEYMAN_VAULT_DIR", "/vault/.keys"))
-
-
-def _remove_private_tree(path: Path) -> None:
-    try:
-        for child in path.iterdir():
-            if child.is_file() or child.is_symlink():
-                try:
-                    size = child.stat().st_size
-                    with child.open("r+b", buffering=0) as handle:
-                        handle.write(b"\x00" * size)
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                except OSError:
-                    pass
-                child.unlink(missing_ok=True)
-        path.rmdir()
-    except OSError:
-        shutil.rmtree(path, ignore_errors=True)
-
-
-def _keyman(operation: str, payload: bytearray, *, read_output: bool = False) -> bytearray:
-    """Invoke Keyman only for its separately seated non-PIN services."""
-    binary = _keyman_binary()
-    temporary_root: Path | None = None
-    output_path: Path | None = None
-    output = bytearray()
-    try:
-        if not binary.is_file() or not os.access(binary, os.X_OK):
-            raise CaduceusAccessRefused("agathodaimon-keyman-unavailable")
-        rooted = os.environ.get("KEYMAN_ROOT")
-        native_root: Path | None = None
-        if rooted is not None:
-            # Rust rebases every explicit crypto path, unlike the old C reader.
-            # Keep rooted transaction files inside that root, and pass coordinates
-            # relative to it; never rebase /dev/stdin into an ordinary file by accident.
-            native_root = Path(rooted)
-            if (not native_root.is_absolute() or native_root == Path("/")
-                    or str(native_root.resolve(strict=True)) != rooted):
-                raise CaduceusAccessRefused("agathodaimon-keyman-root-invalid")
-        temporary_root = Path(tempfile.mkdtemp(prefix="agathodaimon-keyman-",
-                                              dir=native_root if native_root is not None else _keyman_temp_dir()))
-        os.chmod(temporary_root, 0o700)
-        input_argument = "/dev/stdin"
-        if native_root is not None:
-            # The native crypto ABI accepts an input file, not positional secrets.
-            input_path = temporary_root / "input"
-            with input_path.open("xb", buffering=0) as handle:
-                os.fchmod(handle.fileno(), 0o600)
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
-            input_argument = "/" + input_path.relative_to(native_root).as_posix()
-        if operation == "create":
-            command = [str(binary), "crypto", "create", input_argument]
-        elif operation == "reencrypt":
-            command = [str(binary), "crypto", "reencrypt", input_argument]
-        elif operation == "encrypt_suite_key":
-            command = [str(binary), "crypto", "encrypt_suite_key", input_argument]
-        elif operation == "decrypt" and read_output:
-            output_path = temporary_root / "output"
-            output_argument = ("/" + output_path.relative_to(native_root).as_posix()
-                               if native_root is not None else str(output_path))
-            command = [str(binary), "crypto", "decrypt", input_argument, output_argument]
-        else:
-            raise CaduceusAccessRefused("agathodaimon-keyman-operation-refused")
-        result = nidus_run.run(
-            command,
-            input=bytes(payload),
-            discard_stdout=True,
-            discard_stderr=True,
-            text=False,
-            check=False,
-            timeout=15,
-        )
-        if result.returncode != 0:
-            raise CaduceusAccessRefused("agathodaimon-keyman-command-refused")
-        if read_output:
-            try:
-                if output_path is None:
-                    raise CaduceusAccessRefused("agathodaimon-keyman-output-unavailable")
-                output = bytearray(output_path.read_bytes())
-            except OSError as exc:
-                raise CaduceusAccessRefused("agathodaimon-keyman-output-unavailable") from exc
-        return output
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise CaduceusAccessRefused("agathodaimon-keyman-command-refused") from exc
-    finally:
-        _wipe(payload)
-        if temporary_root is not None:
-            _remove_private_tree(temporary_root)
-
-
-def _service_credential(service: str) -> tuple[bytearray, bytearray]:
-    plaintext = _keyman("decrypt", bytearray(f"service={service}\n".encode("ascii")), read_output=True)
-    try:
-        match = _RECORD.fullmatch(bytes(plaintext))
-        if match is None:
-            raise CaduceusAccessRefused("agathodaimon-keyman-record-malformed")
-        return bytearray(match.group(1)), bytearray(match.group(2))
-    finally:
-        _wipe(plaintext)
-
-
-VAULT_SERVICE = "homeconsole-vault"
-
-
-def seated_service_record_present(service: str, *, vault_dir: Path | None = None) -> bool:
-    if service != VAULT_SERVICE:
-        raise CaduceusAccessRefused("agathodaimon-keyman-service-refused")
-    root = _vault_directory(vault_dir)
-    return (root / f"{service}.key").is_file()
-
-
-def read_seated_service_password(service: str, *, vault_dir: Path | None = None) -> bytearray:
-    _require_root()
-    if not seated_service_record_present(service, vault_dir=vault_dir):
-        raise CaduceusAccessRefused("agathodaimon-keyman-record-unavailable")
-    username = bytearray()
-    password = bytearray()
-    try:
-        username, password = _service_credential(service)
-        return bytearray(password)
-    finally:
-        _wipe(username)
-        _wipe(password)
 
 
 @dataclass

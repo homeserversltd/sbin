@@ -313,7 +313,7 @@ def backup_child(args, **kwargs):
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-def prepare_repository(row, env, application_key):
+def prepare_repository(row, env):
     # Repository preparation may launch restic too: supervise its whole group.
     watched = {signal.SIGALRM, signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, watched)
@@ -327,7 +327,7 @@ def prepare_repository(row, env, application_key):
                 os.setpgid(0, 0)
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous)
                 try:
-                    backblaze.ensure_repository(row, env, application_key)
+                    backblaze.ensure_repository(row, env)
                     result = ["ok"]
                 except backblaze.Refusal as error:
                     result = ["refused", error.step, error.reason]
@@ -471,7 +471,7 @@ def backup(bucket):
         try:
             env, application_key = backblaze.restic_environment(row)
             secrets.append(application_key)
-            prepare_repository(row, env, application_key)
+            prepare_repository(row, env)
         except backblaze.Refusal as error:
             refuse(error.step, error.reason)
         tmp_context = tempfile.TemporaryDirectory(prefix="forgejo-backup-b2-")

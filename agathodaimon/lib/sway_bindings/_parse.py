@@ -1,7 +1,6 @@
 """Read literal desktop shortcuts without evaluating the configuration."""
 from __future__ import annotations
 
-import glob
 import json
 import os
 import re
@@ -258,8 +257,8 @@ def _hypr_action_name(keys: str, dispatcher: str, args: str) -> str:
     return _HYPR_COMMAND_NAMES.get(dispatcher, "")
 
 
-def _hypr_row(keys: str, dispatcher: str, args: str, command: str, name: str = ""):
-    return {"keys": keys, "name": name or _hypr_action_name(keys, dispatcher, args), "command": command}
+def _hypr_row(keys: str, dispatcher: str, args: str, command: str):
+    return {"keys": keys, "name": _hypr_action_name(keys, dispatcher, args), "command": command}
 
 
 _LUA_STRING = r'"(?:[^"\\]|\\.)*"'
@@ -295,53 +294,4 @@ def hypr_lua_bindings(path: Path):
             rows.append(_hypr_row(keys, dispatcher, args, command))
         except json.JSONDecodeError:
             continue
-    return rows
-
-
-def hypr_conf_bindings(root: Path):
-    """Legacy hyprlang: read the actual source chain rather than orphan fragments."""
-    variables = {}
-    active = set()
-    rows = []
-
-    def visit(path):
-        try:
-            path = path.resolve()
-            if path in active or not path.is_file():
-                return
-        except (OSError, RuntimeError):
-            return
-        active.add(path)
-        for line in logical_lines(_read(str(path))):
-            line = re.split(r'(?<!#)#(?!#)', line, 1)[0].replace("##", "#")
-            keyword, equal, value = line.partition("=")
-            keyword, value = keyword.strip(), value.strip()
-            if not equal:
-                continue
-            if keyword.startswith("$"):
-                variables[keyword[1:]] = value
-                continue
-            value = expand_variables(value, variables)
-            if keyword == "source":
-                source = path.parent / os.path.expanduser(value)
-                for included in sorted(glob.glob(str(source))):
-                    visit(Path(included))
-            elif re.fullmatch(r'bind[a-z]*|unbind', keyword):
-                described = "d" in keyword[4:]
-                parts = [part.strip() for part in value.split(",", 4 if described else 3)]
-                if len(parts) < 2 or not parts[1]:
-                    continue
-                mods, key, *action = parts
-                modifiers = re.split(r'[\s_]+', mods.upper()) if mods else []
-                keys = "+".join([*modifiers, key])
-                if keyword == "unbind":
-                    rows[:] = [row for row in rows if row["keys"] != keys]
-                    continue
-                name = action.pop(0) if described and action else ""
-                if action and action[0]:
-                    dispatcher, *args = action
-                    rows.append(_hypr_row(keys, dispatcher, args[0] if args else "", " ".join(action), name))
-        active.remove(path)
-
-    visit(root)
     return rows

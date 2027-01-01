@@ -168,7 +168,7 @@ def run_files(bucket, result_socket=None):
         paths = [x['path'] for x in valid_items(row.get('items', []))]
         forgejo = manager(row)
         env, key = restic_environment(row)
-        ensure_repository(row, env, key)
+        ensure_repository(row, env)
         if paths:
             backup_files(paths, env, counts)
         if forgejo.get('backblazeBackup', False):

@@ -232,23 +232,24 @@ def _create_and_readback(receipt: dict[str, Any], service: str,
     process_result = None
     command_step = _step(
         receipt, "key-create", {"service": service}, ["key:" + service],
-        "native-keyman-crypto-create-stdin", {"outcome": "not-attempted"},
+        "native-keyman-newkey-stdin", {"outcome": "not-attempted"},
     )
     command_signal = None
     command_succeeded = False
     try:
-        payload.extend(b"service=")
-        payload.extend(service.encode("ascii"))
-        payload.extend(b"\nusername=")
+        if any(byte in b'"\r\n\0' for buffer in (username_buffer, password_buffer) for byte in buffer):
+            _fail(receipt, "transmission-key-create-failed")
+            return False
+        payload.extend(b'username="')
         payload.extend(username_buffer)
-        payload.extend(b"\npassword=")
+        payload.extend(b'"\npassword="')
         payload.extend(password_buffer)
-        payload.extend(b"\n")
+        payload.extend(b'"\n')
         command_step["finalState"] = {"outcome": "attempted"}
         try:
             from agathodaimon.lib.keyman_custody import call as custody_call
-            process_result = custody_call("crypto-create", rt.run,
-                [rt.KEYMAN, "crypto", "create", "/dev/stdin"],
+            process_result = custody_call("newkey", rt.run,
+                [rt.KEYMAN, "newkey", "--stdin", "--replace", service],
                 input_data=payload, step="key-create", deed_target=service,
             )
             return_code = process_result.returncode

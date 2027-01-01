@@ -7,10 +7,11 @@ import re
 import stat
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Sequence
 
-import agathodaimon.lib.sacred_credential.index as sacred_credential
 from agathodaimon import _envelope
+from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 from agathodaimon._nidus.run import run as nidus_run
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
@@ -66,8 +67,12 @@ def _wipe(value: bytearray) -> None:
         value[index] = 0
 
 
+def _keyman_record_present() -> bool:
+    return (Path(os.environ.get("CADUCEUS_KEYMAN_VAULT_DIR", "/vault/.keys")) / f"{_SERVICE}.key").is_file()
+
+
 def open_from_seated_record(payload: object, *, device_fd: int | None = None) -> dict[str, Any]:
-    """Adapt the legacy Keyman request to the root vault-unlock path."""
+    """Adapt a seated Keyman request to the root vault-unlock path."""
     if not isinstance(payload, dict) or set(payload) != {"device", "mapper"}:
         return _receipt(False, True, "agathodaimon-vault-open-request-invalid")
     device, mapper = payload.get("device"), payload.get("mapper")
@@ -79,10 +84,10 @@ def open_from_seated_record(payload: object, *, device_fd: int | None = None) ->
     ):
         return _receipt(False, True, "agathodaimon-vault-open-request-invalid")
     try:
-        if not sacred_credential.seated_service_record_present(_SERVICE):
+        if not _keyman_record_present():
             # Caduceus owns its external fallback when no Keyman record is seated.
             return _receipt(True, False, "none")
-    except (OSError, subprocess.SubprocessError, sacred_credential.CaduceusAccessRefused):
+    except OSError:
         return _receipt(False, True, "agathodaimon-vault-keyman-open-refused")
 
     return _unlock(
@@ -395,8 +400,8 @@ def _unlock(
                 has_keyman_record = keyman_record_present
                 if has_keyman_record is None:
                     try:
-                        has_keyman_record = sacred_credential.seated_service_record_present(_SERVICE)
-                    except (OSError, subprocess.SubprocessError, sacred_credential.CaduceusAccessRefused):
+                        has_keyman_record = _keyman_record_present()
+                    except OSError:
                         return refuse("agathodaimon-vault-keyman-open-refused")
                 if not has_keyman_record:
                     return _unlock_receipt(
@@ -408,9 +413,10 @@ def _unlock(
                 present = True
                 material = bytearray()
                 try:
-                    material = sacred_credential.read_seated_service_password(_SERVICE)
+                    username, material = export_credential(_SERVICE)
+                    _wipe(username)
                     opened = _cryptsetup_open(mapper, device_fd, material)
-                except (OSError, subprocess.SubprocessError, sacred_credential.CaduceusAccessRefused):
+                except (OSError, subprocess.SubprocessError, KeymanExportError):
                     return refuse("agathodaimon-vault-keyman-open-refused")
                 finally:
                     _wipe(material)

@@ -15,7 +15,7 @@ def call(operation, runner, *args, **kwargs):
     """Call a backend without recording its arguments, payload, or output."""
     deed_target = kwargs.pop("deed_target", "")
     safe_target = _safe_target(deed_target)
-    if operation not in ("newkey", "delete", "export", "crypto-create",
+    if operation not in ("newkey", "delete", "export",
                          "rotate-suite", "update-luks", "update-transmission"):
         raise ValueError("unsupported Keyman custody operation")
     started = time.monotonic()

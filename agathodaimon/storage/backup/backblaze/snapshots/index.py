@@ -16,7 +16,7 @@ def act(metadata, data):
         try:
             bucket = bucket_name(bucket)
             env, key = restic_environment(row)
-            result.extend(snapshot_list(row, env, key))
+            result.extend(snapshot_list(row, env))
         except Refusal as error:
             if error.step == 'request':
                 raise
