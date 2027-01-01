@@ -11,7 +11,7 @@ from typing import Any, Callable
 from agathodaimon._nidus.path import appliance_runtime_path
 from agathodaimon.carapace import normalize_profile
 
-from . import _common, pin_lock, sudo_mode
+from . import _common, pin_lock, ssh_mode, sudo_mode
 from ._attendance import ATTENDANCE_REFUSALS, GATE
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
@@ -990,6 +990,20 @@ def build_widget() -> Any:
         enable="Administrator commands can run without asking for the Owner Password.",
         disable="Administrator commands will require the Owner Password again.",
         warn_on=True, read=sudo_mode.read_mode, write=sudo_mode.write_mode,
+    )
+    _add_security_row(
+        Adw, GLib, page, advanced.add_row, title="SSH Service",
+        description="Turns remote terminal access (SSH) on or off.",
+        enable="This device will accept remote terminal connections over SSH.",
+        disable="Remote terminal access will stop. Current SSH connections may be interrupted.",
+        warn_on=False, read=ssh_mode.read_service, write=ssh_mode.write_service,
+    )
+    _add_security_row(
+        Adw, GLib, page, advanced.add_row, title="SSH Password Auth",
+        description="Lets you sign in over SSH with a password instead of a key.",
+        enable="Anyone who knows your sign-in password can use it to connect when SSH is on.",
+        disable="Passwords will no longer work for SSH sign-in. Make sure you can connect with a key.",
+        warn_on=True, read=ssh_mode.read_password_auth, write=ssh_mode.write_password_auth,
     )
     refresh = _add_vault_rows(Adw, GLib, Gtk, page, vault, vault_loaded)
     page.connect("map", refresh)
