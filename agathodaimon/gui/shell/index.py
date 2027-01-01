@@ -18,8 +18,8 @@ from agathodaimon.gui.plugs._attendance import GATE
 from agathodaimon.gui.plugs._common_widgets import _children_of_type, resolve_icon_name
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
-START_PLUG = "about-system"
 NOTIFICATIONS_PLUG = "notifications"
+START_PLUG = NOTIFICATIONS_PLUG
 MANUAL_MODULE = "manual"
 NOESIS_MODULE = "noesis"
 PRODUCT_TITLES = {"hometv": "HomeTV", "homesi": "HomeSI", "homeconsole": "HomeConsole", "homeserver": "HomeServer"}

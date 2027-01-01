@@ -7,7 +7,7 @@ import re
 from . import _common
 from ._common import _page
 
-PLUG = {"id": "about-system", "title": "About System", "icon": "help-about-symbolic", "order": 0, "parent": None}
+PLUG = {"id": "about-system", "title": "About System", "icon": "help-about-symbolic", "order": 5, "parent": None}
 
 _GROUPS = (
     ("Appliance", (("product", "Product"), ("born", "Born"), ("hostname", "Hostname"), ("local_ip", "Local IP"))),

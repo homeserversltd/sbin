@@ -24,7 +24,7 @@ from ._harmonia_updates_doors import (
 )
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
-PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
+PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 0, "parent": None}
 _PENDING_NOTIFICATIONS_DOOR = (
     "/api/v1/appliance/household-notification-ledger/"
     "list-the-pending-household-notifications-by-reading-the-ledger-or-asking-the-gateway"
