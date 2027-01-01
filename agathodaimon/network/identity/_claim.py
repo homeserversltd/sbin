@@ -71,6 +71,14 @@ class IdentityClaimCoordinator:
         atomic_replace(path, json.dumps(payload, sort_keys=True).encode("utf-8"), 0o600)
         return path
 
+    @staticmethod
+    def _retire_journal(journal: Path, receipt: dict[str, Any]) -> dict[str, Any]:
+        try:
+            journal.unlink(missing_ok=True)
+        except OSError as exc:
+            receipt["journal_cleanup_error"] = str(exc)
+        return receipt
+
     def _rollback(self, dhcp_preimage: dict[str, Any], dns_preimage: bytes | None) -> dict[str, Any]:
         receipt: dict[str, Any] = {}
         try:
@@ -98,6 +106,9 @@ class IdentityClaimCoordinator:
             dhcp_preimage: dict[str, Any] | None = None
             dns_preimage: bytes | None = None
             try:
+                journal_path = self.journal_dir / f"{request_key}.json"
+                if journal_path.exists() or journal_path.is_symlink():
+                    raise IdentityError("claim-unresolved-journal-exists")
                 fresh = self._fresh_state()
                 existing = next((item for item in fresh["reservations"] if item["mac"] == mac), None)
                 if existing and existing["hostname"].lower() == hostname.lower() and any(record["name"] == canonical.rstrip(".") and existing["ip"] in record["a"] for record in fresh["dns"]["devices"]):
@@ -114,7 +125,7 @@ class IdentityClaimCoordinator:
                 dns_result = self.dns.create_device_name(hostname, address)
                 if dns_result["state"] not in {"applied", "noop"}:
                     raise IdentityError("dns-verification-failed")
-                return {"actuator": "network.identity.claim", "state": "applied", "request_id": request_key, "address": address, "canonical_name": canonical, "journal": str(journal), "dhcp_verified": {"reservation": dhcp_verified, "receipt": dhcp_result}, "dns_verified": dns_result, "first_failing_boundary": "none", "mutation_performed": True}
+                return self._retire_journal(journal, {"actuator": "network.identity.claim", "state": "applied", "request_id": request_key, "address": address, "canonical_name": canonical, "journal": str(journal), "dhcp_verified": {"reservation": dhcp_verified, "receipt": dhcp_result}, "dns_verified": dns_result, "first_failing_boundary": "none", "mutation_performed": True})
             except (DhcpError, DnsError, IdentityError) as exc:
                 if not mutated:
                     return {"actuator": "network.identity.claim", "state": "blocked", "request_id": request_key, "first_failing_boundary": str(exc), "mutation_performed": False}
@@ -122,6 +133,6 @@ class IdentityClaimCoordinator:
                     if dhcp_preimage is None:
                         raise IdentityError("preimage-missing-after-mutation")
                     restored = self._rollback(dhcp_preimage, dns_preimage)
-                    return {"actuator": "network.identity.claim", "state": "rolled_back", "request_id": request_key, "first_failing_boundary": str(exc), "restoration": restored, "mutation_performed": True}
+                    return self._retire_journal(journal, {"actuator": "network.identity.claim", "state": "rolled_back", "request_id": request_key, "first_failing_boundary": str(exc), "restoration": restored, "mutation_performed": True})
                 except IdentityError as rollback:
                     return {"actuator": "network.identity.claim", "state": "rollback_failed", "request_id": request_key, "first_failing_boundary": str(exc), "rollback_error": str(rollback), "mutation_performed": True}

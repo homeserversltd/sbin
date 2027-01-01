@@ -60,27 +60,38 @@ def has_added_association(app, kind):
         return False
 
 
-def explicitly_listed(app, kind, line):
+def explicit_source(app, kind, line):
     desktop_id = app.get_id()
+    if not desktop_id:
+        return None
     if desktop_id in line:
-        return True
+        return "user_config"
     # GIO supplies the effective app. Check exact defaults in its XDG search
     # locations only to distinguish an explicit choice from MIME inheritance.
     desktops = [name.lower() for name in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")
                 if name and "/" not in name]
     names = [f"{name}-mimeapps.list" for name in desktops] + ["mimeapps.list"]
-    dirs = [Path(path) for path in (GLib.get_user_config_dir(), *GLib.get_system_config_dirs())]
-    dirs += [Path(path) / "applications" for path in (GLib.get_user_data_dir(), *GLib.get_system_data_dirs())]
-    for directory in dirs:
-        for name in names:
-            config = GLib.KeyFile.new()
-            try:
-                config.load_from_file(str(directory / name), GLib.KeyFileFlags.NONE)
-                if desktop_id in config.get_string_list("Default Applications", kind):
-                    return True
-            except GLib.Error:
-                continue
-    return False
+    tiers = (
+        ("user_config", (Path(GLib.get_user_config_dir()),)),
+        ("system_config", (Path(path) for path in GLib.get_system_config_dirs())),
+        ("user_data", (Path(GLib.get_user_data_dir()) / "applications",)),
+        ("system_data", (Path(path) / "applications" for path in GLib.get_system_data_dirs())),
+    )
+    for tier, directories in tiers:
+        for directory in directories:
+            for name in names:
+                config = GLib.KeyFile.new()
+                try:
+                    config.load_from_file(str(directory / name), GLib.KeyFileFlags.NONE)
+                    if desktop_id in config.get_string_list("Default Applications", kind):
+                        return tier
+                except GLib.Error:
+                    continue
+    return None
+
+
+def explicitly_listed(app, kind, line):
+    return explicit_source(app, kind, line) is not None
 
 
 def current(kind):
@@ -148,7 +159,10 @@ def read_rows(rows):
         result[row] = {"value": app_id, "options": options,
                        "details": {"name": app.get_display_name() if app else None, "icon": icon(app),
                                    "agrees": differs == 0, "differs": differs, "own": own,
-                                   "fell_back_from": fallen}}
+                                   "fell_back_from": fallen,
+                                   "listed_in_user_mimeapps": bool(app_id and app_id in line),
+                                   "provenance": (explicit_source(app, primary, line) or "inherited")
+                                   if app_id is not None else "none"}}
     return {"rows": result, "applications": shown}
 
 
