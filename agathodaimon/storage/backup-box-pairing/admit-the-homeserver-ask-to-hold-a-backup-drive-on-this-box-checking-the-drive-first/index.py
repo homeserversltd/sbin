@@ -383,6 +383,14 @@ def admit(envelope):
                 deed.finish("nas-attach", "nas-backup", attach, started, request=envelope.intent_id)
             if attach.get("ok") is not True:
                 result = refusal(nullable_signal(attach.get("first_missing_signal")) or "nas-attach-failed", "attach")
+        if result["ok"] is True:
+            try:
+                source, _ = pull.nas.mount_info(pull.nas.DESTINATION, pull.nas.command)
+                facts = pull.nas.device_facts(source, pull.nas.command)
+                if pull.nas.partlabel(facts, pull.nas.command) != "homeserver-backup-nas":
+                    raise pull.nas.Refusal("backup-partlabel-invalid")
+            except pull.nas.Refusal as error:
+                result = refusal(nullable_signal(str(error)), "mount-verify")
         result["flashed"] = flashed
         return result
     except DriveChoiceRequired as error:

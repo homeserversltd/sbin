@@ -274,6 +274,7 @@ def pull(metadata):
     username = password = None
     attempted = False
     context = None
+    home_mac = None
     proof_valid = False
     dry_run = metadata.get("dryRun", False)
     result["planned"] = dry_run is True
@@ -297,6 +298,7 @@ def pull(metadata):
                 or not isinstance(home["mac"], str)
                 or not re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", home["mac"])):
             raise nas.Refusal("mirror-request-invalid")
+        home_mac = home["mac"]
         lock = nas.acquire_lock()
         nas.checked(result["checks"], "single-instance-lock")
         dest, scratch = (context[4], True) if context else (nas.DESTINATION, False)
@@ -314,8 +316,8 @@ def pull(metadata):
         files, size = nas.measure(dest)
         nas.checked(result["checks"], "destination-measured", fileCount=files, totalBytes=size)
         host, port = (context[2], context[3]) if context else seat()
-        prove_home(host, port, home["mac"])
-        result["homeserver"] = {"ipv4": host, "port": port, "mac": home["mac"]}
+        prove_home(host, port, home_mac)
+        result["homeserver"] = {"ipv4": host, "port": port, "mac": home_mac}
         username, password = (export_credential("backup_pair", scratch_root=context[0], exporter=context[1])
                               if context else export_credential("backup_pair"))
         if not username or not password:
@@ -365,6 +367,16 @@ def pull(metadata):
                     counts = ({"file_count": result["finalFileCount"], "total_bytes": result["finalTotalBytes"]}
                               if result["ok"] else None)
                     deed.record("mirror-pull", "nas-sync", deed_receipt, started, counts=counts)
+                except Exception:
+                    pass
+            if not result["planned"] and home_mac is not None and password is None and result["homeserver"] is None:
+                # A preflight refusal can still be reported to the enrolled peer.
+                try:
+                    host, port = (context[2], context[3]) if context else seat()
+                    prove_home(host, port, home_mac)
+                    result["homeserver"] = {"ipv4": host, "port": port, "mac": home_mac}
+                    username, password = (export_credential("backup_pair", scratch_root=context[0], exporter=context[1])
+                                          if context else export_credential("backup_pair"))
                 except Exception:
                     pass
             report_home(result, password, started)
