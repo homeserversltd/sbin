@@ -355,9 +355,11 @@ def _read_trust() -> dict[str, Any] | None:
             return trust
         trust["gateway_fingerprint"] = served
         recorded = trust["fingerprint"]
+        browser_trust = own.get("browser_trust", True)
         if recorded and recorded.casefold() != served.casefold():
             trust.update(state="renew", message="HomeServer trust needs to be renewed.")
-        elif own.get("bundle_installed") is not True or own.get("browser_trust", True) is False or not recorded:
+        elif (own.get("bundle_installed") is not True or not recorded
+              or (browser_trust is not True and browser_trust is not None)):
             trust.update(state="accept", message="Accept HomeServer trust on this device.")
         else:
             trust.update(state="trusted", message="Trusted")
