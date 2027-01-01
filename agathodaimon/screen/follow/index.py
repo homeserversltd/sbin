@@ -136,7 +136,9 @@ def _target(supervisor, sway):
     if not sway.get("ok"):
         return None
     physical = supervisor.physical_outputs(sway["outputs"])
-    return physical[0]["name"] if physical else supervisor.VIRTUAL_OUTPUT
+    if physical:
+        return physical[0]["name"]
+    return supervisor.preferred_virtual_output(sway["outputs"]) or supervisor.VIRTUAL_OUTPUT
 
 
 def _argv_strings(argv):
@@ -152,7 +154,7 @@ def _is_mutation_command(argv, is_sway):
     if is_sway:
         command = argv[1].lstrip() if len(argv) > 1 else ""
         first = command.split(None, 1)[0] if command else ""
-        return first in {"output", "workspace", "move", "focus"}
+        return first in {"output", "workspace", "move", "focus", "create_output"}
     if argv and Path(argv[0]).name == "systemctl":
         return any(item in {"restart", "start", "stop", "enable", "disable"} for item in argv[1:])
     return False
@@ -471,22 +473,33 @@ def _run(dry_run):
         outputs_after = sway_after.get("outputs") if sway_after.get("ok") else None
         connector_after, connector_after_signal = _read_hdmi_connectors()
 
+        target_after = (
+            supervisor.selected_physical_output or supervisor.selected_virtual_output or supervisor.VIRTUAL_OUTPUT
+        )
+        if outputs_after is not None:
+            headless_after = set(supervisor.headless_names(outputs_after))
+            if supervisor.selected_physical_output is not None and headless_after:
+                _add_signal(signals, "headless-output-remained-after-reconcile")
+
         _add_signal(signals, reconcile_error)
         _add_signal(signals, sway_after_signal)
         _add_signal(signals, connector_after_signal)
         for message in reported_errors:
             _add_signal(signals, "supervisor-error:" + message)
 
-        target_after = supervisor.selected_physical_output or supervisor.VIRTUAL_OUTPUT
         if outputs_after is not None:
             active = supervisor.active_names(outputs_after)
             if target_after not in active:
                 _add_signal(signals, "target-output-not-active-after-reconcile")
             physical_after = {item["name"] for item in supervisor.physical_outputs(outputs_after)}
-            if target_after != supervisor.VIRTUAL_OUTPUT and physical_after != {target_after}:
-                _add_signal(signals, "physical-output-set-mismatch-after-reconcile")
-            if target_after == supervisor.VIRTUAL_OUTPUT and physical_after:
-                _add_signal(signals, "unexpected-physical-output-after-reconcile")
+            if supervisor.selected_physical_output is not None:
+                if physical_after != {target_after}:
+                    _add_signal(signals, "physical-output-set-mismatch-after-reconcile")
+            else:
+                if physical_after:
+                    _add_signal(signals, "unexpected-physical-output-after-reconcile")
+                if (active & headless_after) != {target_after}:
+                    _add_signal(signals, "headless-output-set-mismatch-after-reconcile")
 
         if follower == "sunshine" and not signals and outputs_after is not None:
             recorded_output = recorded_marker.strip() if recorded_marker is not None else None

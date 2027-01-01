@@ -25,6 +25,10 @@ def quoted(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def is_headless_output(name):
+    return isinstance(name, str) and name.startswith("HEADLESS-")
+
+
 class ScreenSupervisor:
     VIRTUAL_OUTPUT = VIRTUAL_OUTPUT
 
@@ -39,6 +43,7 @@ class ScreenSupervisor:
         self.last_error = None
         self.managed_disabled_outputs = set()
         self.selected_physical_output = None
+        self.selected_virtual_output = None
         self.last_compositor_success = 0.0
 
     def report_error(self, message):
@@ -181,13 +186,24 @@ class ScreenSupervisor:
                 for item in outputs
                 if item.get("active") is True
                 and isinstance(item.get("name"), str)
-                and item.get("name") != VIRTUAL_OUTPUT
+                and not is_headless_output(item["name"])
             ),
             key=lambda item: item["name"],
         )
 
 
+    def headless_names(self, outputs):
+        return sorted({item["name"] for item in outputs if is_headless_output(item.get("name"))})
+
+
+    def preferred_virtual_output(self, outputs):
+        names = self.headless_names(outputs)
+        active = self.active_names(outputs)
+        return next((name for name in names if name in active), names[0] if names else None)
+
+
     def reconcile(self):
+        self.selected_virtual_output = None
         outputs = self.get_outputs()
         physical = self.physical_outputs(outputs)
         physical_names = {item["name"] for item in physical}
@@ -199,7 +215,7 @@ class ScreenSupervisor:
                 for item in outputs
                 if item.get("name") in self.managed_disabled_outputs
                 and item.get("active") is not True
-                and item.get("name") != VIRTUAL_OUTPUT
+                and not is_headless_output(item.get("name"))
             )
             for candidate in recoverable:
                 try:
@@ -217,34 +233,54 @@ class ScreenSupervisor:
             target = self.selected_physical_output
         else:
             self.selected_physical_output = None
-            target = VIRTUAL_OUTPUT
+            target = self.preferred_virtual_output(outputs)
+            if target is None:
+                self.sway("create_output")
+                outputs = self.get_outputs()
+                target = self.preferred_virtual_output(outputs)
+            if target is None:
+                self.report_error("fallback output did not appear")
+                return
+            self.selected_virtual_output = target
+            if target not in self.active_names(outputs):
+                self.sway("output " + quoted(target) + " enable")
+                outputs = self.get_outputs()
+        if target not in self.active_names(outputs):
+            self.report_error("selected output is no longer active: " + target)
+            return
         if self.follower == "wayvnc":
             try:
                 self.ensure_wayvnc()
                 self.select_vnc_output(target)
             except (OSError, subprocess.SubprocessError) as exc:
                 self.report_error("WayVNC attempt pending: " + type(exc).__name__)
-        if not physical and VIRTUAL_OUTPUT not in self.active_names(outputs):
-            self.sway("output " + quoted(VIRTUAL_OUTPUT) + " enable")
-            outputs = self.get_outputs()
-            if VIRTUAL_OUTPUT not in self.active_names(outputs):
-                self.report_error("fallback output did not become active")
-                return
-        if physical:
-            # Keep the selected output active throughout; retiring the others first
-            # avoids Sway creating replacement workspaces on an output being drained.
-            active = self.active_names(self.get_outputs())
-            if target not in active:
-                self.report_error("selected output is no longer active: " + target)
-                return
-            for output in sorted(active - {target}):
-                if target not in self.active_names(self.get_outputs()):
-                    self.report_error("selected output disappeared during transition: " + target)
-                    return
-                if output in self.active_names(self.get_outputs()):
-                    self.sway("output " + quoted(output) + " disable")
-                    self.managed_disabled_outputs.add(output)
+        # Keep the source alive until workspace placement and focus are verified.
         if not self.move_every_workspace_and_focus(target):
+            return
+        outputs = self.get_outputs()
+        extras = self.headless_names(outputs)
+        if physical:
+            extras.extend(item["name"] for item in self.physical_outputs(outputs))
+        retired = False
+        for output in extras:
+            if output == target:
+                continue
+            active = self.active_names(outputs)
+            if target not in active:
+                self.report_error("selected output disappeared during transition: " + target)
+                return
+            if is_headless_output(output):
+                if output not in self.headless_names(outputs):
+                    continue
+                self.sway("output " + quoted(output) + " unplug")
+            else:
+                if output not in active:
+                    continue
+                self.sway("output " + quoted(output) + " disable")
+                self.managed_disabled_outputs.add(output)
+            retired = True
+            outputs = self.get_outputs()
+        if retired and not self.move_every_workspace_and_focus(target):
             return
         if self.follower == "sunshine" and self.sunshine_output != target:
             try:
