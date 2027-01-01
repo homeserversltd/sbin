@@ -442,6 +442,9 @@ def open_role(role: str) -> dict[str, Any]:
         _record(receipt, "cryptsetup-open", command.returncode == 0
                 and mapper_state.get("exists") is True and mapper_state.get("backingMatches") is True,
                 rc=command.returncode, mapper=info["mapper"], **mapper_state)
+        if command.returncode == 2 and mapper_state.get("exists") is not True:
+            raise Refusal("agathodaimon-nas-key-rejected", "cryptsetup-open",
+                          command.returncode, receipt)
         if (command.returncode != 0 or mapper_state.get("exists") is not True
                 or mapper_state.get("backingMatches") is not True):
             raise Refusal("agathodaimon-nas-mapper-open-failed", "cryptsetup-open",
