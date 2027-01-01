@@ -169,16 +169,31 @@ class DhcpManager:
                 self._command(["sudo", "-u", "_kea", "/usr/sbin/kea-dhcp4", "-t", str(self.config_path)])
 
             def reload() -> None:
-                try:
-                    unit.systemctl(
-                        "reset-failed", self.SERVICE,
-                        runner=lambda command: self._command(command, required=False),
+                def service_state() -> tuple[int, str]:
+                    result = unit.is_active(
+                        self.SERVICE, runner=lambda command: self._command(command, required=False),
                     )
-                except DhcpError:
-                    pass
-                unit.restart(self.SERVICE, runner=self._command)
+                    return result.returncode, result.stdout.strip()
+
+                code, state = service_state()
+                if (code, state) == (0, "active"):
+                    unit.systemctl(
+                        "kill", "--signal=HUP", "--kill-who=main", self.SERVICE, runner=self._command,
+                    )
+                elif code == 3 and state in {"inactive", "failed"}:
+                    try:
+                        unit.systemctl(
+                            "reset-failed", self.SERVICE,
+                            runner=lambda command: self._command(command, required=False),
+                        )
+                    except DhcpError:
+                        pass
+                    unit.restart(self.SERVICE, runner=self._command)
+                else:
+                    raise DhcpError(f"cannot determine Kea DHCP service state: {state or 'no output'} (exit {code})")
                 time.sleep(1)
-                unit.is_active(self.SERVICE, runner=self._command)
+                if service_state() != (0, "active"):
+                    raise DhcpError("Kea DHCP service is not active after configuration reload")
 
             def readback() -> None:
                 if self.get_config() != config:
@@ -614,13 +629,27 @@ class DhcpManager:
         reservations, leases = self.get_reservations(), self.get_leases()
         if max_reservations < len(reservations):
             raise DhcpError(f"cannot set max reservations below current count ({len(reservations)})")
-        if max_reservations > 253 - len([x for x in leases if x["hw-address"].lower() not in {r["hw-address"].lower() for r in reservations}]):
-            raise DhcpError("new boundary cannot accommodate active leases")
         subnets = self._subnets(config)
         if not subnets:
             raise DhcpError("no subnet4 configuration found")
         network = ipaddress.IPv4Network(str(subnets[0].get("subnet", "192.168.123.0/24")), strict=False)
         end_reserved = int(network.network_address) + max_reservations + 1
+        reserved_pairs = {(normalize_mac(r["hw-address"]), r["ip-address"]) for r in reservations}
+        for lease in leases:
+            try:
+                lease_ip = ipaddress.IPv4Address(lease["ip-address"])
+            except ValueError:
+                continue
+            if lease_ip not in network or (max_reservations != 253 and int(lease_ip) > end_reserved):
+                continue
+            try:
+                lease_mac = normalize_mac(lease["hw-address"])
+            except DhcpError:
+                lease_mac = None
+            if (lease_mac, lease["ip-address"]) not in reserved_pairs:
+                raise DhcpError(f"active lease {lease['ip-address']} falls outside new dynamic pool")
+        if max_reservations > 253 - len([x for x in leases if x["hw-address"].lower() not in {r["hw-address"].lower() for r in reservations}]):
+            raise DhcpError("new boundary cannot accommodate active leases")
         for item in reservations:
             if int(ipaddress.IPv4Address(item["ip-address"])) > end_reserved:
                 raise DhcpError(f"existing reservation {item['ip-address']} is outside new reserved range")
