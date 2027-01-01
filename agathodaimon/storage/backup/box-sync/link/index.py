@@ -12,7 +12,7 @@ import time
 from agathodaimon._deed import send
 from agathodaimon._envelope import attach, read_fields, wipe_bytes
 from agathodaimon._nidus.lock import held_dir
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.lib.keyman_export.index import KeymanExportError, MISSING_KEY
 from agathodaimon.storage.backup.drive.ask import index as _drive_ask
 from agathodaimon._nidus.receipt_fields import nullable_signal
@@ -101,7 +101,7 @@ def _link(pin):
     if not isinstance(pin, str) or not pin:
         return _refusal(_PIN_REQUIRED)
     try:
-        root = _home.checked_runtime_root()
+        root = runtime_root()
         config = _push._read_object(appliance_runtime_path("config"))
         host, port = _push._prove_home(root, config)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError,

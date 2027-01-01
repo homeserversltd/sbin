@@ -10,7 +10,7 @@ import time
 
 from agathodaimon._nidus import json_splice
 from agathodaimon._nidus.lock import HouseholdConfigLockUnavailable, acquire_fd, household_config_held
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon._nidus.write import atomic_replace
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
@@ -72,7 +72,7 @@ def _selection(document):
 
 
 def _get():
-    root = _home.checked_runtime_root()
+    root = runtime_root()
     path = appliance_runtime_path("config")
     with _home.open_directory(path.parent) as parent_fd:
         _, document, _ = _read_config(parent_fd, path.name)
@@ -90,7 +90,7 @@ def _validated_folders(folders):
             raise _home.FolderError("path-invalid")
         entries.setdefault("/".join(parts), parts)
     if entries:
-        with _home.open_directory(_home.checked_runtime_root() / _home.HOME.lstrip("/")) as root_fd:
+        with _home.open_directory(runtime_root() / _home.HOME.lstrip("/")) as root_fd:
             device = os.fstat(root_fd).st_dev
             for parts in entries.values():
                 with _home.open_beneath(root_fd, parts, device):
@@ -100,7 +100,7 @@ def _validated_folders(folders):
 
 @contextmanager
 def _box_lock():
-    path = _home.checked_runtime_root() / _LOCK.lstrip("/")
+    path = runtime_root() / _LOCK.lstrip("/")
     with _home.open_directory(path.parent) as parent_fd:
         flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
         fd = os.open(path.name, flags, 0o600, dir_fd=parent_fd)
@@ -134,7 +134,7 @@ def _set(folders):
         return _result("box-sync-folders-path-invalid")
     changed = False
     try:
-        root = _home.checked_runtime_root()
+        root = runtime_root()
         path = appliance_runtime_path("config")
         # Take the feature lock first, then the lock shared by config writers.
         with _box_lock(), household_config_held(), _home.open_directory(path.parent) as parent_fd:

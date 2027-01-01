@@ -13,6 +13,7 @@ import time
 from typing import NoReturn
 
 from agathodaimon._nidus.lock import acquire_fd
+from agathodaimon._nidus.path import runtime_root
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _home = import_module("agathodaimon.storage.backup.local-folders.list.index")
@@ -147,7 +148,7 @@ def main():
         mac = os.environ.get("CADUCEUS_BOX_SYNC_MAC", "")
         if not _MAC.fullmatch(mac):
             raise Refusal("box-sync-peer-unknown")
-        root = _home.checked_runtime_root()
+        root = runtime_root()
         scratch = root != Path("/")
         if not scratch and os.geteuid() != 0:
             raise Refusal(_FAILED)

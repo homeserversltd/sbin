@@ -14,7 +14,7 @@ import time
 
 from agathodaimon._deed import send
 from agathodaimon._envelope import attach, read_fields, wipe_bytes
-from agathodaimon._nidus.path import appliance_runtime_path
+from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
@@ -208,7 +208,7 @@ def _push(root, config, folders, dry_run):
 
 def _run(dry_run):
     started = time.monotonic()
-    root = _folders._home.checked_runtime_root()
+    root = runtime_root()
     config = _read_object(appliance_runtime_path("config"))
     folders = _folders._selection(config).get("folders", [])
     if not isinstance(folders, list) or not all(isinstance(folder, str) for folder in folders):
