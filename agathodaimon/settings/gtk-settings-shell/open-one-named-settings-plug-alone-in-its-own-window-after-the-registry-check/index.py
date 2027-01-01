@@ -23,7 +23,8 @@ def main(argv=None):
             raise shared.FaceError("settings-shell-plug-registry-unavailable")
         if ident not in registry:
             raise shared.FaceError("settings-shell-plug-unknown")
-        result = shared.launch([shared.CLI, "gui", "shell", "--standalone-plug", ident])
+        # The shell's private options travel in the declared args payload.
+        result = shared.launch([shared.CLI, "gui/shell", json.dumps({"args": ["--standalone-plug", ident]})])
     except (EnvelopeError, shared.FaceError) as error:
         result = {"ok": False, "launched": False,
                   "first_missing_signal": nullable_signal(getattr(error, "signal", str(error)))}
