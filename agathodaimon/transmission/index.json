@@ -1,13 +1,10 @@
 {
   "children": [
     "up",
-    "down",
-    "status",
     "onness",
     "vpn",
     "daemon",
-    "settings",
-    "keys"
+    "settings"
   ],
   "sclerite": {
     "name": "transmission",

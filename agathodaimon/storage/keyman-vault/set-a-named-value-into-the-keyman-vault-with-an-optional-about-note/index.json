@@ -8,11 +8,11 @@
       "keyman": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/keyman/secret"],
         "administrative": {
           "band": true,
           "verbs": [],
-          "routes": []
+          "routes": ["POST /api/v1/keyman/secret"]
         }
       }
     }

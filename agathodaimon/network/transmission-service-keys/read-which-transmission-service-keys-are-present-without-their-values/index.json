@@ -12,7 +12,7 @@
       "transmission": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/transmission/keys"],
         "administrative": {
           "band": false,
           "verbs": [],

@@ -15,15 +15,10 @@ from agathodaimon.transmission import runtime as rt
 from agathodaimon._nidus.receipt_fields import nullable_signal, receipt_signal
 
 
-LEGACY_BAND = "transmission/keys"
 _KEY_DIRECTORY = "/vault/.keys"
-# The legacy alias still selects an act; fixed stops accept these same
-# fields for compatibility but never select an act from any of them.
 _KNOWN_FIELDS = (
     "action", "op", "operation", "verb", "service", "username", "password", "args",
 )
-_UNREAD = object()
-
 
 
 def _receipt(action: str | None, service: str | None = None) -> dict[str, Any]:
@@ -457,19 +452,19 @@ def _request_failure(action, failure):
     return _fail(_receipt(action), signal)
 
 
-def _run_key_action(action, operation, *, band, stamp_band, request=_UNREAD, fields=()):
+def _run_key_action(action, operation, *, band, fields=()):
+    request = None
     clean_request = None
     arguments = ()
     try:
-        if request is _UNREAD:
-            request = _read_request()
+        request = _read_request()
         arguments = tuple(_field(request, name) for name in fields)
         clean_request = _sanitize_request(request)
         request = None
         receipt = operation(*arguments)
     except Exception as failure:
         # The original request must never reach finish(), even when scrubbing fails.
-        if request is not _UNREAD and request is not None:
+        if request is not None:
             try:
                 clean_request = _sanitize_request(request)
             except Exception:
@@ -480,5 +475,5 @@ def _run_key_action(action, operation, *, band, stamp_band, request=_UNREAD, fie
         request = None
     return rt.print_receipt(
         rt.finish(receipt, clean_request, successful_read=action == "status" and receipt.get("ok") is True),
-        band, stamp_band=stamp_band,
+        band, stamp_band=True,
     )

@@ -15,8 +15,7 @@ _BAND = "network/transmission-service-keys/rotate-the-transmission-daemon-login-
 _ROTATION_ALPHABET = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 
-def _rotate(service_field=(True, "transmission")) -> dict[str, Any]:
-    service_present, service_value = service_field
+def _rotate() -> dict[str, Any]:
     receipt = _receipt("rotate")
     if not _vault_mount_proven():
         return _fail(receipt, "transmission-vault-locked")
@@ -27,8 +26,6 @@ def _rotate(service_field=(True, "transmission")) -> dict[str, Any]:
     try:
         _providers, names = _service_names()
         receipt["services"] = names
-        if not service_present or not isinstance(service_value, str) or service_value != "transmission":
-            return _fail(receipt, "transmission-key-service-invalid")
         service = "transmission"
         receipt["service"] = service
         export_step = _step(
@@ -70,17 +67,12 @@ def _rotate(service_field=(True, "transmission")) -> dict[str, Any]:
             buffer[:] = b"\x00" * len(buffer)
         credentials = None
         username_value = None
-        service_value = None
 
 
-def main(argv=None, *, request=_keys._UNREAD, stamp_band=True) -> int:
+def main(argv=None) -> int:
     del argv
     return _keys._run_key_action(
-        "rotate", _rotate, request=request, stamp_band=stamp_band,
-        band=_BAND if stamp_band else _keys.LEGACY_BAND,
-        # The verbatim door always rotates the daemon. The alias retains
-        # its historical requirement to name the daemon explicitly.
-        fields=() if stamp_band else ("service",),
+        "rotate", _rotate, band=_BAND,
     )
 
 

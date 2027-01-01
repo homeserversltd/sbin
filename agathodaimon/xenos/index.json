@@ -1,6 +1,5 @@
 {
   "children": [
-    "run",
     "test-tab"
   ]
 }

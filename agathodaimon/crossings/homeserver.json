@@ -22,7 +22,6 @@
     "appliance/pid2-continuity/verify-one-declared-pid2-routine-currentness",
     "appliance/power/poweroff",
     "appliance/power/reboot",
-    "appliance/restart",
     "appliance/restartable",
     "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
     "appliance/service/disable",
@@ -46,7 +45,6 @@
     "keyman/newkey",
     "keyman/secret/delete",
     "keyman/secret/list",
-    "keyman/secret/put",
     "linker/browse",
     "linker/delete",
     "linker/deploy",
@@ -131,7 +129,6 @@
     "network/unbound-resolver/status-the-unbound-resolver-upstreams-dot-adblock-and-unit-state",
     "network/wake-on-lan/ask-one-lan-device-by-its-ip-whether-it-answers-by-ping",
     "network/wake-on-lan/send-a-wake-on-lan-magic-packet-to-one-lan-device-by-its-mac-and-broadcast",
-    "notify/post",
     "portals/calibre/ingest",
     "settings/datetime/household-time/ensure-ntp",
     "settings/datetime/household-time/resolve",
@@ -230,10 +227,7 @@
     "thyrsus/forge-token",
     "thyrsus/new-tab",
     "thyrsus/propose",
-    "transmission/down",
-    "transmission/keys",
     "transmission/onness",
-    "transmission/status",
     "transmission/up",
     "transmission/vpn/configured",
     "transmission/vpn/release-trip",
@@ -310,10 +304,6 @@
       "linker"
     ],
     [
-      "notify",
-      "post"
-    ],
-    [
       "thyrsus",
       "admit"
     ],
@@ -335,19 +325,7 @@
     ],
     [
       "transmission",
-      "down"
-    ],
-    [
-      "transmission",
-      "keys"
-    ],
-    [
-      "transmission",
       "onness"
-    ],
-    [
-      "transmission",
-      "status"
     ],
     [
       "transmission",
@@ -545,7 +523,6 @@
       "appliance/pid2-continuity/converge-one-declared-pid2-routine-now",
       "appliance/power/poweroff",
       "appliance/power/reboot",
-      "appliance/restart",
       "appliance/restartable",
       "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
       "appliance/service/disable",
@@ -563,7 +540,6 @@
       "games/provider-keys/set",
       "keyman/newkey",
       "keyman/secret/delete",
-      "keyman/secret/put",
       "linker/delete",
       "linker/deploy",
       "linker/mkdir",
@@ -666,8 +642,6 @@
       "storage/vault/policy/read",
       "storage/vault/policy/write",
       "thyrsus/forge-token",
-      "transmission/down",
-      "transmission/keys",
       "transmission/onness",
       "transmission/up",
       "transmission/vpn/release-trip",

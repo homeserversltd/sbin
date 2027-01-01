@@ -144,13 +144,9 @@ def run(request: dict[str, Any]) -> tuple[dict[str, Any], int]:
 def main() -> int:
     try:
         request = _envelope.read(known_fields=_REQUEST_FIELDS)
-        # Prefer envelope payload arguments when present; retain the flat
-        # top-level request for legacy callers and the primitive payload otherwise.
-        if request.envelope and isinstance(request.payload, dict) and request.payload:
-            arguments = request.payload
-        else:
-            arguments = request.value if request.envelope else request.payload
-        payload, exit_code = run(arguments)
+        if not request.envelope or not isinstance(request.value.get("payload"), dict):
+            raise AdapterError("envelope payload must be a JSON object")
+        payload, exit_code = run(request.payload)
     except Exception as error:
         message = str(error)
         if isinstance(error, _envelope.EnvelopeError):

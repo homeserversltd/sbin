@@ -4,7 +4,6 @@
     "harmonia-update-engine",
     "journal-vacuum",
     "power",
-    "restart",
     "restartable",
     "service",
     "sudo-passwordless",

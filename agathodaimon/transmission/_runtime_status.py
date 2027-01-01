@@ -119,7 +119,7 @@ def _log_token(value: Any, maximum: int = 80) -> str | None:
 def print_receipt(value: dict[str, Any], band: str, *, stamp_band: bool = False) -> int:
     if _journal_stdout():
         if band in {
-            "transmission/status", "transmission/vpn",
+            "transmission/vpn",
             "network/transmission-vpn-tunnel/status-the-five-onness-conditions-of-the-transmission-vpn-tunnel",
         }:
             return 0 if value.get("ok") is True else 1

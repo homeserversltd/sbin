@@ -20,7 +20,6 @@
     "appliance/journal-vacuum/verify",
     "appliance/power/poweroff",
     "appliance/power/reboot",
-    "appliance/restart",
     "appliance/restartable",
     "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
     "appliance/service/disable",
@@ -52,7 +51,6 @@
     "keyman/newkey",
     "keyman/secret/delete",
     "keyman/secret/list",
-    "keyman/secret/put",
     "network/cert/refresh",
     "network/default-gateway/read-the-ipv4-default-gateway-from-the-kernel-route-table",
     "network/house-ca/install-the-house-ca-trust-bundle-into-this-seats-trust-store-by-its-platform",
@@ -70,7 +68,6 @@
     "network/time-upstream",
     "network/wake-on-lan/ask-one-lan-device-by-its-ip-whether-it-answers-by-ping",
     "network/wake-on-lan/send-a-wake-on-lan-magic-packet-to-one-lan-device-by-its-mac-and-broadcast",
-    "notify/post",
     "screen/follow",
     "settings/appearance/read",
     "settings/appearance/set",
@@ -237,10 +234,6 @@
       "newkey"
     ],
     [
-      "notify",
-      "post"
-    ],
-    [
       "unit",
       "disable"
     ],
@@ -338,7 +331,6 @@
       "appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id",
       "appliance/power/poweroff",
       "appliance/power/reboot",
-      "appliance/restart",
       "appliance/restartable",
       "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
       "appliance/service/disable",
@@ -354,7 +346,6 @@
       "exousia/reset-default",
       "keyman/newkey",
       "keyman/secret/delete",
-      "keyman/secret/put",
       "network/default-gateway/read-the-ipv4-default-gateway-from-the-kernel-route-table",
       "network/house-ca/install-this-child-sub-ca-and-issue-local-https-leaf",
       "network/tailscaled/connect-the-tailscaled-link-to-the-tailnet-with-an-auth-key-read-from-stdin",

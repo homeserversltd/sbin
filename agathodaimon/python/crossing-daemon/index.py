@@ -13,7 +13,6 @@ from agathodaimon._nidus.write import atomic_replace
 
 UNIT_NAME = "agathodaimon-crossing-daemon.service"
 DEFAULT_SOCKET = '/run/agathodaimon-crossing/agathodaimon-crossing.sock'
-LEGACY_SOCKET = '/run/caduceus/agathodaimon-crossing.sock'
 UNIT = """[Unit]
 Description=Agathodaimon warm crossing daemon
 
@@ -83,7 +82,7 @@ def main(argv=None) -> int:
         result = unit_change(directory, args.remove, args.plan)
         print(json.dumps(result, separators=(',', ':')))
         return 0 if result['ok'] else 1
-    if os.geteuid() != 0 and args.socket in (DEFAULT_SOCKET, LEGACY_SOCKET):
+    if os.geteuid() != 0 and args.socket == DEFAULT_SOCKET:
         print('crossing daemon requires root for the production socket', file=sys.stderr)
         return 1
     try:

@@ -20,7 +20,6 @@
     "appliance/journal-vacuum/verify",
     "appliance/power/poweroff",
     "appliance/power/reboot",
-    "appliance/restart",
     "appliance/restartable",
     "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
     "appliance/service/disable",
@@ -61,7 +60,6 @@
     "keyman/newkey",
     "keyman/secret/delete",
     "keyman/secret/list",
-    "keyman/secret/put",
     "local-ai/card",
     "local-ai/edition",
     "local-ai/library",
@@ -92,7 +90,6 @@
     "network/wake-on-lan/ask-one-lan-device-by-its-ip-whether-it-answers-by-ping",
     "network/wake-on-lan/send-a-wake-on-lan-magic-packet-to-one-lan-device-by-its-mac-and-broadcast",
     "network/wifi/radio/set",
-    "notify/post",
     "screen/follow",
     "screen/sunshine-pair",
     "screen/sunshine-status",
@@ -297,10 +294,6 @@
       "slot"
     ],
     [
-      "notify",
-      "post"
-    ],
-    [
       "thyrsus",
       "admit"
     ],
@@ -461,7 +454,6 @@
       "appliance/harmonia-module-profile/set-one-module-enabled-state-by-its-id",
       "appliance/power/poweroff",
       "appliance/power/reboot",
-      "appliance/restart",
       "appliance/restartable",
       "appliance/restartable-services/restart-one-listed-face-or-guest-service-by-its-restartable-name",
       "appliance/service/disable",
@@ -482,7 +474,6 @@
       "hermes/model/set-hermes-local-brain",
       "keyman/newkey",
       "keyman/secret/delete",
-      "keyman/secret/put",
       "local-ai/slot",
       "local-ai/slot/apply",
       "network/bluetooth-radio/set-the-bluetooth-radio-off",

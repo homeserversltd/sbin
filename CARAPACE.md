@@ -72,7 +72,8 @@ transitively selecting a nonchosen protocol is an error. HomeServer selects
 `transmission` implies `games` as an explicit compatibility policy preserving
 the existing HomeServer games crossings. This is not a package dependency.
 
-`transmission/status` is owned by `transmission`; it is not globally selected under `all`. `face/badge`
+`network/transmission-vpn-tunnel/status-the-five-onness-conditions-of-the-transmission-vpn-tunnel` is owned by `transmission`;
+it is not globally selected under `all`. `face/badge`
 and `face/meter` are among the twelve `gtk4`-owned face leaves, not common `all`
 observers. That status band is available only to profiles selecting its owning feature (HomeServer here). These observer declarations remain
 honest-not-found where dispatch has no implementation; the internal

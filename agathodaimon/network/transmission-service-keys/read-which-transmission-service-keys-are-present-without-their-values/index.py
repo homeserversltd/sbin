@@ -39,11 +39,10 @@ def _status() -> dict[str, Any]:
         return _fail(receipt, "transmission-keys-status-failed")
 
 
-def main(argv=None, *, request=_keys._UNREAD, stamp_band=True) -> int:
+def main(argv=None) -> int:
     del argv
     return _keys._run_key_action(
-        "status", _status, request=request, stamp_band=stamp_band,
-        band=_BAND if stamp_band else _keys.LEGACY_BAND,
+        "status", _status, band=_BAND,
     )
 
 

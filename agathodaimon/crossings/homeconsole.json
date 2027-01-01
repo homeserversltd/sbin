@@ -48,7 +48,6 @@
     "network/time-upstream",
     "network/wake-on-lan/ask-one-lan-device-by-its-ip-whether-it-answers-by-ping",
     "network/wake-on-lan/send-a-wake-on-lan-magic-packet-to-one-lan-device-by-its-mac-and-broadcast",
-    "notify/post",
     "screen/follow",
     "settings/appearance/read",
     "settings/appearance/set",
@@ -151,10 +150,6 @@
     [
       "exousia",
       "verify"
-    ],
-    [
-      "notify",
-      "post"
     ],
     [
       "update",

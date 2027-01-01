@@ -12,11 +12,11 @@
       "transmission": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/transmission/keys/replace"],
         "administrative": {
           "band": true,
           "verbs": [],
-          "routes": []
+          "routes": ["/api/v1/transmission/keys/replace"]
         }
       }
     }

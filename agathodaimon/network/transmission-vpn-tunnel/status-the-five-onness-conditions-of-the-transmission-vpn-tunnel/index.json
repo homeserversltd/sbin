@@ -10,7 +10,7 @@
           "verbs": []
         },
         "band": true,
-        "routes": [],
+        "routes": ["/api/v1/transmission/status"],
         "verbs": []
       }
     },

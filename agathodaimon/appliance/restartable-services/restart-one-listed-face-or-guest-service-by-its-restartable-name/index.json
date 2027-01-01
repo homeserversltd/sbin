@@ -8,11 +8,11 @@
       "pid2-unit": {
         "band": true,
         "verbs": [],
-        "routes": [],
+        "routes": ["/api/v1/appliance/restart-listed"],
         "administrative": {
           "band": true,
           "verbs": [],
-          "routes": []
+          "routes": ["/api/v1/appliance/restart-listed"]
         }
       }
     }

@@ -6,7 +6,7 @@ import os
 from typing import Any
 
 from agathodaimon.transmission import runtime as rt
-from agathodaimon.transmission.keys._credentials import seed_daemon_credentials
+from agathodaimon.transmission._credentials import seed_daemon_credentials
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
 _SETPRIV = "/usr/bin/setpriv"
