@@ -614,7 +614,7 @@ def _add_vault_rows(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any,
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("confirm", "Turn Off Auto-Unlock")
         dialog.set_response_appearance("confirm", Adw.ResponseAppearance.SUGGESTED)
-        dialog.set_default_response("cancel")
+        dialog.set_default_response("confirm")
         dialog.set_close_response("cancel")
         dialog.set_response_enabled("confirm", False)
         entry.connect("changed", lambda field: dialog.set_response_enabled("confirm", bool(field.get_text())))
@@ -628,7 +628,12 @@ def _add_vault_rows(Adw: Any, GLib: Any, Gtk: Any, page: Any, group: Any,
             if password and page.get_mapped():
                 change(False, password)
 
+        def submit(_entry: Any) -> None:
+            if dialog.get_response_enabled("confirm"):
+                dialog.activate_default()
+
         dialog.connect("response", responded)
+        entry.connect("activate", submit)
         # Adw.AlertDialog can unmap before emitting response in the same turn.
         # Clear in response, or on the next idle if it unmapped without a response.
         dialog.connect("unmap", lambda _dialog: GLib.idle_add(entry.set_text, ""))
@@ -822,7 +827,7 @@ def _add_keyring(Adw: Any, GLib: Any, Gtk: Any, page: Any, advanced: Any) -> Cal
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("delete", "Delete")
         dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
+        dialog.set_default_response("delete")
         dialog.set_close_response("cancel")
         active_dialog = dialog
 
@@ -916,7 +921,7 @@ def _add_security_row(Adw: Any, GLib: Any, page: Any, add_row: Callable[[Any], N
         dialog = Adw.AlertDialog(heading=f"{action}: {dialog_title or title}?", body=enable if desired else disable)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("apply", action)
-        dialog.set_default_response("cancel")
+        dialog.set_default_response("apply")
         dialog.set_close_response("cancel")
         dialog.set_response_appearance("apply", Adw.ResponseAppearance.DESTRUCTIVE if desired == warn_on
                                        else Adw.ResponseAppearance.SUGGESTED)

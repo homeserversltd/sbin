@@ -290,7 +290,12 @@ def build_widget():
                 reauth.set_expanded(False)
                 tailscale_action(_AUTHKEY, "Couldn't save the Tailscale sign-in key", {"key": key})
 
+        def submit(_entry):
+            if dialog.get_response_enabled("set"):
+                dialog.activate_default()
+
         dialog.connect("response", response)
+        entry.connect("activate", submit)
         dialog.present(page)
         entry.grab_focus()
 

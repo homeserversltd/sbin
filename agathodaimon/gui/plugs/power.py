@@ -99,7 +99,7 @@ def build_indicator() -> Any:
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("confirm", label)
         dialog.set_response_appearance("confirm", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
+        dialog.set_default_response("confirm")
         dialog.set_close_response("cancel")
         def responded(_dialog: Any, response: str) -> None:
             state["dialog"] = None

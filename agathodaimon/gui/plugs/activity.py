@@ -335,7 +335,7 @@ def build_widget():
                                  body="Saved events will be removed. A record of the clear itself may remain.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("clear", "Clear log")
-        dialog.set_default_response("cancel")
+        dialog.set_default_response("clear")
         dialog.set_close_response("cancel")
         dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
         unmap = overlay.connect("unmap", lambda _overlay: dialog.force_close())

@@ -490,7 +490,7 @@ class SettingsIO:
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("reset", "Reset all")
         dialog.set_response_appearance("reset", self.Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
+        dialog.set_default_response("reset")
         dialog.set_close_response("cancel")
         dialog.connect("response", self.respond_reset)
         dialog.present(self.page)

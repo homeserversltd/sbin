@@ -25,6 +25,7 @@ def choose_drive(parent: Any, candidates: list[dict[str, Any]], size: Callable[[
             dialog.set_extra_child(dropdown)
             dialog.add_response("cancel", "Cancel")
             dialog.add_response("choose", "Choose")
+            dialog.set_default_response("choose")
             dialog.set_close_response("cancel")
             def responded(_dialog: Any, response: str) -> None:
                 if done.is_set():

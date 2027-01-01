@@ -1052,8 +1052,12 @@ def build_widget() -> Any:
                 entry.set_text("")
                 finish(value)
 
+            def submit(field: Any) -> None:
+                if field.get_text() and dialog.get_response_enabled("unlock"):
+                    dialog.activate_default()
+
             dialog.connect("response", response)
-            entry.connect("activate", lambda _entry: (dialog.emit("response", "unlock"), dialog.close()))
+            entry.connect("activate", submit)
             state["dialog"] = dialog
             dialog.present(page)
             entry.grab_focus()

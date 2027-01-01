@@ -199,6 +199,7 @@ class PackageTransactions:
         alert.add_response("confirm", "Confirm")
         alert.set_response_appearance("confirm", self.Adw.ResponseAppearance.DESTRUCTIVE)
         alert.set_response_enabled("confirm", not bool(plan.get("broken_count")))
+        alert.set_default_response("confirm")
         alert.set_close_response("cancel")
         alert.connect("response", partial(self.confirm_transaction, action, check, packages, plan))
         alert.present(self.root)

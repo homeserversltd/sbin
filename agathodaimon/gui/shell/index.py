@@ -632,6 +632,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 return
             alert = Adw.AlertDialog(heading=message)
             alert.add_response("close", "Close")
+            alert.set_default_response("close")
             alert.set_close_response("close")
             alert.present(button)
 

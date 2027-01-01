@@ -270,6 +270,8 @@ def build_widget():
                 alert = Adw.AlertDialog(heading="Couldn’t open fonts folder",
                                         body="The fonts folder could not be opened.")
                 alert.add_response("close", "Close")
+                alert.set_default_response("close")
+                alert.set_close_response("close")
                 alert.present(page)
 
             def launched(_source, result):
