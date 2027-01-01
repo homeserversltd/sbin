@@ -169,6 +169,13 @@ class DhcpManager:
                 self._command(["sudo", "-u", "_kea", "/usr/sbin/kea-dhcp4", "-t", str(self.config_path)])
 
             def reload() -> None:
+                try:
+                    unit.systemctl(
+                        "reset-failed", self.SERVICE,
+                        runner=lambda command: self._command(command, required=False),
+                    )
+                except DhcpError:
+                    pass
                 unit.restart(self.SERVICE, runner=self._command)
                 time.sleep(1)
                 unit.is_active(self.SERVICE, runner=self._command)
