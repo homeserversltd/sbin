@@ -710,7 +710,7 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 if plug is None:
                     return
                 if plug.ident not in pages:
-                    widget = (plug.module.build_widget(on_model=notification_model_changed)
+                    widget = (plug.module.build_widget(on_model=notification_model_changed, open_plug=open_plug)
                               if plug.ident == NOTIFICATIONS_PLUG else plug.build_widget())
                     page, _scroller = _ensure_page_scroller(Gtk, widget)
                     content_bar = Adw.HeaderBar(show_start_title_buttons=False, decoration_layout=":close")
@@ -729,6 +729,17 @@ def run_application(registry: dict[str, Plug], standalone: str | None, initial_p
                 split.set_show_content(True)
                 active["content"] = page
                 active["row"] = row
+
+            def open_plug(plug_id: str) -> bool:
+                for row, plug in rows.items():
+                    if plug.ident != plug_id:
+                        continue
+                    listing.select_row(row)
+                    activate_row(listing, row)
+                    if not _focus_page(active["content"], Gtk) and row.get_mapped():
+                        row.grab_focus()
+                    return True
+                return False
 
             if notifications_row is not None:
                 def open_notifications() -> None:

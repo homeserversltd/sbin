@@ -6,6 +6,7 @@ import re
 
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
+from posixpath import basename
 import threading
 import urllib.error
 import urllib.request
@@ -17,6 +18,8 @@ from ._attendance import GATE, PIN_REFUSALS
 from ._backup_pair import choose_drive
 from . import _common
 from ._common import _receipt_ok, _refusal_signal, build_settings_widget
+from ._common_widgets import resolve_icon_name
+from ._harmonia_updates_doors import INTERACTABLES_DOOR
 from agathodaimon._nidus.receipt_fields import receipt_signal
 
 PLUG = {"id": "notifications", "title": "Notifications", "icon": "preferences-system-notifications-symbolic", "order": 5, "parent": None}
@@ -31,6 +34,7 @@ _PAIR_YES_DOOR = ("/api/v1/storage/backup-box-pairing/"
 
 GUEST_INSTRUCTION = "Accept this in your HomeServer settings."
 GATEWAY_INSTRUCTION = "Open your HomeServer settings to act on this."
+UPDATE_INSTRUCTION = "Open Updates in Settings to install this update."
 # A link-up door answers this when its attendance is absent or stale; it asks the PIN like the rest.
 ADMIN_REFUSALS = PIN_REFUSALS | {"link-up-admin-required"}
 SPECS = [
@@ -155,10 +159,10 @@ def _own_mac() -> str:
 
 
 def _read_notifications_model() -> dict[str, Any]:
-    """Transient, guest-only projection; missing doors are quiet, failed reads are not."""
+    """Transient ledger projection; missing doors are quiet, failed reads are not."""
     model: dict[str, Any] = {
         "state": "unavailable", "pending_count": None, "notifications": [],
-        "message": "Notifications are unavailable. Try again.", "admin_mode": False,
+        "message": "Notifications are unavailable. Try again.", "admin_mode": False, "own_mac": "",
     }
     try:
         status, receipt = _post_json(_PENDING_NOTIFICATIONS_DOOR, {})
@@ -167,7 +171,7 @@ def _read_notifications_model() -> dict[str, Any]:
         matches = (receipt is not None and receipt.get("schema") == "caduceus.staff.receipt.v1"
                    and isinstance(stop, dict) and stop.get("noun") == noun and stop.get("verb") == verb)
         if status in (404, 405, 501):
-            model.update(state="empty", pending_count=0, message="No household notifications.")
+            model.update(state="empty", pending_count=0, message="")
             return model
         if status >= 400 or (receipt is not None and receipt.get("ok") is False):
             model.update(state="refused", message=_refusal(receipt or {}))
@@ -190,7 +194,6 @@ def _read_notifications_model() -> dict[str, Any]:
             hostname = _text(origin.get("hostname"))
             ipv4 = _text(origin.get("ipv4"))
             mac = _text(origin.get("mac"))
-            source = list(dict.fromkeys(filter(None, (hostname, ipv4))))
             names = value.get("names")
             names = [_text(name) for name in names if _text(name)] if isinstance(names, list) else []
             state = _text(value.get("state"))
@@ -210,9 +213,8 @@ def _read_notifications_model() -> dict[str, Any]:
                 "kind": kind, "state": state,
                 "hostname": hostname, "canonical_name": _text(origin.get("canonical_name")),
                 "ipv4": ipv4, "mac": mac,
-                "from": " · ".join(source) or "Household device",
                 "names": names, "actions": actions,
-                "status": {"pending": "Waiting", "accepted": "Accepted", "dismissed": "Dismissed", "expired": "Expired"}.get(state, ""),
+                "status": {"accepted": "Accepted", "dismissed": "Dismissed", "expired": "Expired"}.get(state, ""),
                 "instruction": GUEST_INSTRUCTION if kind == "house-link-up" and state == "pending" else "",
             }
             act = value.get("act")
@@ -242,16 +244,18 @@ def _read_notifications_model() -> dict[str, Any]:
                     own_mac = _own_mac()
                 if not own_mac or mac.lower() != own_mac:
                     continue
-                item["instruction"] = "Open Updates in Settings to install this update."
+                item["instruction"] = UPDATE_INSTRUCTION
                 item["actions"] = []  # The ledger's Dismiss is a HomeServer action.
             items.append(item)
         items = _fold(items, gateway=gateway)
+        if own_mac is None and items:
+            own_mac = _own_mac()
         if gateway:
             count = sum(bool(item["actions"] or item.get("act")) for item in items)
         else:
             count = len(items)
         model.update(state="ready" if items else "empty", pending_count=count, notifications=items,
-                     message="" if items else "No household notifications.")
+                     own_mac=own_mac or "", message="")
     except (OSError, HTTPException, ValueError, urllib.error.URLError):
         pass
     return model
@@ -368,12 +372,46 @@ def _read_trust() -> dict[str, Any] | None:
     return trust
 
 
+def _read_pending_config_diffs() -> list[str]:
+    """Project the local feed, without creating a household ledger row."""
+    try:
+        status, receipt = _post_json(INTERACTABLES_DOOR, {})
+    except (OSError, HTTPException, ValueError):
+        return []
+    if status != 200 or not receipt or receipt.get("ok") is not True:
+        return []
+    items = receipt.get("interactables")
+    if not isinstance(items, list):
+        return []
+    filenames: dict[str, str] = {}
+    for item in items:
+        if not isinstance(item, dict) or item.get("silenced") is True:
+            continue
+        identifier = _text(item.get("id"))
+        target = _text(item.get("target_path"))
+        if identifier and target:
+            filenames.setdefault(identifier, basename(target.rstrip("/")))
+    return list(filenames.values())
+
+
+def _trust_pending(trust: dict[str, Any] | None) -> bool:
+    return trust is not None and trust.get("state") in ("accept", "renew")
+
+
 def read_model() -> dict[str, Any]:
     model = _read_notifications_model()
     trust = _read_trust()
     model["trust"] = trust
-    if trust and trust["state"] in ("accept", "renew"):
-        model["pending_count"] = (model["pending_count"] or 0) + 1
+    filenames = [] if _is_gateway() else _read_pending_config_diffs()
+    model["config_diffs"] = {"count": len(filenames), "filenames": filenames}
+    local_cards = int(_trust_pending(trust)) + int(bool(filenames))
+    if local_cards:
+        model["pending_count"] = (model["pending_count"] or 0) + local_cards
+    if model["state"] not in ("unavailable", "refused"):
+        if model["notifications"] or local_cards:
+            model.update(state="ready", message="")
+        else:
+            model["message"] = "No household notifications."
     return model
 
 
@@ -550,29 +588,113 @@ def build_indicator(activate: Callable[[], None]) -> tuple[Any, Callable[[dict[s
     return button, render_inbox
 
 
-def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> Any:
+def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None,
+                 open_plug: Callable[[str], bool] | None = None) -> Any:
     import gi
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, GLib, Gtk
+    from gi.repository import Adw, GLib, Gtk, Pango
 
     stack = Gtk.Stack(hexpand=True, vexpand=True)
-    page = Adw.PreferencesPage()
+    page = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                              hexpand=True, vexpand=True)
     stack.add_named(page, "inbox")
-    group = Adw.PreferencesGroup()
-    page.add(group)
+    clamp = Adw.Clamp(maximum_size=900, tightening_threshold=600)
+    page.set_child(clamp)
+    inbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+    for edge in ("top", "bottom", "start", "end"):
+        getattr(inbox, f"set_margin_{edge}")(18)
+    clamp.set_child(inbox)
     refresh_button = Gtk.Button(label="Refresh")
     settings_button = Gtk.Button(label="Notification settings")
     back_button = Gtk.Button(label="Back to notifications", visible=False)
     # The shell packs these into the top bar beside the close button, in shell and standalone alike.
     stack.header_buttons = (refresh_button, settings_button, back_button)
     message = Gtk.Label(label="Reading household notifications…", xalign=0, wrap=True)
-    group.add(message)
-    listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-    group.add(listing)
+    message.add_css_class("dim-label")
+    inbox.append(message)
+    summary = Gtk.Label(xalign=0, wrap=True, visible=False)
+    summary.add_css_class("dim-label")
+    inbox.append(summary)
+    listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+    inbox.append(listing)
     gateway = _is_gateway()
+    device = {"hometv": "TV", "homesi": "HomeSI"}.get(_profile(), "device")
     trust_action = {"busy": False, "message": ""}
+
+    def resolved_icon(*names: str) -> str:
+        display = stack.get_display()
+        theme = Gtk.IconTheme.get_for_display(display)
+        for name in names:
+            resolved = resolve_icon_name(display, name)
+            if theme.has_icon(resolved):
+                return resolved
+        return resolve_icon_name(display, PLUG["icon"])
+
+    def prose(text: str, style: str = "") -> Any:
+        label = Gtk.Label(label=text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=False)
+        if style:
+            label.add_css_class(style)
+        return label
+
+    def action_button(label: str, *, primary: bool = False) -> Any:
+        button = Gtk.Button(label=label)
+        if primary:
+            button.add_css_class("suggested-action")
+            button.add_css_class("pill")
+        else:
+            button.add_css_class("flat")
+        return button
+
+    def make_card(title: str, body: str, icons: tuple[str, ...]) -> tuple[Any, Any, Any]:
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        card.add_css_class("card")
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, hexpand=True)
+        for edge in ("top", "bottom", "start", "end"):
+            getattr(inner, f"set_margin_{edge}")(12)
+        card.append(inner)
+        image = Gtk.Image.new_from_icon_name(resolved_icon(*icons))
+        image.set_pixel_size(36)
+        image.set_valign(Gtk.Align.START)
+        image.add_css_class("dim-label")
+        inner.append(image)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
+        inner.append(content)
+        heading = prose(title, "heading")
+        content.append(heading)
+        if body:
+            content.append(prose(body))
+        return card, inner, content
+
+    def go_to_updates(_button: Any) -> None:
+        if open_plug is not None:
+            open_plug("harmonia-updates")
+
+    def add_updates_action(card: Any, inner: Any, label: str) -> None:
+        button = action_button(label, primary=True)
+        button.set_valign(Gtk.Align.CENTER)
+        button.connect("clicked", go_to_updates)
+        inner.append(button)
+        card.set_cursor_from_name("pointer")
+        click = Gtk.GestureClick(button=1, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+
+        def hits_card(x: float, y: float) -> bool:
+            target = card.pick(x, y, Gtk.PickFlags.DEFAULT)
+            return target is not None and target != button and not target.is_ancestor(button)
+
+        def pressed(gesture: Any, _count: int, x: float, y: float) -> None:
+            # The CTA owns its sequence; it must never also trigger the card.
+            if not hits_card(x, y):
+                gesture.set_state(Gtk.EventSequenceState.DENIED)
+
+        def released(_gesture: Any, count: int, x: float, y: float) -> None:
+            if count == 1 and hits_card(x, y):
+                go_to_updates(card)
+
+        click.connect("pressed", pressed)
+        click.connect("released", released)
+        card.add_controller(click)
 
     def prompt_pin() -> str | None:
         return GATE.prompt_pin(stack, "Enter your PIN to confirm this change.")
@@ -614,17 +736,12 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
             threading.Thread(target=run, daemon=True).start()
 
         for action in item["actions"] if gateway else ():
-            button = Gtk.Button(label=action["label"])
-            if action["verb"] == "accept":
-                button.add_css_class("suggested-action")
+            button = action_button(action["label"], primary=action["verb"] == "accept")
             button.connect("clicked", act, action["verb"])
             buttons.append(button)
             column.append(button)
-        if item["actions"] and not gateway and not item.get("act"):
-            status.set_text(GATEWAY_INSTRUCTION)
-            status.set_visible(True)
         if item.get("act"):
-            button = Gtk.Button(label=item["act"]["label"])
+            button = action_button(item["act"]["label"], primary=True)
             button.connect("clicked", act, "pair-yes")
             buttons.append(button)
             column.append(button)
@@ -632,104 +749,120 @@ def build_widget(on_model: Callable[[dict[str, Any]], None] | None = None) -> An
         return column
 
     def render(model: dict[str, Any]) -> None:
-        message.set_text(model["message"])
-        message.set_visible(bool(model["message"]))
+        problem = model["message"] if model["state"] in ("unavailable", "refused") else ""
+        message.set_text(problem)
+        message.set_visible(bool(problem))
+        pending = model["pending_count"] or 0
+        summary.set_label("1 item needs your attention" if pending == 1 else f"{pending} items need your attention")
+        summary.set_visible(pending > 0)
         child = listing.get_first_child()
         while child is not None:
             following = child.get_next_sibling()
             listing.remove(child)
             child = following
         trust = model.get("trust")
-        if trust is not None and trust["state"] in ("accept", "renew"):
-            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            card.add_css_class("card")
-            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
-            for edge in ("top", "bottom", "start"):
-                getattr(content, f"set_margin_{edge}")(12)
-            card.append(content)
-            title = Gtk.Label(label="HomeServer trust", xalign=0, wrap=True)
-            title.add_css_class("heading")
-            content.append(title)
-            state_label = Gtk.Label(label=trust["message"], xalign=0, wrap=True)
-            state_label.add_css_class("accent" if trust["state"] == "trusted" else "warning")
-            content.append(state_label)
-            device = "TV" if _profile() == "hometv" else "device"
-            description = {
-                "accept": f"Let this {device} open your HomeServer's apps and pages securely, without browser security warnings.",
-                "renew": f"Let this {device} open your HomeServer's apps and pages securely, without browser security warnings.",
-            }.get(trust["state"])
-            if description:
-                label = Gtk.Label(label=description, xalign=0, wrap=True)
-                label.add_css_class("dim-label")
-                content.append(label)
+        if trust is not None and _trust_pending(trust):
+            card, inner, _ = make_card(
+                "HomeServer trust",
+                f"Let this {device} open your HomeServer's apps and pages securely, without browser security warnings.",
+                ("security-high-symbolic", "security-medium-symbolic", "changes-prevent-symbolic"),
+            )
             column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
-            for edge in ("top", "bottom", "end"):
-                getattr(column, f"set_margin_{edge}")(12)
-            if trust["state"] in ("accept", "renew"):
-                button = Gtk.Button(label="Accept" if trust["state"] == "accept" else "Renew")
-                button.set_sensitive(not trust_action["busy"])
-                column.append(button)
-                notice = Gtk.Label(label=trust_action["message"], xalign=1, wrap=True, selectable=True, max_width_chars=24)
-                notice.add_css_class("warning")
-                column.append(notice)
+            renew = trust["state"] == "renew"
+            button = action_button("Renew Trust" if renew else "Trust HomeServer", primary=True)
+            button.set_sensitive(not trust_action["busy"])
+            column.append(button)
+            notice = Gtk.Label(label=trust_action["message"], xalign=1, wrap=True, max_width_chars=24,
+                               visible=bool(trust_action["message"]))
+            notice.add_css_class("warning")
+            column.append(notice)
 
-                def pressed(_button: Any) -> None:
-                    if trust_action["busy"]:
-                        return
-                    trust_action["busy"] = True
-                    trust_action["message"] = ""
-                    button.set_sensitive(False)
-                    notice.set_text("Updating trust…")
+            def pressed(_button: Any) -> None:
+                if trust_action["busy"]:
+                    return
+                trust_action["busy"] = True
+                trust_action["message"] = ""
+                button.set_sensitive(False)
+                notice.set_text("Updating trust…")
+                notice.set_visible(True)
 
-                    def complete(updated: dict[str, Any], failure: str) -> bool:
-                        trust_action["busy"] = False
-                        trust_action["message"] = failure
-                        render(updated)
-                        return False
+                def complete(updated: dict[str, Any], failure: str) -> bool:
+                    trust_action["busy"] = False
+                    trust_action["message"] = failure
+                    render(updated)
+                    return False
 
-                    def run() -> None:
-                        failure = _trust_fetch(trust["server"], trust["state"] == "renew", prompt_pin)
-                        GLib.idle_add(complete, read_model(), failure)
+                def run() -> None:
+                    failure = _trust_fetch(trust["server"], renew, prompt_pin)
+                    GLib.idle_add(complete, read_model(), failure)
 
-                    threading.Thread(target=run, daemon=True).start()
+                threading.Thread(target=run, daemon=True).start()
 
-                button.connect("clicked", pressed)
-            card.append(column)
+            button.connect("clicked", pressed)
+            inner.append(column)
             listing.append(card)
+
+        diffs = model.get("config_diffs", {}).get("count", 0)
+        if diffs and not gateway:
+            title = "Config change waiting for you" if diffs == 1 else f"Config changes waiting for you ({diffs})"
+            body = ("An update changed a settings file you edited. Review it in Updates to keep yours or use the new version."
+                    if diffs == 1 else
+                    "An update changed settings files you edited. Review them in Updates to keep yours or use the new versions.")
+            card, inner, _ = make_card(title, body, ("document-edit-symbolic", "emblem-system-symbolic"))
+            if open_plug is not None:
+                add_updates_action(card, inner, "Review in Updates ›")
+            listing.append(card)
+
+        own_mac = model.get("own_mac", "")
         for item in model["notifications"]:
-            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            card.add_css_class("card")
-            # Left column: what the notification says. Right column: what you can do about it.
-            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
-            for edge in ("top", "bottom", "start"):
-                getattr(content, f"set_margin_{edge}")(12)
-            card.append(content)
-            title = Gtk.Label(label=item["title"], xalign=0, wrap=True, selectable=True)
-            title.add_css_class("heading")
+            updates_action = not gateway and item["kind"] == "update-available" and open_plug is not None
+            if item["kind"] == "update-available":
+                icons = ("software-update-available-symbolic",)
+            elif item.get("act") or item["kind"] == "backup-box-pairing":
+                icons = ("drive-harddisk-usb-symbolic", "drive-removable-media-symbolic")
+            else:
+                icons = (PLUG["icon"],)
+            card, inner, content = make_card(item["title"], item["body"], icons)
             color_class = {"red": "error", "amber": "warning", "blue": "accent"}.get(item["color"])
             if color_class:
-                title.add_css_class(color_class)
-            content.append(title)
-            if item["body"]:
-                content.append(Gtk.Label(label=item["body"], xalign=0, wrap=True, selectable=True))
-            details = [item["from"], _posted_label(item["posted_at"])]
+                content.get_first_child().add_css_class(color_class)
+            hostname = item["hostname"]
+            if own_mac and item["mac"].lower() == own_mac:
+                sender = f"This {device}"
+            else:
+                is_address = re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", hostname)
+                sender = hostname if hostname and not is_address else "Household device"
+            details = [sender, _posted_label(item["posted_at"])]
             if item["count"] > 1:
                 details.append(f"{item['count']} times")
-            detail = Gtk.Label(label=" · ".join(filter(None, details)), xalign=0, wrap=True, selectable=True)
-            detail.add_css_class("dim-label")
+            detail = prose(" · ".join(filter(None, details)), "dim-label")
+            if item["ipv4"]:
+                detail.set_tooltip_text(item["ipv4"])
             content.append(detail)
-            texts = []
             if item["names"]:
-                texts.append("Names: " + ", ".join(item["names"]))
-            # A card with buttons carries its guidance in the action column instead.
-            texts.extend(filter(None, (item["status"], "" if item["actions"] else item["instruction"])))
-            for text in texts:
-                content.append(Gtk.Label(label=text, xalign=0, wrap=True, selectable=True))
-            actions = action_column(item)
-            for edge in ("top", "bottom", "end"):
-                getattr(actions, f"set_margin_{edge}")(12)
-            card.append(actions)
+                content.append(prose("Names: " + ", ".join(item["names"])))
+            if item["status"]:
+                content.append(prose(item["status"], "dim-label"))
+            if updates_action:
+                add_updates_action(card, inner, "Open Updates ›")
+            elif item.get("act") or (gateway and item["actions"]):
+                inner.append(action_column(item))
+            elif item["instruction"]:
+                content.append(prose(item["instruction"], "dim-label"))
             listing.append(card)
+
+        empty = model["state"] == "empty" and listing.get_first_child() is None
+        listing.set_vexpand(empty)
+        if empty:
+            status_page = Adw.StatusPage(title="All caught up", vexpand=True,
+                icon_name=resolved_icon("emblem-ok-symbolic", "object-select-symbolic"),
+                description=f"We'll let you know when something on this {device} or your HomeServer needs you.")
+            if open_plug is not None:
+                check_button = action_button("Check for updates")
+                check_button.set_halign(Gtk.Align.CENTER)
+                check_button.connect("clicked", go_to_updates)
+                status_page.set_child(check_button)
+            listing.append(status_page)
         if on_model is not None:
             on_model(model)
 
