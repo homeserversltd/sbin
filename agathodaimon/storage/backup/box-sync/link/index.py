@@ -90,9 +90,10 @@ def _post_link(host, port, mac, hostname, digest, pin):
             return {"ok": True, "linked": True, "state": "accepted",
                     "has_backup_drive": bool(answer.get("has_backup_drive", False)), "first_missing_signal": None}
         if status in (401, 403):
-            if answer.get("signal") == "exousia-pin-wrong":
+            remote_signal = answer.get("first_missing_signal") or answer.get("signal")
+            if remote_signal == "exousia-pin-wrong":
                 return _refusal(_PIN_WRONG)
-            if answer.get("signal") == "exousia-pin-required":
+            if remote_signal == "exousia-pin-required":
                 return _refusal(_PIN_REQUIRED)
     return _refusal(_FAILED)
 

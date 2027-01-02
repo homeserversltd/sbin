@@ -328,31 +328,37 @@ def _link_refusal(signal: str) -> str:
     }.get(signal, _LINK_UNCONFIRMED)
 
 
-def _link_home(pin: str) -> str:
-    """Send the PIN once to the local system service, with no proxy or redirect."""
+def _link_home(pin: str, prompt_pin: Callable[[], str | None]) -> str:
+    """Send the HomeServer PIN locally, with at most one attendance retry."""
     try:
-        connection = _common._local_connection(timeout=40)
-        try:
-            body = bytearray(json.dumps({"flags": {"inlet": {"pin": pin}}}), "ascii")
-            pin = ""
+        for attempt in range(2):
+            connection = _common._local_connection(timeout=40)
             try:
-                connection.request("POST", LINK_DOOR, body=body,
-                                   headers={"Content-Type": "application/json", **GATE.headers()})
+                body = bytearray(json.dumps({"flags": {"inlet": {"pin": pin}}}), "ascii")
+                try:
+                    connection.request("POST", LINK_DOOR, body=body,
+                                       headers={"Content-Type": "application/json", **GATE.headers()})
+                finally:
+                    wipe_bytes(body)
+                with connection.getresponse() as response:
+                    status = response.status
+                    receipt = json.loads(response.read(256 * 1024))
             finally:
-                wipe_bytes(body)
-            with connection.getresponse() as response:
-                status = response.status
-                receipt = json.loads(response.read(256 * 1024))
-        finally:
-            connection.close()
-    except (HTTPException, OSError, ValueError, RecursionError):
-        return _LINK_UNCONFIRMED
-    if not isinstance(receipt, dict):
-        return _LINK_UNCONFIRMED
-    signal = _common._refusal_signal(receipt)
-    if 200 <= status < 300 and _backup_receipt_ok(receipt, LINK_DOOR) and not signal:
-        return ""
-    return _link_refusal(signal)
+                connection.close()
+            if not isinstance(receipt, dict):
+                break
+            signal = _common._refusal_signal(receipt)
+            if signal in PIN_REFUSALS and attempt == 0:
+                GATE.ask(prompt_pin)
+                continue
+            if 200 <= status < 300 and _backup_receipt_ok(receipt, LINK_DOOR) and not signal:
+                return ""
+            return _link_refusal(signal)
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        pass
+    finally:
+        pin = ""
+    return _LINK_UNCONFIRMED
 
 
 def _unlock_drive(device: str, password: str | None, prompt_pin: Callable[[], str | None]) -> tuple[bool, str]:
@@ -920,7 +926,7 @@ def _add_folder_section(Adw: Any, GLib: Any, Gtk: Any, page: Any, refresh_button
                     entry.grab_focus()
                 update_controls()
 
-            request(lambda: _link_home(pending_pin.pop()), finished)
+            request(lambda: _link_home(pending_pin.pop(), prompt_pin), finished)
 
         entry.connect("activate", submit_pin)
         submit.connect("clicked", submit_pin)
