@@ -265,7 +265,7 @@ def report_home(result, password, started):
                 pass
 
 
-def pull(metadata):
+def pull(payload):
     started = time.monotonic()
     result = {"ok": False, "converged": False, "outcome": "refused",
               "planned": False, "first_missing_signal": None, "checks": [], "rsyncExitCode": None,
@@ -276,22 +276,22 @@ def pull(metadata):
     context = None
     home_mac = None
     proof_valid = False
-    dry_run = metadata.get("dryRun", False)
+    dry_run = payload.get("dry-run", False)
     result["planned"] = dry_run is True
     try:
+        if type(dry_run) is not bool:
+            raise nas.Refusal("mirror-dry-run-invalid")
         context = proof()
         proof_valid = True
         try:
             result["box"] = own_box(context)
         except nas.Refusal:
             pass
-        if type(dry_run) is not bool:
-            raise nas.Refusal("mirror-dry-run-invalid")
-        baseline = metadata.get("baseline")
+        baseline = payload.get("baseline")
         if baseline is not None and (not isinstance(baseline, dict) or any(
                 type(baseline.get(k)) is not int or baseline[k] < 0 for k in ("fileCount", "totalBytes"))):
             raise nas.Refusal("mirror-baseline-invalid")
-        home = metadata.get("home")
+        home = payload.get("home")
         if home is None:
             raise nas.Refusal("mirror-home-unenrolled")
         if (not isinstance(home, dict) or set(home) != {"mac"}
@@ -318,8 +318,8 @@ def pull(metadata):
         host, port = (context[2], context[3]) if context else seat()
         prove_home(host, port, home_mac)
         result["homeserver"] = {"ipv4": host, "port": port, "mac": home_mac}
-        username, password = (export_credential("backup_pair", scratch_root=context[0], exporter=context[1])
-                              if context else export_credential("backup_pair"))
+        export_options = {"scratch_root": context[0], "exporter": context[1]} if context else {}
+        username, password = export_credential("backup_pair", record_deed=not dry_run, **export_options)
         if not username or not password:
             raise nas.Refusal("backup-pair-credential-unavailable")
         # A dry traversal supplies remote source counts before any delete-capable pull.
@@ -393,14 +393,16 @@ def main(argv=None):
         return 1
     try:
         request = _envelope.read(max_input_bytes=65536).value
-        metadata = request.get("metadata")
-        if metadata is None and isinstance(request.get("payload"), dict):
-            metadata = request["payload"].get("metadata")
-        if metadata is None:
-            metadata = {}
-        if not isinstance(metadata, dict):
-            raise ValueError("invalid")
-        result = pull(metadata)
+        payload = request.get("payload")
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be an object")
+        # Reject retired preview controls before a missing canonical flag can
+        # select a real pull. The old carriers never supply any values.
+        carriers = (request, payload, request.get("metadata"), payload.get("metadata"))
+        if any(key.casefold() == "dryrun"
+               for carrier in carriers if isinstance(carrier, dict) for key in carrier):
+            raise ValueError("use payload.dry-run")
+        result = pull(payload)
     except (ValueError, UnicodeError) as error:
         if isinstance(error, _envelope.EnvelopeError) and isinstance(error.__cause__, OSError):
             raise error.__cause__  # Transport I/O was never a mirror validation refusal.

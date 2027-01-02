@@ -13,8 +13,6 @@ from agathodaimon._nidus.write import rename
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
 ROOT_PREFIX = "/mnt/nas"
-# Caduceus sends this at the top level, not as a hand option.
-_REQUEST_FIELDS = ("metadata",)
 
 
 def receipt(ok, action, planned=False, mutation=False, commands=None, signal=None, **facts):
@@ -30,13 +28,8 @@ def nas_root() -> Path:
     return Path(os.environ.get("CADUCEUS_NAS_ROOT", ROOT_PREFIX)).resolve()
 
 
-def target_path(metadata: dict) -> Path:
-    raw = metadata.get("path", metadata.get("targetPath"))
-    if raw is None and isinstance(metadata.get("destination"), str) and isinstance(metadata.get("filename"), str):
-        destination, filename = metadata["destination"], metadata["filename"]
-        if "/" in filename or filename in {"", ".", ".."}:
-            raise ValueError("filename is not admitted")
-        raw = destination.rstrip("/") + "/" + filename
+def target_path(payload: dict) -> Path:
+    raw = payload.get("path", payload.get("targetPath"))
     if not isinstance(raw, str) or not raw.startswith(ROOT_PREFIX + "/"):
         raise ValueError("target must be below /mnt/nas")
     relative = raw[len(ROOT_PREFIX) + 1:]
@@ -52,8 +45,8 @@ def target_path(metadata: dict) -> Path:
     return target
 
 
-def source_path(metadata: dict) -> Path:
-    raw = metadata.get("spoolPath", metadata.get("sourcePath"))
+def source_path(payload: dict) -> Path:
+    raw = payload.get("spoolPath")
     if not isinstance(raw, str) or not raw.startswith("/"):
         raise ValueError("spool path must be absolute")
     if any(part in {".", ".."} for part in raw.split("/") if part):
@@ -67,8 +60,8 @@ def source_path(metadata: dict) -> Path:
     return source
 
 
-def numeric(metadata, key, default):
-    value = metadata.get(key, default)
+def numeric(payload, key, default):
+    value = payload.get(key, default)
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise ValueError(f"{key} must be numeric")
     return value
@@ -84,20 +77,27 @@ def main(_argv=None):
     action = "file-ingress"
     installed = False
     try:
-        request = _envelope.read(known_fields=_REQUEST_FIELDS)
-        metadata = request.value.get("metadata")
-        if not isinstance(metadata, dict):
-            raise ValueError("metadata must be an object")
-        target = target_path(metadata)
-        source = source_path(metadata)
-        mode = numeric(metadata, "mode", 0o664)
+        request = _envelope.read().value
+        payload = request.get("payload")
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be an object")
+        # Legacy preview controls are invalid even beside canonical fields.
+        carriers = (request, payload, request.get("metadata"), payload.get("metadata"))
+        if any(key == "planned" or key.casefold() == "dryrun"
+               for carrier in carriers if isinstance(carrier, dict) for key in carrier):
+            raise ValueError("use payload.dry-run")
+        planned = payload.get("dry-run", False)
+        if not isinstance(planned, bool):
+            raise ValueError("dry-run must be boolean")
+        target = target_path(payload)
+        source = source_path(payload)
+        mode = numeric(payload, "mode", 0o664)
         if mode > 0o7777:
             raise ValueError("mode is not admitted")
         parent_stat = target.parent.stat(follow_symlinks=False)
-        uid = numeric(metadata, "uid", parent_stat.st_uid)
-        gid = numeric(metadata, "gid", parent_stat.st_gid)
-        planned = bool(metadata.get("planned", metadata.get("dryRun", False)))
-        clobber = metadata.get("clobber", False)
+        uid = numeric(payload, "uid", parent_stat.st_uid)
+        gid = numeric(payload, "gid", parent_stat.st_gid)
+        clobber = payload.get("clobber", False)
         if not isinstance(clobber, bool):
             raise ValueError("clobber must be boolean")
         requested_filename = target.name
@@ -160,8 +160,7 @@ def main(_argv=None):
             return receipt(False, action, False, True, commands, "file_ingress.readback_mismatch", mode=oct(stat.S_IMODE(final.st_mode)), uid=final.st_uid, gid=final.st_gid, **disposition)
         return receipt(True, action, False, True, commands, None, mode=oct(mode), uid=uid, gid=gid, size=final.st_size, **disposition)
     except _envelope.EnvelopeError as exc:
-        error = "metadata must be an object" if str(exc) == "JSON object required" else str(exc.__cause__ or exc)
-        return receipt(False, action, False, False, [], "file_ingress.validation", error=error)
+        return receipt(False, action, False, False, [], "file_ingress.validation", error=str(exc.__cause__ or exc))
     except (OSError, ValueError, TypeError) as exc:
         facts = {}
         if installed:
