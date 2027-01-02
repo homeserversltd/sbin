@@ -159,19 +159,8 @@ def credential() -> str | None:
             for value in (username, password):
                 if value is not None:
                     value[:] = b'\0' * len(value)
-    path = Path('/etc/default/forgejo')
-    try:
-        lines = path.read_text().splitlines()
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        raise Failure('forgejo-credential-unreadable') from exc
-    for line in lines:
-        if line.startswith('FORGEJO_TOKEN='):
-            token = line.split('=', 1)[1].strip().strip("\"'")
-            if token and '\n' not in token and '\r' not in token:
-                return token
-    raise Failure('forgejo-token-empty')
+    return None
+
 
 def fetch(url: str, token: str | None, maximum: int = MAX_ASSET) -> bytes:
     parsed = urllib.parse.urlsplit(url)

@@ -68,11 +68,3 @@ def read_perspective(*, require_gateway: bool = False, path: Path | None = None)
     except (OSError, subprocess.TimeoutExpired):
         pass
     return _read_populated(target, require_gateway)
-
-
-def read_scratch_gateway(path: Path) -> dict[str, Any] | None:
-    """Read a legacy box-sync proof fixture, which need not carry a self row."""
-    data = _read_object(path)
-    if data is not None and _has_mac(data.get("gateway_seat")):
-        return data["gateway_seat"]
-    return None

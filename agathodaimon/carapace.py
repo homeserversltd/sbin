@@ -22,7 +22,7 @@ PROFILES = ("homeserver", "homeconsole", "hometv", "homesi", "specula")
 
 
 def normalize_profile(profile: Any) -> Any:
-    """Resolve named product profile suffixes and the legacy HomeTV identifier."""
+    """Resolve named product profile suffixes."""
     if not isinstance(profile, str):
         return profile
     base = profile.split("-", 1)[0]

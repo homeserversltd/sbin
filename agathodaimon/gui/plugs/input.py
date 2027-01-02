@@ -2,9 +2,18 @@
 from __future__ import annotations
 
 from ._common import build_settings_widget
-from agathodaimon.gui.plugs.keyboard import SPECS as KEYBOARD_SPECS
 
 PLUG = {"id": "input", "title": "Keyboard & Mouse", "icon": "input-keyboard-symbolic", "order": 60, "parent": None}
+
+KEYBOARD_SPECS = [
+    {"field": "keyboard_layout", "title": "Keyboard layout", "kind": "choice"},
+    {"field": "keyboard_variant", "title": "Keyboard variant", "kind": "choice"},
+    {"field": "caps_lock_behavior", "title": "Caps Lock behavior", "kind": "choice"},
+    {"field": "repeat_rate", "title": "Repeat rate", "kind": "spin", "minimum": 0, "maximum": 1000,
+     "advanced": True, "info": "Characters per second when a key is held down."},
+    {"field": "repeat_delay", "title": "Repeat delay (ms)", "kind": "spin", "minimum": 0, "maximum": 10000,
+     "advanced": True, "info": "Milliseconds a key must be held before it starts repeating."},
+]
 
 _ACCEL = [{"value": "adaptive", "label": "Adaptive"}, {"value": "flat", "label": "Flat"}]
 _TAP_MAP = [{"value": "lrm", "label": "2-finger Right · 3-finger Middle"},

@@ -169,14 +169,14 @@ def run(action, argv=None):
             if argv:
                 raise MalformedInput("one exousia verb is required")
             result = verify()
-        except Exception as exc:  # noqa: BLE001
+        except (ValueError, RuntimeError) as exc:
             result = {"ok": False, "verified": False,
                       "first_missing_signal": "agathodaimon-stop-raised",
                       "exceptionType": type(exc).__name__}
         if _last_request is not None:
             try:
                 result = attach(result, _last_request)
-            except Exception as exc:  # noqa: BLE001
+            except (OSError, ValueError, TypeError, RecursionError) as exc:
                 result = {"ok": False, "verified": False,
                           "first_missing_signal": "agathodaimon-stop-raised",
                           "exceptionType": type(exc).__name__}
@@ -197,7 +197,7 @@ def run(action, argv=None):
             result = attach(result, _last_request)
         print(json.dumps(result, separators=(",", ":")))
         return 0
-    except Exception as exc:  # noqa: BLE001
+    except (OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError) as exc:
         exception_class, message = _safe_exception_details(exc)
         print(
             f"exousia internal failure: {exception_class}: {message}",

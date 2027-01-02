@@ -42,7 +42,6 @@ FORGE = "git.home.arpa"
 HOMESERVER_ENSURE_CARTRIDGE = "http://home.arpa:3014/api/v1/woodpecker/ensure-cartridge"
 SERVICE = "forgejo_token"
 VAULT_TOKEN = "/vault/.keys/" + SERVICE + ".key"
-ROOT_TOKEN = "/etc/default/forgejo"
 VERBS = ("propose", "admit", "forge-token", "forge", "new-tab")
 WRITES = frozenset(("propose", "admit", "forge-token", "new-tab"))
 MAX_INPUT = 65536
@@ -148,83 +147,32 @@ def _vault():
     return vault
 
 
-def _env_field(path, key):
-    try:
-        descriptor = os.open(_rooted(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return b""
-    with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise OSError("credential-not-regular")
-        data = stream.read(8193)
-    if len(data) > 8192:
-        raise ValueError("credential-too-large")
-    prefix = key.encode("ascii") + b"="
-    for line in data.splitlines():
-        if line.startswith(prefix):
-            value = line[len(prefix):].strip()
-            if len(value) >= 2 and value[:1] == value[-1:] and value[:1] in (b"'", b'"'):
-                value = value[1:-1]
-            return value
-    return b""
-
-
-def _token_file_eligible(path):
-    try:
-        metadata = _rooted(path).lstat()
-        return stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0
-    except (OSError, ValueError, Refusal):
-        return False
-
-
 def _vault_token_eligible():
-    return _token_file_eligible(VAULT_TOKEN)
-
-
-def _credential_seat():
-    if _vault_token_eligible():
-        return VAULT_TOKEN
-    if _token_file_eligible(ROOT_TOKEN):
-        return ROOT_TOKEN
-    return None
-
-
-def _token_present(profile):
-    seat = _credential_seat()
-    if seat == VAULT_TOKEN:
-        return True
-    if seat is None:
-        return False
     try:
-        return bool(_env_field(seat, "FORGEJO_TOKEN"))
-    except (OSError, ValueError, Refusal):
+        metadata = _rooted(VAULT_TOKEN).lstat()
+        return stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0
+    except (OSError, ValueError):
         return False
 
 
-def _credential_bytes(profile, *, keyman_only=False):
+def _token_present():
+    return _vault_token_eligible()
+
+
+def _credential_bytes():
     username = bytearray()
     password = bytearray()
     exported_username = exported_password = None
     try:
-        seat = _credential_seat()
-        if seat is None or (keyman_only and seat != VAULT_TOKEN):
+        if not _vault_token_eligible() or runtime_root() != Path("/"):
             raise Refusal("thyrsus-token-absent")
-        if seat == VAULT_TOKEN:
-            if runtime_root() != Path("/"):
-                raise Refusal("thyrsus-token-absent")
-            try:
-                exported_username, exported_password = export_credential(SERVICE)
-                username.extend(exported_username)
-                password.extend(exported_password)
-            except KeymanExportError as error:
-                signal_name = "thyrsus-token-absent" if error.signal == MISSING_KEY else "thyrsus-vault-locked"
-                raise Refusal(signal_name) from None
-        else:
-            try:
-                username.extend(_env_field(seat, "FORGEJO_USERNAME") or b"owner")
-                password.extend(_env_field(seat, "FORGEJO_TOKEN"))
-            except (OSError, ValueError, Refusal):
-                raise Refusal("thyrsus-token-absent") from None
+        try:
+            exported_username, exported_password = export_credential(SERVICE)
+            username.extend(exported_username)
+            password.extend(exported_password)
+        except KeymanExportError as error:
+            signal_name = "thyrsus-token-absent" if error.signal == MISSING_KEY else "thyrsus-vault-locked"
+            raise Refusal(signal_name) from None
         if not password or len(password) > 4096 or any(x in password for x in (0, 10, 13)):
             raise Refusal("thyrsus-token-absent")
         try:
@@ -248,9 +196,9 @@ def _connection():
     return http.client.HTTPSConnection(FORGE, timeout=5, context=ssl.create_default_context())
 
 
-def _api(profile, method, path, payload=None, *, expected_owner=None, keyman_only=False):
+def _api(method, path, payload=None, *, expected_owner=None):
     # Read the selected credential for each API call, only for the household forge.
-    with _credential(profile, keyman_only=keyman_only) as (owner, username, password):
+    with _credential() as (owner, username, password):
         if expected_owner is not None and owner != expected_owner:
             raise Refusal("thyrsus-token-absent")
         connection = _connection()
@@ -512,11 +460,11 @@ def _forge_repo_path(namespace, repo_name):
     return "/" + quote(namespace, safe="") + "/" + quote(repo_name, safe="")
 
 
-def _push(repo, branch, profile, namespace, repo_name, *, account: pwd.struct_passwd | None = None,
-          expected_owner=None, keyman_only=False, source_ref=None):
+def _push(repo, branch, namespace, repo_name, *, account: pwd.struct_passwd | None = None,
+          expected_owner=None, source_ref=None):
     if os.geteuid() == 0 and account is None:
         raise Refusal("thyrsus-repo-not-a-worktree")
-    with _credential(profile, keyman_only=keyman_only) as (owner, username, password):
+    with _credential() as (owner, username, password):
         if expected_owner is not None and owner != expected_owner:
             raise Refusal("thyrsus-token-absent")
         record = bytearray(b"username=")
@@ -955,16 +903,13 @@ def _new_tab(payload, profile, receipt):
     except (OSError, ValueError):
         raise Refusal("new-tab-seed-unavailable") from None
 
-    # Production new-tab requires the vault. The existing relocated Forgejo
-    # credential seat remains usable with synthetic credentials in scratch only.
-    keyman_only = runtime_root() == Path("/")
-    with _credential(profile, keyman_only=keyman_only) as (owner, _, _token):
+    with _credential() as (owner, _, _token):
         pass
-    api_auth = {"expected_owner": owner, "keyman_only": keyman_only}
+    api_auth = {"expected_owner": owner}
     if not _reachable():
         raise Refusal("thyrsus-forge-unreachable")
     try:
-        _api(profile, "GET", lambda _: _repo_api(owner, repo.name), **api_auth)
+        _api("GET", lambda _: _repo_api(owner, repo.name), **api_auth)
     except Refusal as error:
         if error.signal != "thyrsus-forge-refused" or error.details.get("http_status") != 404:
             raise
@@ -987,7 +932,7 @@ def _new_tab(payload, profile, receipt):
     receipt["mutation_performed"] = True
     receipt["attempt"].extend({"step": step, "ok": True} for step in ("seed", "origin", "stage", "commit"))
     receipt["attempt"].append({"step": "create-repository", "ok": None})
-    created, _, status_code = _api(profile, "POST", lambda _: "/user/repos", {
+    created, _, status_code = _api("POST", lambda _: "/user/repos", {
         "name": repo.name, "private": True, "default_branch": "main", "auto_init": False,
     }, **api_auth)
     forge_id = created.get("id")
@@ -1010,7 +955,7 @@ def _new_tab(payload, profile, receipt):
     else:
         receipt["ci_reason"] = "woodpecker-homeserver-only"
 
-    _push(repo, "main", profile, owner, repo.name, account=account, source_ref=head, **api_auth)
+    _push(repo, "main", owner, repo.name, account=account, source_ref=head, **api_auth)
     receipt["attempt"].append({"step": "push", "ok": True})
     if retry_ci:
         ci = ensure_ci(tab_id, forge_id, redeliver_push=True)
@@ -1059,14 +1004,14 @@ def _propose(payload, profile, receipt):
     repo_api = _repo_api(namespace, repo_name)
     if not _reachable():
         raise Refusal("thyrsus-forge-unreachable")
-    metadata, _, _ = _api(profile, "GET", lambda _: repo_api)
+    metadata, _, _ = _api("GET", lambda _: repo_api)
     if metadata.get("empty") is True:
         raise Refusal("thyrsus-repo-empty")
     base = metadata.get("default_branch")
     if not isinstance(base, str) or not base:
         raise Refusal("thyrsus-base-branch-missing")
     try:
-        _api(profile, "GET", lambda _: repo_api + "/branches/" + quote(base, safe=""))
+        _api("GET", lambda _: repo_api + "/branches/" + quote(base, safe=""))
     except Refusal as error:
         if error.signal == "thyrsus-forge-refused" and error.details.get("http_status") == 404:
             raise Refusal("thyrsus-base-branch-missing", http_status=404) from None
@@ -1110,15 +1055,15 @@ def _propose(payload, profile, receipt):
         raise _git_failure(committed)
     receipt["attempt"].append({"step": "commit", "ok": True})
     # Local commits remain visible on failure. No remote rollback is invented.
-    _push(repo, branch, profile, namespace, repo_name, account=account)
+    _push(repo, branch, namespace, repo_name, account=account)
     receipt["attempt"].append({"step": "push", "ok": True})
-    pull, _, status_code = _api(profile, "POST", lambda _: repo_api + "/pulls", {
+    pull, _, status_code = _api("POST", lambda _: repo_api + "/pulls", {
         "head": branch, "base": base, "title": message.splitlines()[0], "body": message,
     })
     number = pull.get("number")
     if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
         raise Refusal("thyrsus-forge-refused", http_status=status_code)
-    confirmed, _, status_code = _api(profile, "GET", lambda _: repo_api + "/pulls/" + str(number))
+    confirmed, _, status_code = _api("GET", lambda _: repo_api + "/pulls/" + str(number))
     head = confirmed.get("head")
     if confirmed.get("state") != "open" or not isinstance(head, dict) or head.get("ref") != branch:
         raise Refusal("thyrsus-pr-unobserved", http_status=status_code)
@@ -1137,10 +1082,10 @@ def _admit(payload, profile, receipt):
     path = _repo_api(namespace, repo_name) + "/pulls/" + str(number)
     receipt["observed"] = {"worktree": True}
     receipt["mutation_performed"] = None
-    _api(profile, "POST", lambda _: path + "/merge", {"Do": "merge"})
+    _api("POST", lambda _: path + "/merge", {"Do": "merge"})
     receipt["mutation_performed"] = True
     receipt["attempt"].append({"step": "merge", "ok": True})
-    pull, _, status_code = _api(profile, "GET", lambda _: path)
+    pull, _, status_code = _api("GET", lambda _: path)
     merged_sha = pull.get("merge_commit_sha")
     if pull.get("merged") is not True or not isinstance(merged_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40,64}", merged_sha):
         raise Refusal("thyrsus-merge-unobserved", http_status=status_code)
@@ -1176,37 +1121,22 @@ def _set_token(token: bytearray | None, profile, receipt):
     receipt["attempt"].append({"step": "store-credential", "ok": True})
 
 
-def _primitive_request(verb, payload, original=None, *, for_refusal=False):
-    value = dict(original or {})
-    defaults = {
+def _refusal_request(verb):
+    value = {
         "schema": _envelope.SCHEMA,
         "intent_id": "thyrsus-" + uuid.uuid4().hex,
         "transition": "thyrsus/" + verb,
         "version": "1.0.0",
         "timestamp": now_iso(),
+        "payload": {},
     }
-    kernel = _envelope._envelope_kernel()
-    if not kernel:
-        # No requirements in primitive mode, but keep the legacy reply metadata.
-        for key, default in defaults.items():
-            value.setdefault(key, default)
-    complete = True
-    for key in kernel:
-        if key in value:
-            continue
-        if key not in defaults:
-            if not for_refusal:
-                raise Refusal(f"thyrsus-kernel-field-unknown:{key}")
-            complete = False
-            continue
-        value[key] = defaults[key]
-    value["payload"] = payload
-    return Request(value, complete, payload, json.dumps(value), value.get("intent_id"),
-                   value.get("transition"), value.get("version"), value.get("timestamp"))
+    complete = not set(_envelope._envelope_kernel()).difference(value)
+    return Request(value, complete, {}, json.dumps(value), value["intent_id"],
+                   value["transition"], value["version"], value["timestamp"])
 
 
 def _token_echo(request, token):
-    # Keep the old redaction of any value repeated in caller-owned metadata.
+    # Redact any value repeated in caller-owned metadata.
     # The placeholder is reply metadata only; the action sees only the bytearray.
     secrets = {token.decode("utf-8")} if token else set()
     value = _scrub(request.value, secrets)
@@ -1215,16 +1145,6 @@ def _token_echo(request, token):
     return replace(request, value=value, raw_envelope=json.dumps(value),
                    transition=value.get("transition"), secret_bytes={},
                    load_context=_scrub(request.load_context, secrets))
-
-
-def _reply(receipt, request, flat_token):
-    if request is None:
-        return receipt
-    reply = attach(receipt, request)
-    if request.envelope and request.secret_fields and flat_token:
-        # Keep the existing placeholder for the legacy flat sender.
-        reply["envelope"] = {"token": REDACTED, **reply["envelope"]}
-    return reply
 
 
 def _deed(verb, receipt, started):
@@ -1238,7 +1158,6 @@ def main_for(verb, arguments=None):
     started = time.monotonic()
     request = None
     token = None
-    flat_token = False
     receipt = {"ok": False, "first_missing_signal": None,
                "mutation_performed": False, "observed": None, "could-change": [], "attempt": []}
     if verb == "propose":
@@ -1251,8 +1170,7 @@ def main_for(verb, arguments=None):
         receipt.update(repo_url=None, path=None, next=[], ci_activated=False,
                        initial_build_triggered=False, ci_reason="woodpecker-not-attempted")
     try:
-        # Only carry a complete fallback. The input may supply names we cannot default.
-        fallback = _primitive_request(verb, {}, for_refusal=True)
+        fallback = _refusal_request(verb)
         if fallback.envelope:
             request = fallback
         profile = _configuration()
@@ -1280,26 +1198,12 @@ def main_for(verb, arguments=None):
                             raise Refusal(f"thyrsus-kernel-field-unknown:{key}") from None
                 raise
             token = incoming.secret_bytes.get("token")
+            if not incoming.envelope:
+                raise EnvelopeError("staff envelope required")
             payload = incoming.payload
-            if incoming.envelope:
-                request = incoming
-            else:
-                nested = incoming.value.get("payload")
-                if isinstance(nested, dict):
-                    if verb == "forge-token" and token is not None:
-                        # A legacy wrapped flat object did not use a top-level token.
-                        receipt["could-change"] = ["store-credential"]
-                        _set_token(None, profile, receipt)
-                    if verb != "forge-token":
-                        payload = {name: nested[name] for name in incoming.known_fields if name in nested}
-                request = replace(_primitive_request(verb, payload, incoming.value),
-                                  known_fields=incoming.known_fields, secret_fields=incoming.secret_fields,
-                                  gate_pin_present=incoming.gate_pin_present)
-            if verb == "forge-token":
-                request = _token_echo(request, token)
-                flat_token = not incoming.envelope and token is not None
+            request = _token_echo(incoming, token) if verb == "forge-token" else incoming
         if verb == "forge":
-            receipt.update(token_present=_token_present(profile), reachable=_reachable())
+            receipt.update(token_present=_token_present(), reachable=_reachable())
             receipt["observed"] = {key: receipt[key] for key in ("forge", "token_present", "reachable")}
         elif verb == "propose":
             receipt["could-change"] = ["branch", "stage", "commit", "push", "pull-request"]
@@ -1332,4 +1236,4 @@ def main_for(verb, arguments=None):
             except (OSError, ValueError):
                 receipt.update(ok=False, first_missing_signal="thyrsus-ledger-unavailable")
                 receipt["final"].update(ok=False, signal="thyrsus-ledger-unavailable")
-    return emit(_reply(receipt, request, flat_token))
+    return emit(attach(receipt, request) if request is not None else receipt)

@@ -63,7 +63,7 @@ def send(organ: str, verb: str, ok: bool, *, target: str = "", duration_ms: int 
             raise ValueError("invalid deed target")
         try:
             profile = json.loads(appliance_runtime_path("profile").read_text(encoding="utf-8"))
-            body_id = profile.get("body_id") or profile.get("bodyId") or profile.get("profile") or "unknown-body"
+            body_id = profile.get("body_id") or "unknown-body"
             world = profile.get("world") or "appliance"
             if not isinstance(body_id, str):
                 body_id = "unknown-body"

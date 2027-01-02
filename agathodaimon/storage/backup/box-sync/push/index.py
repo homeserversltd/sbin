@@ -15,7 +15,7 @@ import time
 from agathodaimon._deed import send
 from agathodaimon._envelope import attach, read_fields, wipe_bytes
 from agathodaimon._nidus.path import appliance_runtime_path, runtime_root
-from agathodaimon._nidus.ruyi import read_perspective, read_scratch_gateway
+from agathodaimon._nidus.ruyi import read_perspective
 from agathodaimon.lib.keyman_export.index import KeymanExportError, export_credential
 from agathodaimon._nidus.receipt_fields import nullable_signal
 
@@ -56,13 +56,10 @@ def _default_gateway():
 
 
 def _prove_home(root, config):
-    if root == Path("/"):
-        perspective = read_perspective(require_gateway=True)
-        seat = perspective["gateway_seat"] if perspective is not None else None
-    else:
-        seat = read_scratch_gateway(root / "etc/appliance/ruyi.json")
-    if seat is None:
+    perspective = read_perspective(require_gateway=True)
+    if perspective is None:
         raise ValueError("gateway identity missing")
+    seat = perspective["gateway_seat"]
     host = _default_gateway() if root == Path("/") else ipaddress.IPv4Address("127.0.0.1")
     mac = seat["mac"].encode("ascii")
     if not _tunnel.PAIR_MAC.fullmatch(mac):
@@ -236,10 +233,10 @@ def _run(dry_run):
 
 def main(argv=None):
     try:
-        request = read_fields("dryRun", max_input_bytes=65536)
-        source = request.value.get("payload") if request.envelope else None
-        dry_run = request.payload.get("dryRun", False)
-        if type(dry_run) is not bool or (source is not None and not isinstance(source, dict)):
+        request = read_fields("dry-run", max_input_bytes=65536)
+        source = request.value.get("payload")
+        dry_run = request.payload.get("dry-run", False)
+        if not request.envelope or type(dry_run) is not bool or (source is not None and not isinstance(source, dict)):
             raise ValueError("invalid request")
     except (ValueError, RecursionError):
         result = _result("refused", _UNAVAILABLE)

@@ -16,8 +16,8 @@ printf '%s\n' '{"schema":"caduceus.staff.v1","intent_id":"example-new-tab","tran
 For `cli.py thyrsus forge-token`, a trusted caller supplies the same envelope
 on stdin with transition `thyrsus/forge-token` and payload field `token`.
 On HomeSI, use a token from your HomeServer's Forgejo. The setter stores it
-under the `owner` login in Keyman, leaving the rollout file untouched. A missing
-or locked vault makes the setter refuse with `thyrsus-vault-locked`; Thyrsus
+under the `owner` login in Keyman. A missing or locked vault makes the setter
+refuse with `thyrsus-vault-locked`; Thyrsus
 never opens the vault. Keep the token out of command arguments and shell history.
 
 `propose` and `admit` take the namespace and repository name from the worktree's
@@ -53,10 +53,8 @@ This merges through Forgejo and reads its merged state back; read `ok`,
 `merged_sha` and `first_missing_signal`.
 
 The Forgejo token rests encrypted in Keyman at `/vault/.keys/forgejo_token.key`.
-Thyrsus uses a regular, nonempty vault entry first. When that entry is missing,
-empty, or not a regular file, it can read the rollout fallback `/etc/default/forgejo`
-(`FORGEJO_TOKEN` and optional `FORGEJO_USERNAME`, which defaults to `owner`). If
-no usable credential can be read, the operation refuses with `thyrsus-token-absent`.
+Thyrsus uses only that vault entry, which must be regular and nonempty. An
+absent credential refuses with `thyrsus-token-absent`.
 
 `cli.py thyrsus forge` reports `forge`, `token_present` and `reachable` without
 exporting a key or writing a deed log. Presence is not proof that a token can

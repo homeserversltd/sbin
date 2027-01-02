@@ -2,6 +2,7 @@
 """Reset the appliance admin PIN to its provisioned default."""
 import json
 import re
+import subprocess
 import sys
 
 from agathodaimon._envelope import EnvelopeError, attach, read
@@ -41,7 +42,7 @@ def _main(argv=None):
 
     try:
         value = invoke_library("reset-default-pin", {})
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         print("exousia reset refused", file=sys.stderr)
         _refuse("exousia-reset-refused")
         return 1
@@ -75,7 +76,7 @@ def _main(argv=None):
 def main(argv=None):
     try:
         return _main(argv)
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError, TypeError, RecursionError):
         _refuse("exousia-reset-refused")
         return 1
 
