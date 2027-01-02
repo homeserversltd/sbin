@@ -34,6 +34,11 @@ def normalize_filter(spec):
         if type(max_batch) is not int or max_batch < 1:
             raise ValueError("arguments-invalid")
         normalized["max_batch"] = max_batch
+    recheck_filter = spec.get("recheck_filter")
+    if recheck_filter is not None and type(recheck_filter) is not bool:
+        raise ValueError("arguments-invalid")
+    if recheck_filter:
+        normalized["recheck_filter"] = True
     return normalized
 
 
@@ -280,36 +285,48 @@ def run(path, counts, floor, override, dry_run, marks, gists, gist_every, filter
     oss = {**oss, "vector_store": {**store, "config": {**settings, "client": client}}}
     memory = Memory.from_config(oss)
     agent = config.get("agent_id")
-    max_batch = (filter_spec or {}).get("max_batch")
+    spec = filter_spec or {}
+    max_batch = spec.get("max_batch")
+    recheck_filter = spec.get("recheck_filter") and (spec.get("drop_patterns") or spec.get("drop_sources"))
     processed = 0
     last_processed = 0
     for rowid, ident, item in owned_add_rows(db, ceiling, client, memory.collection_name, user):
         if not item:
             continue
         meta = metadata(item)
-        if meta.get("kind") == "gist" or meta.get("nap_judged") is True or meta.get("nap_state") == "filtered":
+        if meta.get("kind") == "gist" or meta.get("nap_state") == "filtered":
+            continue
+        already_judged = meta.get("nap_judged") is True
+        if already_judged and not recheck_filter:
             continue
         first = db.execute("SELECT min(rowid) FROM history WHERE event='ADD' AND memory_id=?", (ident,)).fetchone()[0]
         if first != rowid:
             continue
+        rule = None
+        if already_judged:
+            # A clean judged row costs no action and must never reach similarity search.
+            rule = matching_filter_rule(item["memory"], meta, spec)
+            if rule is None:
+                continue
         if max_batch is not None and processed >= max_batch:
             break
         processed += 1
-        last_processed = rowid
-        if filter_spec:
-            rule = matching_filter_rule(item["memory"], meta, filter_spec)
-            if rule is not None:
-                excerpt = item["memory"][:160]
-                marks.append({"older_id": ident, "newer_id": ident, "older_text": excerpt, "newer_text": excerpt,
-                              "state": "filtered", "rule": rule, "score": 1.0})
-                if not dry_run:
-                    memory.update(
-                        ident,
-                        metadata={"nap_state": "filtered", "nap_filter_rule": rule, "nap_judged": True},
-                        expiration_date=(datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat(),
-                    )
-                counts["filtered"] += 1
-                continue
+        if not already_judged:
+            last_processed = rowid
+            if spec:
+                rule = matching_filter_rule(item["memory"], meta, spec)
+        if rule is not None:
+            excerpt = item["memory"][:160]
+            marks.append({"older_id": ident, "newer_id": ident, "older_text": excerpt, "newer_text": excerpt,
+                          "state": "filtered", "rule": rule, "score": 1.0})
+            if not dry_run:
+                memory.update(
+                    ident,
+                    metadata={"nap_state": "filtered", "nap_filter_rule": rule, "nap_judged": True},
+                    expiration_date=(datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat(),
+                )
+            counts["filtered"] += 1
+            continue
         candidates = []
         if item["memory"].strip():
             candidates = memory.search(item["memory"], filters={"user_id": user}, top_k=10).get("results", [])
