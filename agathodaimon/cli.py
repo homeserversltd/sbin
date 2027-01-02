@@ -1208,7 +1208,8 @@ def _administrative_pin_admits(
             try:
                 tty_fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
             except OSError:
-                if os.geteuid() == 0 and _crossing_peer.get() is None:
+                if (os.geteuid() == 0 and _crossing_peer.get() is None
+                        and not os.environ.get("SUDO_USER")):
                     return True
             else:
                 os.close(tty_fd)
