@@ -33,7 +33,7 @@ from agathodaimon._nidus.receipt_fields import nullable_signal
 
 GIB = 1024 ** 3
 LOCAL_AI_SCHEMA = "appliance.local_ai.v1"
-DEFAULT_CTX = {"brain": 24576, "embed": 4096, "ear": 4608, "rerank": 8192, "eye": 4096, "mouth": 4096}
+DEFAULT_CTX = {"brain": 65536, "embed": 4096, "ear": 4608, "rerank": 8192, "eye": 4096, "mouth": 4096}
 DEFAULT_PORT = {"brain": 8100, "embed": 8101, "ear": 8090, "rerank": 8103, "eye": 8104, "mouth": 8105}
 FORMULA = ("blocks(model) = ceil((file_bytes + kv_bytes(ctx)) / GiB); GiB = 1073741824; "
            "file_bytes includes paired mmproj; "
