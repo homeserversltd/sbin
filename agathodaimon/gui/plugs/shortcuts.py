@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from agathodaimon.lib.sway_bindings import (
-    human_keys, hypr_lua_bindings, key_parts, last_key, sway_bindings,
+    human_keys, key_parts, last_key, sway_bindings,
 )
 
 from ._common import _DOOR_LIST, _background, _page, _group, _settings_request, _receipt_ok
@@ -78,12 +78,6 @@ def _local_bindings(message):
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
     sway_socket = os.environ.get("SWAYSOCK")
     sway = "sway" in desktop or bool(sway_socket and Path(sway_socket).is_socket())
-    lua = config / "hypr" / "hyprland.lua"
-    if not sway and ("hyprland" in desktop or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
-                     or lua.is_file()):
-        bindings = hypr_lua_bindings(lua)
-        return bindings, ("Shortcuts are read-only here and can be changed on Sway machines." if bindings else
-                          "No Hyprland shortcuts could be read; shortcuts can be changed on Sway machines.")
     if message:
         sway_dir = config / "sway"
         paths = [sway_dir / "config", *sorted((sway_dir / "conf.d").glob("*.conf"))]

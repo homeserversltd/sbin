@@ -162,8 +162,6 @@ def read_energy() -> dict[str, Any]:
     else:
         readonly["screen_off_seconds"] = _shared.SWAY_SESSION_UNAVAILABLE
         readonly["sleep_seconds"] = _shared.SWAY_SESSION_UNAVAILABLE
-        if backends._owner_processes("hypridle"):
-            screen_off = _hardware.hypridle_screen_off(_shared.home())
     power_key = _logind_action("HandlePowerKey")
     values: dict[str, Any] = {"screen_off_seconds": screen_off, "sleep_seconds": sleep_sec,
                               "power_button_action": power_key if power_key in _POWER_BUTTON_ACTIONS else None}

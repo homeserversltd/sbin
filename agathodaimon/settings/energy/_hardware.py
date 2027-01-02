@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import shlex
 from pathlib import Path
 
 
@@ -64,36 +63,3 @@ def write_charge_limit(path: Path, enabled: bool) -> None:
         raise ValueError("charge-limit-write-failed") from error
     if charge_limit(path) is not enabled:
         raise ValueError("charge-limit-readback-mismatch")
-
-
-def _is_dpms_off(command: str) -> bool:
-    try:
-        words = shlex.split(command, comments=True)
-    except ValueError:
-        return False
-    if len(words) < 3 or Path(words[0]).name != "hyprctl" or words[1] != "dispatch":
-        return False
-    return words[2:] == ["dpms", "off"] or (len(words) == 3 and re.fullmatch(
-        r'''hl\.dsp\.dpms\(\s*\{\s*action\s*=\s*(["'])disable\1\s*\}\s*\)''', words[2]) is not None)
-
-
-def hypridle_screen_off(home: Path) -> int | None:
-    """Read configured display blanking only; do not run a listener command."""
-    timers = []
-    listener: dict[str, str] | None = None
-    for line in (_text(home / ".config/hypr/hypridle.conf") or "").splitlines():
-        stripped = line.split("#", 1)[0].strip()
-        if re.fullmatch(r"listener\s*\{", stripped):
-            listener = {}
-        elif listener is not None:
-            if stripped == "}":
-                timeout = listener.get("timeout", "")
-                if _is_dpms_off(listener.get("on-timeout", "")) and re.fullmatch(r"[0-9]{1,10}", timeout):
-                    timers.append(int(timeout))
-                listener = None
-            else:
-                key, separator, value = line.partition("=")
-                key = key.strip()
-                if separator and key in {"timeout", "on-timeout"}:
-                    listener[key] = (value if key == "on-timeout" else value.split("#", 1)[0]).strip()
-    return min(timers) if timers else None

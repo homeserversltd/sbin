@@ -17,10 +17,9 @@ from typing import Any, Callable, Mapping, Sequence
 
 from agathodaimon._nidus.lock import acquire_fd, release_fd
 
-from agathodaimon.face._capture_env import _screenshot_owner_environment
 from agathodaimon.face._session import (
     FaceError, _carry_presentation_environment, _is_live_owned_socket, _owner, _owner_systemctl,
-    _owner_utility, _require_string, _root_process_run, _runtime_dir, _socket_path, owner_run,
+    _owner_utility, _require_string, _root_process_run, _runtime_dir, owner_run,
     owner_session_environment, owner_spawn,
 )
 from agathodaimon.face._sway import (
@@ -306,23 +305,6 @@ def _component_chooser_sway_window(
     return False
 
 
-def _component_chooser_hypr_window(
-    pid: int, utility: str, environment: Mapping[str, str], *, standalone: bool, timeout: float,
-) -> bool:
-    result = owner_run([utility, "-j", "clients"], environment, timeout=timeout)
-    if result.returncode != 0:
-        raise FaceError(_COMPONENT_CHOOSER_OBSERVER_UNAVAILABLE)
-    windows = json.loads(result.stdout)
-    if not isinstance(windows, list):
-        raise FaceError(_COMPONENT_CHOOSER_OBSERVER_UNAVAILABLE)
-    return any(
-        isinstance(window, dict) and window.get("pid") == pid and window.get("mapped") is True
-        and window.get("hidden") is not True
-        and (window.get("class") == _COMPONENT_CHOOSER if standalone else bool(window.get("class")))
-        for window in windows
-    )
-
-
 def _component_chooser_window_reader(
     environment: Mapping[str, str], *, standalone: bool,
 ) -> Callable[[int, float], bool] | None:
@@ -330,23 +312,7 @@ def _component_chooser_window_reader(
         return lambda pid, timeout: _component_chooser_sway_window(
             pid, environment, standalone=standalone, timeout=timeout,
         )
-    utility = _owner_utility("hyprctl")
-    if utility is None:
-        return None
-    # Reuse the window-screenshot resolver's owner and live Hyprland socket checks.
-    try:
-        session, _, _, runtime = _screenshot_owner_environment(window=True)
-    except FaceError:
-        return None
-    signature = session.get("HYPRLAND_INSTANCE_SIGNATURE")
-    if not signature or _socket_path(session["WAYLAND_DISPLAY"], runtime) != _socket_path(
-        environment["WAYLAND_DISPLAY"], runtime,
-    ):
-        return None
-    observer = {**environment, "HYPRLAND_INSTANCE_SIGNATURE": signature}
-    return lambda pid, timeout: _component_chooser_hypr_window(
-        pid, utility, observer, standalone=standalone, timeout=timeout,
-    )
+    return None
 
 
 def _component_chooser_kill_scope_cgroup() -> None:

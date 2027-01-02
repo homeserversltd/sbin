@@ -1,7 +1,6 @@
 """Screenshot capture, geometry, and editor process lifecycle."""
 from __future__ import annotations
 
-import json
 import os
 import pwd
 import re
@@ -311,25 +310,6 @@ def _screenshot_sway_geometry(environment: Mapping[str, str]) -> str:
     return _screenshot_geometry_from_rect(focused[0].get("rect"), "face-screenshot-sway-focused-rect-invalid")
 
 
-def _screenshot_hypr_geometry(environment: Mapping[str, str], hyprctl: str) -> str:
-    result = owner_run([hyprctl, "activewindow", "-j"], environment)
-    if result.returncode != 0:
-        raise FaceError("face-screenshot-hyprland-activewindow-failed")
-    try:
-        active = json.loads(result.stdout)
-    except (TypeError, json.JSONDecodeError, RecursionError):
-        raise FaceError("face-screenshot-hyprland-activewindow-invalid")
-    if not isinstance(active, Mapping):
-        raise FaceError("face-screenshot-hyprland-activewindow-invalid")
-    at, size = active.get("at"), active.get("size")
-    if (
-        not isinstance(at, list) or len(at) != 2 or not isinstance(size, list) or len(size) != 2
-        or any(type(value) is not int for value in (*at, *size)) or size[0] <= 0 or size[1] <= 0
-    ):
-        raise FaceError("face-screenshot-hyprland-activewindow-rect-invalid")
-    return f"{at[0]},{at[1]} {size[0]}x{size[1]}"
-
-
 def _screenshot_stop_process_group(process: subprocess.Popen[str]) -> None:
     process_group = process.pid
     try:
@@ -452,13 +432,7 @@ def screenshot(payload: dict[str, Any]) -> Mapping[str, Any]:
                     "detached": False, "socket_source": socket_source,
                 }
         elif mode == "window":
-            if environment.get("SWAYSOCK"):
-                geometry = _screenshot_sway_geometry(environment)
-            else:
-                hyprctl = _screenshot_utility("hyprctl", owner_path)
-                if hyprctl is None:
-                    raise FaceError("face-screenshot-hyprctl-unavailable")
-                geometry = _screenshot_hypr_geometry(environment, hyprctl)
+            geometry = _screenshot_sway_geometry(environment)
 
         satty = _screenshot_utility("satty", owner_path)
         if satty is not None and not _screenshot_satty_starts(satty, environment):

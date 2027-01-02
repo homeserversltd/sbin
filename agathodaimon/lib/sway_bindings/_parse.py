@@ -1,7 +1,6 @@
 """Read literal desktop shortcuts without evaluating the configuration."""
 from __future__ import annotations
 
-import json
 import os
 import re
 from pathlib import Path
@@ -58,18 +57,6 @@ def _read(path: str) -> str:
         return Path(os.path.expanduser(path)).read_text(encoding="utf-8", errors="replace")
     except (OSError, ValueError):
         return ""
-
-
-def hypr_lua_lines(path: Path) -> list[str]:
-    # Strip Lua comments, not comment-like text inside quoted strings.
-    tokens = r'''--\[(=*)\[.*?\]\1\]|--[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*' '''.strip()
-    try:
-        source = path.read_text(encoding="utf-8")
-    except OSError:
-        source = ""
-    text = re.sub(tokens, lambda match: (" " + "\n" * match[0].count("\n")) if match[0].startswith("--") else match[0],
-                  source, flags=re.DOTALL)
-    return text.splitlines()
 
 
 def logical_lines(text: str):
@@ -200,98 +187,3 @@ def sway_bindings(paths: list[Path], *, detailed: bool = False):
                     command_text = f"mode {modes[-1]} · {command_text}"
                 bindings.append((keys, bind_name, command_text))
     return bindings
-
-
-_HYPR_COMMAND_NAMES = {
-    "dolphin": "Open files", "kitty": "Open terminal", "uwsm app -- kitty": "Open terminal",
-    "fuzzel --show drun": "Open app launcher", "kate": "Open text editor",
-    "killactive": "Close window", "window.close": "Close window",
-    "fullscreen": "Full screen on or off", "window.fullscreen": "Full screen on or off",
-    "resizewindow": "Resize window with the mouse", "window.drag": "Move window with the mouse",
-}
-
-
-def _hypr_action_name(keys: str, dispatcher: str, args: str) -> str:
-    key = last_key(keys)
-    if key.lower().startswith("xf86"):
-        return _key_name(key)
-    if dispatcher == "exec":
-        if "/api/v1/face/bar" in args:
-            return "Show or hide the bar"
-        if "/api/v1/face/screenshot" in args:
-            mode = re.search(r'"mode"\s*:\s*"(\w+)"', args)
-            return {"area": "Screenshot of an area", "full": "Screenshot of the full screen",
-                    "window": "Screenshot of the focused window"}.get(mode[1] if mode else "", "Take a screenshot")
-        if args.endswith("alt-tab.sh forward"):
-            return "Next window"
-        if args.endswith("alt-tab.sh backward"):
-            return "Previous window"
-        if args.endswith("/asr-ptt"):
-            return "Push to talk"
-        return _HYPR_COMMAND_NAMES.get(args, "")
-    if dispatcher in {"workspace", "movetoworkspace", "focus", "window.move"}:
-        workspace = re.search(r'\bworkspace\s*=\s*"?([\w+-]+)', args)
-        target = workspace[1] if workspace else args if dispatcher in {"workspace", "movetoworkspace"} else ""
-        if target:
-            moving = dispatcher in {"movetoworkspace", "window.move"}
-            if target in {"e-1", "e+1"}:
-                direction = "next" if target == "e+1" else "previous"
-                return f"Move window to {direction} workspace" if moving else f"{direction.title()} workspace"
-            return f"Move window to workspace {target}" if moving else f"Workspace {target}"
-    if dispatcher in {"movefocus", "movewindow", "focus", "window.move"}:
-        direction = re.search(r'\bdirection\s*=\s*"(\w+)"', args)
-        direction = direction[1] if direction else {"u": "up", "d": "down", "l": "left", "r": "right"}.get(args, "")
-        if direction:
-            verb = "Focus" if dispatcher in {"focus", "movefocus"} else "Move"
-            return f"{verb} window {direction}"
-        if dispatcher == "movewindow" and key.startswith("mouse:"):
-            return "Move window with the mouse"
-    if dispatcher in {"window.resize", "resizeactive"}:
-        delta = re.findall(r"-?\d+", args)
-        if len(delta) == 2 and all(len(d) < 10 for d in delta):
-            x, y = map(int, delta)
-            size = "narrower" if x < 0 else "wider" if x > 0 else "shorter" if y < 0 else "taller"
-            return f"Make window {size}"
-        if not args and key.startswith("mouse:"):
-            return "Resize window with the mouse"
-    return _HYPR_COMMAND_NAMES.get(dispatcher, "")
-
-
-def _hypr_row(keys: str, dispatcher: str, args: str, command: str):
-    return {"keys": keys, "name": _hypr_action_name(keys, dispatcher, args), "command": command}
-
-
-_LUA_STRING = r'"(?:[^"\\]|\\.)*"'
-_LUA_BIND = re.compile(rf'\s*hl\.bind\s*\(\s*({_LUA_STRING})\s*,\s*hl\.dsp\.([\w.]+)'
-                       rf'\s*\(((?:{_LUA_STRING}|[^"()])*)\)\s*(?:,\s*\{{[^}}]*\}}\s*)?\)\s*;?\s*')
-
-
-def hypr_lua_bindings(path: Path):
-    """Read literal binds in the shipped Lua root; never evaluate the config."""
-    strings = {}
-    rows = []
-    for line in hypr_lua_lines(path):
-        try:
-            var = re.fullmatch(rf'\s*local\s+(\w+)\s*=\s*({_LUA_STRING})\s*;?\s*', line)
-            if var:
-                strings[var[1]] = json.loads(var[2])
-                continue
-            unbind = re.fullmatch(rf'\s*hl\.unbind\s*\(\s*({_LUA_STRING})\s*\)\s*;?\s*', line)
-            if unbind:
-                key = json.loads(unbind[1])
-                rows = [row for row in rows if row["keys"] != key]
-                continue
-            bind = _LUA_BIND.fullmatch(line)
-            if not bind:
-                continue
-            keys, dispatcher, args = json.loads(bind[1]), bind[2], bind[3].strip()
-            command = f"hl.dsp.{dispatcher}({args})"
-            if dispatcher == "exec_cmd":
-                literal = re.fullmatch(rf'(?:(\w+)\s*\.\.\s*)?({_LUA_STRING})', args)
-                if literal and (literal[1] is None or literal[1] in strings):
-                    args = strings.get(literal[1], "") + json.loads(literal[2])
-                    dispatcher, command = "exec", "exec " + args
-            rows.append(_hypr_row(keys, dispatcher, args, command))
-        except json.JSONDecodeError:
-            continue
-    return rows

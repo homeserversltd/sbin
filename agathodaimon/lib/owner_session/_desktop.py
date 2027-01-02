@@ -10,7 +10,7 @@ from agathodaimon._nidus.privilege import account_switch_prefix
 from ._session import DEFAULT_OWNER_HOME, OWNER_USER
 
 OWNER_HOME = Path(DEFAULT_OWNER_HOME)
-OWNER_SESSION_TOOLS = {"pactl", "wpctl", "pw-dump", "hyprctl", "dunstctl", "xdg-settings", "gsettings", "pw-play", "paplay"}
+OWNER_SESSION_TOOLS = {"pactl", "wpctl", "pw-dump", "dunstctl", "xdg-settings", "gsettings", "pw-play", "paplay"}
 
 
 def desktop_tool_command(argv: Sequence[str]) -> tuple[list[str], dict[str, str] | None]:

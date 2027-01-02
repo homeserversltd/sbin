@@ -15,8 +15,8 @@ from agathodaimon.face._session import (
 )
 
 
-def _screenshot_process_environments(account: pwd.struct_passwd) -> list[tuple[str, str, dict[str, str]]]:
-    found: list[tuple[str, str, dict[str, str]]] = []
+def _screenshot_process_environments(account: pwd.struct_passwd) -> list[tuple[str, dict[str, str]]]:
+    found: list[tuple[str, dict[str, str]]] = []
     try:
         entries = list(Path("/proc").iterdir())
     except OSError:
@@ -30,10 +30,7 @@ def _screenshot_process_environments(account: pwd.struct_passwd) -> list[tuple[s
             comm = (entry / "comm").read_text(encoding="utf-8").strip().lower()
             command = (entry / "cmdline").read_bytes().split(b"\x00", 1)[0].decode("utf-8", "replace")
             name = Path(command).name.lower()
-            compositor = "sway" if comm == "sway" or name == "sway" else (
-                "hyprland" if comm == "hyprland" or name == "hyprland" else None
-            )
-            if compositor is None:
+            if comm != "sway" and name != "sway":
                 continue
             raw = (entry / "environ").read_bytes()
         except OSError:
@@ -47,7 +44,7 @@ def _screenshot_process_environments(account: pwd.struct_passwd) -> list[tuple[s
                 values[key.decode("ascii")] = value.decode("utf-8")
             except UnicodeError:
                 continue
-        found.append((entry.name, compositor, values))
+        found.append((entry.name, values))
     return found
 
 
@@ -66,7 +63,7 @@ def _screenshot_systemd_environment(
         return {}
     values: dict[str, str] = {}
     allowed = {
-        "PATH", "SWAYSOCK", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE",
+        "PATH", "SWAYSOCK", "WAYLAND_DISPLAY",
         "DBUS_SESSION_BUS_ADDRESS",
     }
     for line in result.stdout.splitlines():
@@ -163,7 +160,7 @@ def _screenshot_owner_environment(
 
     wayland_observations = [
         (f"proc:{pid}", values["WAYLAND_DISPLAY"])
-        for pid, _compositor, values in process_environments
+        for pid, values in process_environments
         if values.get("WAYLAND_DISPLAY")
         and _screenshot_runtime_socket(values["WAYLAND_DISPLAY"], "WAYLAND_DISPLAY", account, runtime)
     ]
@@ -183,19 +180,15 @@ def _screenshot_owner_environment(
 
     session_records = [
         record for record in process_environments
-        if record[2].get("WAYLAND_DISPLAY") == wayland[0]
+        if record[1].get("WAYLAND_DISPLAY") == wayland[0]
     ]
     path_observations = [
         (f"proc:{pid}", values["PATH"])
-        for pid, _compositor, values in session_records if values.get("PATH")
+        for pid, values in session_records if values.get("PATH")
     ]
-    owner_path_value = None
-    if any(record[1] == "sway" for record in session_records):
-        owner_path_value = _screenshot_unique_value(path_observations, "OWNER_PATH", source="proc")
+    owner_path_value = _screenshot_unique_value(path_observations, "OWNER_PATH", source="proc")
     if owner_path_value is None and systemd_environment.get("PATH"):
         owner_path_value = (systemd_environment["PATH"], "systemd-user")
-    if owner_path_value is None:
-        owner_path_value = _screenshot_unique_value(path_observations, "OWNER_PATH", source="proc")
     if owner_path_value is None:
         raise FaceError("face-screenshot-owner-path-unavailable")
     owner_path, path_source = owner_path_value
@@ -213,9 +206,8 @@ def _screenshot_owner_environment(
     }
     source_parts = [f"wayland:{wayland[1]}", f"path:{path_source}"]
 
-    compositor_records = [record for record in session_records if record[1] in {"sway", "hyprland"}]
     bus_observations: list[tuple[str, str]] = []
-    for pid, _compositor, values in compositor_records:
+    for pid, values in session_records:
         address = values.get("DBUS_SESSION_BUS_ADDRESS", "")
         path = _screenshot_bus_path(address) if address else None
         if path and _screenshot_external_socket(path, account, runtime):
@@ -233,8 +225,8 @@ def _screenshot_owner_environment(
     if window:
         sway_observations = [
             (f"proc:{pid}", values["SWAYSOCK"])
-            for pid, compositor, values in process_environments
-            if compositor == "sway" and values.get("SWAYSOCK")
+            for pid, values in process_environments
+            if values.get("SWAYSOCK")
             and _screenshot_runtime_socket(values["SWAYSOCK"], "SWAYSOCK", account, runtime)
         ]
         sway = _screenshot_unique_value(sway_observations, "SWAYSOCK", source="proc")
@@ -248,55 +240,11 @@ def _screenshot_owner_environment(
                 raise FaceError("face-screenshot-sway-socket-ambiguous")
             if candidates:
                 sway = (str(candidates[0]), "runtime-unique")
-        if sway is not None:
-            path = _screenshot_runtime_socket(sway[0], "SWAYSOCK", account, runtime)
-            environment["SWAYSOCK"] = str(path) if path is not None else sway[0]
-            source_parts.append(f"sway:{sway[1]}")
-
-        hypr_processes = [record for record in process_environments if record[1] == "hyprland"]
-        hypr_observations = [
-            (f"proc:{pid}", values["HYPRLAND_INSTANCE_SIGNATURE"])
-            for pid, _compositor, values in hypr_processes
-            if values.get("HYPRLAND_INSTANCE_SIGNATURE")
-        ]
-        hypr = _screenshot_unique_value(hypr_observations, "HYPRLAND_INSTANCE_SIGNATURE", source="proc")
-        manager_signature = systemd_environment.get("HYPRLAND_INSTANCE_SIGNATURE")
-        if hypr is not None and manager_signature and manager_signature != hypr[0]:
-            raise FaceError("face-screenshot-hyprland-instance-signature-ambiguous")
-        if hypr is None and systemd_environment.get("HYPRLAND_INSTANCE_SIGNATURE"):
-            hypr = (systemd_environment["HYPRLAND_INSTANCE_SIGNATURE"], "systemd-user")
-        if hypr is not None:
-            signature, signature_source = hypr
-            if (
-                len(signature) > 256 or signature in {".", ".."}
-                or "/" in signature or "\\" in signature or "\x00" in signature
-            ):
-                raise FaceError("face-screenshot-hyprland-signature-invalid")
-            hypr_root = runtime / "hypr"
-            hypr_directory = hypr_root / signature
-            try:
-                root_metadata = os.lstat(hypr_root)
-                directory_metadata = os.lstat(hypr_directory)
-            except OSError:
-                raise FaceError("face-screenshot-hyprland-signature-unavailable")
-            if (
-                stat.S_ISLNK(root_metadata.st_mode) or not stat.S_ISDIR(root_metadata.st_mode)
-                or root_metadata.st_uid != account.pw_uid
-                or stat.S_ISLNK(directory_metadata.st_mode) or not stat.S_ISDIR(directory_metadata.st_mode)
-                or directory_metadata.st_uid != account.pw_uid
-            ):
-                raise FaceError("face-screenshot-hyprland-signature-unsafe")
-            control_socket = hypr_directory / ".socket.sock"
-            if not _is_live_owned_socket(control_socket, account, runtime):
-                raise FaceError("face-screenshot-hyprland-signature-unavailable")
-            environment["HYPRLAND_INSTANCE_SIGNATURE"] = signature
-            source_parts.append(f"hyprland:{signature_source}")
-        elif hypr_processes:
-            raise FaceError("face-screenshot-hyprland-signature-unavailable")
-        if sway is None and hypr is None:
+        if sway is None:
             raise FaceError("face-screenshot-window-compositor-unavailable")
-        if sway is not None and hypr is not None:
-            raise FaceError("face-screenshot-window-compositor-ambiguous")
+        path = _screenshot_runtime_socket(sway[0], "SWAYSOCK", account, runtime)
+        environment["SWAYSOCK"] = str(path) if path is not None else sway[0]
+        source_parts.append(f"sway:{sway[1]}")
 
     return environment, ";".join(source_parts), account, runtime
 

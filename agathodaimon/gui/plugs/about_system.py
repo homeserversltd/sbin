@@ -21,8 +21,6 @@ _GROUPS = (
 def _wm() -> str:
     if os.environ.get("SWAYSOCK"):
         return "Sway"
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        return "Hyprland"
     return os.environ.get("XDG_CURRENT_DESKTOP", "")
 
 

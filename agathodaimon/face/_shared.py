@@ -30,7 +30,7 @@ from agathodaimon._nidus.receipt import emit
 # Keep the legacy namespace, including private helpers used by callers.
 from agathodaimon.face._applications import (
     _COMPONENT_CHOOSER, _COMPONENT_CHOOSER_OBSERVER_UNAVAILABLE, _COMPONENT_CHOOSER_SCOPE,
-    _component_chooser_accessibility_bus, _component_chooser_argv, _component_chooser_hypr_window,
+    _component_chooser_accessibility_bus, _component_chooser_argv,
     _component_chooser_kill_scope_cgroup, _component_chooser_launch, _component_chooser_pid,
     _component_chooser_scope_active, _component_chooser_scope_state, _component_chooser_stop,
     _component_chooser_sway_window, _component_chooser_window_reader, _lock_state, _pgrep,
@@ -39,7 +39,7 @@ from agathodaimon.face._applications import (
 from agathodaimon.face._capture import (
     _SCREENSHOT_CAPTURE_NAME, _SCREENSHOT_CREATE_CAPTURE, _SCREENSHOT_SATTY_WAITER,
     _SCREENSHOT_SWAPPY_WAITER, _SCREENSHOT_TRUNCATE_CAPTURE, _screenshot_area_geometry,
-    _screenshot_capture_bytes, _screenshot_geometry_from_rect, _screenshot_hypr_geometry,
+    _screenshot_capture_bytes, _screenshot_geometry_from_rect,
     _screenshot_owner_run_bytes, _screenshot_prepare_capture, _screenshot_satty_starts,
     _screenshot_spawn_with_fd, _screenshot_stop_process_group, _screenshot_sway_geometry,
     screenshot,

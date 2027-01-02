@@ -124,9 +124,7 @@ def _proc_sway_environments_observed(uid: int) -> tuple[list[tuple[str, dict[str
                 continue
             comm = (entry / "comm").read_text(encoding="utf-8").strip()
             command = (entry / "cmdline").read_bytes().split(b"\x00", 1)[0].decode("utf-8", "replace")
-            # These compositors all publish the owner's Wayland/session keys.
-            compositors = {"sway", "hyprland", "kwin_wayland"}
-            if comm.lower() not in compositors and Path(command).name.lower() not in compositors:
+            if comm.lower() != "sway" and Path(command).name.lower() != "sway":
                 continue
             raw = (entry / "environ").read_bytes()
         except OSError:
