@@ -23,7 +23,8 @@ class SettingsControls:
         self.absent_reasons[field] = spec.get("absent", "Can't be changed from Settings yet")
         kind = spec.get("kind", "entry")
         title = spec["title"]
-        if spec.get("underline_title"):
+        underline_title = bool(spec.get("underline_title"))
+        if underline_title:
             title = "<u>" + self.GLib.markup_escape_text(title) + "</u>"
         signal = spec.get("signal", "")
         row, event_source, changed_signal = self.make_control(field, kind, title, spec)
@@ -48,8 +49,10 @@ class SettingsControls:
         status_row._settings_status_line = True
         status_row.set_visible(False)
         self.status_rows[field] = status_row
-        unavailable = self.Adw.ActionRow(title=title, subtitle=self.absent_reasons[field],
-                                    focusable=False, activatable=False, selectable=False)
+        unavailable = self.Adw.ActionRow(use_markup=underline_title,
+                                         focusable=False, activatable=False, selectable=False)
+        unavailable.set_title(title)
+        unavailable.set_subtitle(self.absent_reasons[field])
         self.add_info(unavailable, spec.get("info"))
         if field in self.help_fields:
             self.set_labels_sensitive(unavailable, False)
@@ -121,7 +124,9 @@ class SettingsControls:
             self.setters[field] = set_slider
             changed_signal = "value-changed"
         elif kind == "program":
-            row, changed_signal = self.make_program_control(field, title)
+            # Program subtitles intentionally use markup for refusal signals.
+            title_markup = title if spec.get("underline_title") else self.GLib.markup_escape_text(title)
+            row, changed_signal = self.make_program_control(field, title_markup)
         elif kind == "combo":
             row, changed_signal = self.make_combo_control(field, title, spec)
         else:
@@ -133,8 +138,8 @@ class SettingsControls:
         return row, event_source, changed_signal
 
     def make_program_control(self, field, title):
-        row = self.Adw.ComboRow(title=title, model=self.Gtk.StringList.new(["More programs…"]))
-        row.set_use_markup(True)
+        row = self.Adw.ComboRow(use_markup=True, title=title,
+                                model=self.Gtk.StringList.new(["More programs…"]))
         data = self.programs[field] = {"row": row, "values": [self.more], "icons": [None], "offered": [], "details": {}}
         undo = self.Gtk.Button.new_from_icon_name("edit-undo-symbolic")
         undo.add_css_class("flat")

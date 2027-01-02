@@ -96,7 +96,10 @@ def resolve_icon_name(display: Any, icon_name: str) -> str:
 
 
 def _row(Adw: Any, title: str, subtitle: str = "") -> Any:
-    return Adw.ActionRow(title=title, subtitle=subtitle)
+    row = Adw.ActionRow(use_markup=False)
+    row.set_title(title)
+    row.set_subtitle(subtitle)
+    return row
 
 
 def _missing(Adw: Any, group: Any) -> None:
@@ -108,14 +111,16 @@ def _page(Adw: Any, plug: dict[str, Any]) -> Any:
 
 
 def _group(Adw: Any, page: Any, title: str) -> Any:
-    group = Adw.PreferencesGroup(title=title)
+    from gi.repository import GLib
+
+    group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title, -1))
     page.add(group)
     return group
 
 
 def _disabled(Gtk: Any, Adw: Any, group: Any, title: str) -> None:
     """Retain the read-only plug fallback for panes without an admitted door."""
-    row = Adw.ActionRow(title=title, subtitle="Settings are not available yet")
+    row = _row(Adw, title, "Settings are not available yet")
     control = Gtk.Entry()
     control.set_editable(False)
     control.set_sensitive(False)

@@ -16,17 +16,17 @@ _SPINE = frozenset("""
 sway swaybg swayidle waybar dunst wofi fuzzel sddm sddm-theme-maldives
 xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
 xdg-desktop-portal-kde xdg-user-dirs desktop-file-utils appstream apt-config-icons
-pipewire wireplumber pipewire-pulse pipewire-alsa rtkit alsa-utils bluez blueman
+pipewire wireplumber pipewire-pulse pipewire-alsa rtkit alsa-utils pulseaudio-utils bluez blueman
 network-manager network-manager-gnome gir1.2-gtk-4.0 gir1.2-adw-1 libgtk-4-1
 libadwaita-1-0 libgtk-3-bin libglib2.0-bin libnotify-bin python3-gi breeze
 breeze-icon-theme breeze-cursor-theme breeze-gtk-theme kde-style-breeze
 plasma-integration qt6-wayland kwallet6 polkit-kde-agent-1 power-profiles-daemon
 openssh-server openssl ca-certificates curl git sudo python3 python3-apt apt
-apt-utils dpkg systemd systemd-sysv systemd-timesyncd udev dbus dbus-bin
+apt-utils dpkg eatmydata systemd systemd-sysv systemd-timesyncd systemd-resolved udev dbus dbus-bin
 dbus-user-session xwayland xfsprogs rsync util-linux procps wayvnc wl-clipboard
 wtype autotiling playerctl libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 libva2
 libva-drm2 intel-media-va-driver-non-free grub-efi-amd64 grub-pc grub2-common
-initramfs-tools locales zsh bash
+initramfs-tools locales zsh bash zoxide
 """.split())
 _HOMESI = frozenset("""
 nginx nftables avahi-daemon wsdd2 smartmontools python3-yaml fontconfig

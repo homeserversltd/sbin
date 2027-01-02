@@ -46,7 +46,11 @@ def _request(path, payload):
 
 
 def _final_receipt(reply):
-    return reply.get("final_receipt", reply.get("final"))
+    receipt = reply.get("final_receipt")
+    if isinstance(receipt, dict) and "posture" in receipt:
+        return receipt
+    final = reply.get("final")
+    return final if isinstance(final, dict) else None
 
 
 def build_widget():
@@ -240,7 +244,7 @@ def build_widget():
             copy_timer = GLib.timeout_add(2000, restore)
 
     def show_tailscale(reply):
-        final = _final_receipt(reply)
+        final = reply.get("final_receipt", reply.get("final"))
         state = final.get("status") if isinstance(final, dict) else None
         if not isinstance(state, str) or state not in _CONNECTIONS:
             return False

@@ -8,6 +8,7 @@ import signal
 import stat
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, cast, NoReturn, Sequence
@@ -19,6 +20,8 @@ from agathodaimon._nidus.unit import systemctl as nidus_systemctl
 
 MAX_INPUT = 65536
 SYSTEMCTL = "/usr/bin/systemctl"
+_DRIVE_LOCK_WAIT = 15.0
+_DRIVE_LOCK_RETRY = 0.1
 
 _SAFE_STEP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 
@@ -129,10 +132,17 @@ def drive_guard():
                 acquire_fd(fd, shared=True, blocking=False)
             except LockUnavailable:
                 raise Refusal("sync-hold-refused-running", "sync-lock") from None
-            try:
-                acquire_range_fd(fd, length=1, blocking=False)
-            except BlockingIOError:
-                raise Refusal("agathodaimon-nas-drive-operation-running", "sync-lock") from None
+            deadline = time.monotonic() + _DRIVE_LOCK_WAIT
+            while time.monotonic() < deadline:
+                try:
+                    acquire_range_fd(fd, length=1, blocking=False)
+                    break
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        time.sleep(min(_DRIVE_LOCK_RETRY, remaining))
+            else:
+                raise Refusal("agathodaimon-nas-drive-operation-running", "sync-lock")
         except (OSError, Refusal) as error:
             if fd is not None:
                 os.close(fd)
